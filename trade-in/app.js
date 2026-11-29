@@ -6513,7 +6513,7 @@ function floorLooseSwitch(cur) {
 }
 function floorSwitchGsBasis(cur) {
   if (!floorLooseSwitch(cur) || cur.typed != null) return null;
-  const checks = ['Loose Switch games with matching GameStop pre-owned stock: match GameStop for Nintendo-published games; other publishers are exactly $5 less. No additional premiums, deductions or rounding.'];
+  const checks = ['Loose Switch games with matching GameStop pre-owned stock: use GameStop for Nintendo-published games; subtract $5 for other publishers, then apply normal shelf rounding. No additional premiums or deductions.'];
   const pending = { basis: null, from: 'switchgs', checks };
   if (cur.fullLoading || cur.gamestopStock?.state === 'loading'
     || !cur.gamestopStock && (cur.gamestopUrl || !cur.sales && !cur.salesError)) return { ...pending, waiting: true };
@@ -6611,7 +6611,13 @@ function floorConditionResult(cur) {
     return { b: { ...b, need: note, checks: [...b.checks, `${note} ${playability.caveats}`] }, r: null, shitbox, premium: null, hw, toy, toyGroup, playability };
   }
   const typed = b.from === 'typed';
-  if (b.from === 'msrp' || b.from === 'switchgs' || typed && (floorSwitchGsBasis({ ...cur, typed: null }) || floorSwitchMsrpBasis({ ...cur, typed: null }))) {
+  if (b.from === 'switchgs') {
+    const basis = b.basis;
+    const price = basis > 0 ? Math.max(FLOOR_STEP, basis <= 8000 ? floorLowRound(basis) : floorShelfRound(basis)) : null;
+    const r = price != null ? { price, full: price, premiumBasis: basis, beforeShelfRound: basis, min: FLOOR_STEP, ded: 0 } : null;
+    return { b, r, shitbox: null, premium: null, hw, toy, toyGroup, playability };
+  }
+  if (b.from === 'msrp' || typed && (floorSwitchGsBasis({ ...cur, typed: null }) || floorSwitchMsrpBasis({ ...cur, typed: null }))) {
     const price = b.basis;
     const r = price > 0 ? { price, full: price, premiumBasis: price, beforeShelfRound: price, min: 0, ded: 0, exact: true } : null;
     return { b, r, shitbox: null, premium: null, hw, toy, toyGroup, playability };
@@ -6914,7 +6920,7 @@ function renderFloorPricer() {
         <details class="floor-details"><summary>Market references</summary><p class="muted small-print">PriceCharting ${pcPrices}${gs}</p>${fulcrumReference(cur, result?.price)}</details>
         <details class="floor-details"><summary>Pricing rules</summary><p class="muted small-print">${b.expensiveGameBasis ? "High-value game: highest eligible PriceCharting sale, with the GameStop minimum. Amazon is reference-only. Specific adjustments and final rounding still apply" : toy ? 'Toys to life: with a verified Amazon offer, use the highest of the highest eligible eBay sale, lowest matching Amazon offer, and GameStop. Without one, Skylanders/Infinity below $15 on PriceCharting use its market average; $15 and up use the highest eligible sale. Recognized special Skylanders keep a $20 minimum regardless of the average. Review unrecognized variants using the pricing group. Amiibo: $5 steps. Other figures: $2 steps below $15, then $5 steps. Nearest step, ties up.' : esc(tier.rule)}</p>
           ${!toy ? `<ul>
-            <li>Loose Switch / Switch 2 games when matching GameStop pre-owned stock is confirmed: exactly GameStop for Nintendo-published games, or $5 less for other publishers. No extra rounding, premiums or deductions. Unknown publisher needs review. Out-of-stock, unknown stock or missing GameStop prices use normal pricing.</li>
+            <li>Loose Switch / Switch 2 games when matching GameStop pre-owned stock is confirmed: GameStop for Nintendo-published games, or $5 less for other publishers, then normal shelf rounding. No extra premiums or deductions. Unknown publisher needs review. Out-of-stock, unknown stock or missing GameStop prices use normal pricing.</li>
             <li>Otherwise, Nintendo-published pre-owned Switch / Switch 2 games released within 3 years: exactly MSRP minus $5, with no further premiums, deductions or rounding. Missing or conflicting publisher/MSRP details need review.</li>
             <li>Ordinary games with a PriceCharting average below $15 use the highest matching sale after local identity, condition and outlier checks, without sale verification. All rows remain visible with exclusion reasons. The average is a fallback when no eligible price is available. Research this item runs full checks. Missing values, $15 and above, hardware, toys-to-life, edition baselines and specific pricing rules retain full research.</li>
             <li>Researched baseline for other games: highest eligible eBay sale, lowest Amazon offer, or GameStop.</li>
@@ -6997,7 +7003,7 @@ function floorMath(b, r) {
   if (r.cibFloor) return `${floorMath(b, { ...r, price: r.beforeCibFloor, cibFloor: null })} → held at CIB price ${money(r.cibFloor)}`;
   if (r.sportsDiscount) return `${floorMath(b, { ...r, price: r.price + r.sportsDiscount, sportsDiscount: 0 })} → sports under $20 −${money(r.sportsDiscount)}: ${money(r.price)}`;
   if (b.from === 'msrp') return `MSRP ${money(b.msrp)} − $5.00 = ${money(r.price)} · exact price`;
-  if (b.from === 'switchgs') return `GameStop pre-owned ${money(b.gamestopPrice)}${b.switchDiscount ? ' − $5.00' : ' matched'} = ${money(r.price)} · exact price`;
+  if (b.from === 'switchgs') return `GameStop pre-owned ${money(b.gamestopPrice)}${b.switchDiscount ? ` − $5.00 = ${money(b.basis)}` : ' matched'} → ${b.basis <= 8000 ? 'nearest $5' : b.basis > 50000 ? 'nearest $50' : 'nearest $10 or $25'} shelf rounding: ${money(r.price)}`;
   const parts = [`${FROM_LABELS[b.from] || ''} ${money(b.basis)}`];
   if (r.premium) parts.push(`${premiumText(r.premium)}: ${money(r.premiumBasis)}`);
   if (r.toy) {

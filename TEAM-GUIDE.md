@@ -1211,9 +1211,11 @@ Guide (the Google Sheet tab).
      clears that browser cache. Large uncached Amazon searches can still take
      longer because Amazon limits request speed.
    - **Loose Switch games with GameStop stock:** When the matching pre-owned game
-     is confirmed in stock online, Nintendo-published games match GameStop exactly;
-     other publishers are exactly $5 less. For example, $34.99 becomes $34.99 or
-     $29.99. No extra rounding, premiums or sports deductions apply. Unknown or
+     is confirmed in stock online, Nintendo-published games use GameStop;
+     other publishers subtract $5, then both use normal shelf rounding (nearest
+     $5 through $80; existing higher tiers above $80). For example, $34.99 becomes
+     $35.00 first-party or $30.00 third-party. The minimum is $5. No extra premiums
+     or sports deductions apply. Unknown or
      conflicting publisher details need review. A discount producing zero or less
      needs a typed price. If stock is unavailable, unknown or mismatched, or no
      usable GameStop price exists, normal pricing applies. CIB and New keep their

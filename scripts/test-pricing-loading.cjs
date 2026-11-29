@@ -209,12 +209,12 @@ function engine(request) {
   await tick();
   switchLoad.run(`floorCur.gamestopStock={state:'in',title:'Example Adventure Nintendo Switch'};
     floorCur.amazon={publisherCandidates:[{asin:'B000000001',title:'Example Adventure Nintendo Switch',publishers:['Nintendo'],publisherSource:'amazon-publisher'}]};renderFloorPricer();`);
-  assert.equal(switchLoad.run('floorResult(floorCur).r.price'),3499);
-  assert.match(switchLoad.element('#floorPricer').innerHTML,/GameStop pre-owned \$34.99 matched = \$34.99/);
+  assert.equal(switchLoad.run('floorResult(floorCur).r.price'),3500);
+  assert.match(switchLoad.element('#floorPricer').innerHTML,/GameStop pre-owned \$34.99 matched → nearest \$5 shelf rounding: \$35.00/);
   switchLoad.run(`floorCur.amazon.publisherCandidates[0].publishers=['Ubisoft'];renderFloorPricer();`);
-  assert.equal(switchLoad.run('floorResult(floorCur).r.price'),2999);
+  assert.equal(switchLoad.run('floorResult(floorCur).r.price'),3000);
   assert.match(switchLoad.element('#floorPricer').innerHTML,/data-floor-act="add">/);
-  console.log('PASS loose Switch stock transitions restore quick pricing and display exact publisher-based prices');
+  console.log('PASS loose Switch stock transitions restore quick pricing and display rounded publisher-based prices');
   const matching = engine();
   matching.run(`computeCalls=0; const originalCompute=floorComputeListingMismatch;
     floorComputeListingMismatch=(...args)=>{computeCalls++;return originalCompute(...args);};

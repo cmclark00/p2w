@@ -816,14 +816,19 @@ test('loose Switch GameStop rule requires matching in-stock evidence and confirm
     const selected = {...c,product:{...p,'console-name':system},gamestopStock:{state:'in',title:`Pokemon Adventure ${system}`},
       amazon:{publisherCandidates:[{...publisher,title:`Pokemon Adventure ${system}`}]}};
     const first = invoke('floorResult',selected);
-    assert.equal(first.r.price,3499); assert.equal(first.r.exact,true); assert.equal(first.premium,null);
+    assert.equal(first.r.price,3500); assert.equal(first.r.exact,undefined); assert.equal(first.premium,null);
     assert.equal(first.b.from,'switchgs'); assert.equal(invoke('floorQuickPricing',selected),false);
     assert.equal(invoke('floorBasisInfo',first.b).gamestopPrice,3499);
-    assert.match(invoke('floorMath',first.b,first.r),/matched.*exact price/);
+    assert.match(invoke('floorMath',first.b,first.r),/matched.*nearest \$5 shelf rounding: \$35.00/);
     const third = invoke('floorResult',{...selected,amazon:{publisherCandidates:[{...publisher,title:`Pokemon Adventure ${system}`,publishers:['Ubisoft']}]}});
-    assert.equal(third.r.price,2999,'Publisher metadata, not Pokemon in the title, decides the discount');
+    assert.equal(third.r.price,3000,'Publisher metadata decides the discount before shelf rounding');
     assert.equal(third.b.switchDiscount,500); assert.equal(third.premium,null);
     assert.equal(invoke('floorResult',{...selected,typed:2345}).r.price,2345);
+    for (const [gs, firstPrice, thirdPrice] of [[999,1000,500],[3499,3500,3000],[3249,3000,2500],[3250,3500,3000],[7999,8000,7500],[8499,8000,8000],[9999,10000,9000]]) {
+      const priced={...selected,product:{...selected.product,'gamestop-price':gs}};
+      assert.equal(invoke('floorResult',priced).r.price,firstPrice,`First party ${gs}`);
+      assert.equal(invoke('floorResult',{...priced,amazon:{publisherCandidates:[{...publisher,title:`Pokemon Adventure ${system}`,publishers:['Ubisoft']}]}}).r.price,thirdPrice,`Third party ${gs}`);
+    }
   }
   for (const stock of [{state:'out',title:publisher.title},{state:'unknown'},{state:'in'},
     {state:'in',title:'Different Game Nintendo Switch'},{state:'in',title:publisher.title,mismatch:true}]) {
@@ -848,7 +853,7 @@ test('loose Switch GameStop rule requires matching in-stock evidence and confirm
     assert.equal(invoke('floorSwitchGsBasis',{...c,product:{...p,'product-name':name}}),null);
   const recent={...c,quickPricingEnabled:false,product:{...p,'release-date':new Date().toISOString().slice(0,10)},
     amazon:{publisherCandidates:[publisher],msrpCandidates:[{...publisher,msrp:5999,msrpSource:'amazon-list-price'}]}};
-  assert.equal(invoke('floorResult',recent).r.price,3499,'In-stock rule takes priority over recent MSRP');
+  assert.equal(invoke('floorResult',recent).r.price,3500,'Rounded in-stock rule takes priority over recent MSRP');
   assert.equal(invoke('floorResult',{...recent,gamestopStock:{state:'out',title:publisher.title}}).r.price,5499,'Out of stock restores the normal MSRP rule');
 });
 

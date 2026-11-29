@@ -791,10 +791,12 @@ The site's **only server-side code**. Everything else is static.
     Explicit PS4 listings may mention a PS5 upgrade; that phrase does not identify
     a PS5 physical copy or excuse any sequel, edition, bundle or condition mismatch.
     **Loose Switch in-stock GameStop rule:** Loose Switch / Switch 2 games use
-    exact GameStop pre-owned pricing for confirmed Nintendo publishers, or exactly
+    GameStop pre-owned pricing for confirmed Nintendo publishers, or
     $5 less for other confirmed publishers, only with matching `state: in` stock
     evidence and a usable GameStop price. `floorSwitchGsBasis()` takes priority
-    over quick pricing, MSRP, premiums, sports deductions and rounding. Missing
+    over quick pricing, MSRP, premiums and sports deductions. Then apply normal
+    shelf rounding once: nearest $5 through $80, existing higher tiers above $80,
+    with a $5 minimum. Keep raw source/discount values in the explanation. Missing
     or conflicting publisher evidence needs review; zero/negative discounted
     prices need a typed price. Out-of-stock, unknown/mismatched stock or missing
     GameStop prices return to normal rules (including quick mode where eligible).
