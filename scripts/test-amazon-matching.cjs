@@ -23,6 +23,25 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Luigi game pricing rejects console skins in catalog, offers and cached references', async () => {
+    const p={...product,id:'65419','product-name':"Luigi's Mansion 3",'console-name':'Nintendo Switch','loose-price':2924};
+    const skin={...candidate('B07ZSF4WB2',"Luigi's Mansion 3 Game Skin for Nintendo Switch Lite Console",['Nintendo Switch']),barcodes:[p.upc]};
+    const game=candidate('B07SK4W1VJ',"Luigi's Mansion 3 - Nintendo Switch",['Nintendo Switch']);
+    const reads=[];
+    const e=engine(async (route,params)=>{
+      if(route==='amazon/catalog') return {candidates:[skin,game]};
+      reads.push(params.asin);
+      return {...offer(game,params.cond==='new'?4999:4349),condition:params.cond==='new'?'New':'Used'};
+    });
+    const result=await e.fetch(p,'loose');
+    assert.equal(result.asin,game.asin);assert.equal(result.offers[0].price,4349);
+    assert.ok(reads.length>0 && reads.every(asin=>asin===game.asin),'Do not fetch offers for a game-themed skin, even with matching barcode');
+    e.ctx.sample={product:p,condition:'loose',amazon:{...offer(skin,1798),newReference:true}};
+    assert.match(e.run('floorAmazonMismatch(sample)'),/Accessory/);
+    assert.equal(e.run('floorAmazonLowest(sample)'),null,'Cached false match cannot price the game');
+    const changed=engine(async route=>route==='amazon/catalog'?{candidates:[game]}:offer({...skin,asin:game.asin},1798));
+    assert.equal((await changed.fetch(p,'loose')).found,false,'Offer metadata is revalidated');
+  });
   await test('PS1 and PS2 variants do not search Amazon for a standard-edition fallback', async () => {
     for (const system of ['Playstation','Playstation 2','PAL Playstation 2']) {
       const calls=[];

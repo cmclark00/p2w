@@ -1480,7 +1480,14 @@ The site's **only server-side code**. Everything else is static.
     validates the returned catalog title with the same variant checks as
     eBay before using any offers, including cached responses. Missing or
     mismatched titles and digital versions are excluded with a
-    visible review reason. A UPC match alone is not sufficient. Every lookup
+    visible review reason. A UPC match alone is not sufficient. Matching
+    rejects game-themed console skins/decals, protective cases, faceplates and
+    screen protectors as accessories, even when the exact game/platform appears
+    in their title. Shared identity validation covers catalog candidates, offer
+    responses and cached references. Named-game bundles also treat "Super" as
+    meaningful title text, excluding Luigi's Mansion 3 + Super Mario Maker 2
+    without changing specific premiums or generic outlier thresholds.
+    Every lookup
     compares known UPCs plus exact-title/platform and base-title/platform
     searches, even when the barcode already has an offer. Search candidates
     require positive platform evidence in the title or attributes. Catalog

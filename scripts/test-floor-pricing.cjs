@@ -24,6 +24,32 @@ const json = (js) => JSON.parse(JSON.stringify(run(js)));
 const invoke = (name, ...args) => run(`${name}(...${JSON.stringify(args)})`);
 let checks = 0;
 function test(name, fn) { fn(); checks++; console.log(`PASS ${name}`); }
+test('Luigi audit excludes game-themed skins and Mario Maker bundle before outlier pricing', () => {
+  const p={id:'65419','product-name':"Luigi's Mansion 3",'console-name':'Nintendo Switch','release-date':'2019-10-31','loose-price':2924,'gamestop-price':3499};
+  const bundle='Luigi’s Mansion 3 & Super Mario Maker 2 - Nintendo Switch Cartridge Only';
+  for(const title of [bundle,"Luigi's Mansion 3 and Super Mario Maker 2 Nintendo Switch",
+    "Super Mario Maker 2 & Luigi's Mansion 3 Nintendo Switch",
+    "Luigi's Mansion 3 Game Skin for Nintendo Switch Lite Console",
+    "Luigi's Mansion 3 Vinyl Decal Nintendo Switch",
+    "Luigi's Mansion 3 Protective Case Nintendo Switch",
+    "Luigi's Mansion 3 Screen Protector Nintendo Switch"]) {
+    assert.ok(invoke('floorListingMismatch',title,p),title);
+  }
+  for(const title of ["Luigi's Mansion 3 Nintendo Switch Cartridge Only",
+    "Luigi's Mansion 3 Nintendo Switch Tested & Working",
+    "Luigi's Mansion 3 Nintendo Switch with Original Case & Manual"]) {
+    assert.equal(invoke('floorListingMismatch',title,p),null,title);
+  }
+  assert.equal(invoke('floorListingMismatch','Skins Game Super Nintendo',{'product-name':'Skins Game','console-name':'Super Nintendo'}),null,'A game title containing Skins is still a game');
+  const titles=[bundle,"Luigi's Mansion 3 (Nintendo Switch)Cartridge Only Tested & Working 1 YR Warranty",
+    ...Array(4).fill("Luigi's Mansion 3 Nintendo Switch Game Cartridge Only")];
+  const prices=[6750,5500,2999,2900,2899,2874];
+  const cur={product:p,condition:'loose',sales:{loose:titles.map((title,i)=>({title,price:prices[i]}))}};
+  const sales=invoke('floorSales',cur);
+  assert.ok(sales.find(s=>s.price===6750).odd,'Bundle is invalid even when its sale price was real');
+  assert.ok(sales.find(s=>s.price===5500).outlier,'Removing the bundle exposes the isolated high cartridge sale');
+  assert.equal(invoke('floorResult',cur).r.price,3500,'Existing GameStop floor and rounding remain');
+});
 test('FFIX audit retains publisher and registration wording but excludes guide bundles and other releases', () => {
   const p = {'product-name':'Final Fantasy IX','console-name':'Playstation','cib-price':3495};
   for (const title of [

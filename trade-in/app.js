@@ -5719,7 +5719,8 @@ function floorNamedGameBundle(title, product) {
   const at = parts.findIndex(words => (` ${words.join(' ')} `).includes(` ${core.join(' ')} `));
   if (at < 0) return false;
   const contents = /^(?:soundtracks?|music|cds?|slipcovers?|stickers?|art|books?|steelbook|postcards?|patches|pins?|inlays?|inlay|artwork|cover|covers)$/;
-  const titleWord = word => !!word && !FLOOR_TITLE_DETAILS.test(word) && !contents.test(word) && !/^\d+$/.test(word);
+  // "Super" can start another game's name, not just the Super Nintendo platform.
+  const titleWord = word => !!word && (word === 'super' || !FLOOR_TITLE_DETAILS.test(word)) && !contents.test(word) && !/^\d+$/.test(word);
   // Sellers often omit the franchise on the second game: "Dragon Ball
   // Xenoverse and Xenoverse 2". Match a repeated series suffix followed by a
   // different sequel number, not quantities attached to manuals or discs.
@@ -5749,7 +5750,7 @@ function floorNamedGameBundle(title, product) {
   if (following.some(words => titleWord(words[0]) && !selected.has(words[0])
     && (/^[a-z][a-z\d]*[a-z]\d+$/.test(words[0]) || /^\d+$/.test(words[1] || '')))) return true;
   if (following.some(words => words.length >= 2
-    && words.slice(0, 2).every(word => !FLOOR_TITLE_DETAILS.test(word) && !/^\d+$/.test(word))
+    && words.slice(0, 2).every(word => (word === 'super' || !FLOOR_TITLE_DETAILS.test(word)) && !/^\d+$/.test(word))
     && !words.every(word => contents.test(word) || FLOOR_TITLE_DETAILS.test(word) || /^\d+$/.test(word))
     && words.slice(0, 2).some(word => !selected.has(word)))) return true;
   return new Set(following.filter(words => words.length === 1 && titleWord(words[0]) && !selected.has(words[0])).map(words => words[0])).size >= 2;
@@ -6067,8 +6068,21 @@ function floorConsoleExtraGame(title, product) {
     return equipment.test(parts.slice(0, index).join(' ')) && extra.length >= 2;
   });
 }
+// A game name printed on an accessory does not make the accessory a copy of the game.
+// Keep this in shared identity validation so catalog, offer and cached sale reads agree.
+function floorGameAccessoryMismatch(title, product) {
+  if (floorIsHardware(product) || floorToyFamily(product)) return null;
+  const name = norm(product?.['product-name']);
+  const text = norm(title);
+  const accessories = [/\bskins?\b/, /\bdecals?\b/, /\bvinyl (?:wraps?|stickers?)\b/,
+    /\b(?:console|controller) (?:covers?|cases?|shells?|wraps?)\b/, /\bfaceplates?\b/,
+    /\bscreen protectors?\b/, /\b(?:carrying|carry|travel|protective|silicone) cases?\b/];
+  return accessories.some(re => re.test(text) && !re.test(name)) ? 'Accessory, not the game' : null;
+}
 function floorComputeListingMismatch(title, product, sourceConsole = '') {
   if (!String(title || '').trim()) return 'Missing listing title; match needs review';
+  const accessory = floorGameAccessoryMismatch(title, product);
+  if (accessory) return accessory;
   const fault = floorGameFaultMismatch(title, product);
   if (fault) return fault;
   title = floorListingMetadataTitle(floorKnownGameTitle(title, product), product);
