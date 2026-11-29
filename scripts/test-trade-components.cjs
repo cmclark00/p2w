@@ -1,0 +1,81 @@
+'use strict';
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const elements=new Map(),stored=new Map();
+const el=k=>{if(!elements.has(k))elements.set(k,{value:'',innerHTML:'',textContent:'',open:false,hidden:false,
+  addEventListener(){},focus(){},classList:{toggle(){}}});return elements.get(k);};
+const ctx=vm.createContext({console,Date,URL,setTimeout,clearTimeout,crypto:require('node:crypto').webcrypto,
+  localStorage:{getItem:k=>stored.get(k)||null,setItem:(k,v)=>stored.set(k,v)},
+  document:{querySelector:el,querySelectorAll:()=>[],addEventListener(){}},window:{addEventListener(){}}});
+const run=s=>vm.runInContext(s,ctx);
+run(fs.readFileSync('trade-in/app.js','utf8').replace(/\binit\(\);\s*$/,''));
+run(`tokenSet=true;var calls=0,resolveLookup,rejectLookup,notices=[];
+  toast=m=>notices.push(m);commit=()=>{saveTrade();for(const l of trade.lines)loadTradeManualPrices(l);};
+  PC.byId=()=>{calls++;return new Promise((resolve,reject)=>{resolveLookup=resolve;rejectLookup=reject;});};
+  var fresh=()=>({id:'line',pcId:'123',source:'pc',category:'game',name:'Example Adventure',platform:'Playstation 2',
+    condition:'manual',qty:1,prices:{'manual-only-price':1000,'cib-price':4000,'retail-cib-buy':2400,'box-only-price':800},deductions:[]});
+  var line=fresh();trade.lines=[line];`);
+assert.equal(run('priceLine(line).cash'),300);
+assert.equal(run('priceLine(line).credit'),450);
+assert.equal(run('tradePcValue(line)'),1000);
+assert.equal(run('tradeItems()[0].condition'),'Manual only');
+assert.equal(run('basisPrice({"manual-only-price":1000},MANUAL_ONLY)'),1000);
+assert.match(run('conditionSelect(line)'),/value="manual" selected/);
+assert.equal(run('tradeGameConditions("accessory").some(x=>x[0]===MANUAL_ONLY)'),false);
+assert.equal(run('Object.hasOwn(GAME_CONDITIONS,MANUAL_ONLY)'),false,'Shelf conditions remain unchanged');
+for(const name of ['Madden NFL 16','Guitar Hero','Super Mario Bros.']) {
+  ctx.name=name;
+  assert.equal(run('priceLine({...line,name,guideFlag:"shitbox",deductions:["scratch"]}).cash'),300,'Whole-game guide rules do not price manuals');
+}
+assert.equal(run('priceLine({...line,category:"pokemon"}).credit'),450);
+assert.equal(run('priceLine({...line,cashOverride:500}).credit'),750);
+assert.equal(run('priceLine({...line,prices:{}}).cash'),null);
+assert.equal(run('priceLine({...line,prices:{"manual-only-price":0}}).cash'),null);
+run('commit()');assert.equal(JSON.parse(stored.get('p2w-trade')).lines[0].condition,'manual');
+run('line.condition=CASE_ONLY');
+assert.equal(run('priceLine(line).cash'),25,'Ordinary plastic case remains 25 cents');
+for(const platform of ['NES','Super Nintendo','Nintendo 64','GameBoy','GameBoy Color','GameBoy Advance','PAL GameBoy Advance','Game Gear','Atari 2600']) {
+  ctx.platform=platform;
+  assert.equal(run('priceLine({...line,platform,firstParty:"no"}).cash'),336,'Cardboard uses box share of game basis');
+  assert.equal(run('priceLine({...line,platform}).credit'),504);
+  assert.equal(run('priceLine({...line,platform,prices:{}}).cash'),null,'Cardboard cannot fall back to 25 cents');
+}
+for(const platform of ['Playstation','Playstation 2','Sega Genesis','Gamecube','Nintendo DS','Wii']) {
+  ctx.platform=platform;assert.equal(run('priceLine({...line,platform}).cash'),25,'Plastic is determined by packaging, not age');
+}
+assert.equal(run('priceLine({...line,platform:"Sega Genesis",packaging:"cardboard"}).cash'),336,'Cardboard exceptions can be marked');
+assert.equal(run('priceLine({...line,platform:"NES",packaging:"plastic"}).cash'),25);
+assert.equal(run('priceLine({...line,name:"Super Mario Bros."}).cash'),336,'Existing first-party case valuation remains');
+assert.equal(run('isPlain({...line,packaging:"cardboard"})'),false,'Marked packaging cannot merge into an unmarked line');
+assert.match(run('adjustHtml(line)'),/packaging:cardboard/);
+run(`var changePackaging=v=>onLineChange({target:{value:'packaging:'+v,dataset:{field:'adjust'},closest:()=>({dataset:{id:line.id}})}});
+  changePackaging('cardboard');`);
+assert.equal(run('priceLine(line).cash'),336);
+assert.equal(JSON.parse(stored.get('p2w-trade')).lines[0].packaging,'cardboard');
+run(`onLineClick({target:{closest:()=>({dataset:{action:'unpackaging'},closest:()=>({dataset:{id:line.id}})})}});`);
+assert.equal(run('line.packaging'),undefined);
+(async()=>{
+  for(const condition of ['manual','case']) {
+    ctx.testCondition=condition;
+    run(`line={...fresh(),condition:testCondition,platform:'NES',prices:{}};trade.lines=[line];var first=loadTradeManualPrices(line);`);
+    const before=run('calls');
+    assert.equal(run('loadTradeManualPrices(line)===first'),true);
+    assert.equal(run('tradeManualPending()'),true);
+    run('openComplete()');assert.match(run('notices.at(-1)'),/Wait for the box\/manual/);
+    run('resolveLookup({id:"123","manual-only-price":1000,"box-only-price":800,"cib-price":4000,"retail-cib-buy":2400})');await run('first');
+    assert.equal(run('calls'),before,'Loading cannot loop on render');
+    assert.equal(run('priceLine(line).cash'),condition==='manual'?300:336);
+    assert.equal(run('tradeManualPending()'),false);
+  }
+  run('line={...fresh(),condition:CASE_ONLY,platform:"NES",prices:{}};trade.lines=[line];first=loadBoxPrice(line);rejectLookup(Error("offline"));');
+  await run('first');const failedCalls=run('calls');run('commit()');assert.equal(run('calls'),failedCalls);
+  assert.equal(run('tradeManualLoads.get(line).error'),true);
+  assert.equal(run('priceLine(line).cash'),null);
+  run('tradeManualLoads.delete(line);first=loadBoxPrice(line);resolveLookup({id:"123"});');await run('first');
+  assert.equal(run('priceLine(line).cash'),null,'Full lookup without box value still requires an offer');
+  const emptyCalls=run('calls');run('commit()');assert.equal(run('calls'),emptyCalls);
+  run('line={...fresh(),prices:{}};trade.lines=[line];first=loadTradeManualPrices(line);trade.lines=[];resolveLookup({id:"123","manual-only-price":1000});');
+  await run('first');assert.equal(run('line.prices[MANUAL_KEY]'),undefined,'Removed manual ignores stale response');
+  run('line={...fresh(),prices:{}};trade.lines=[line];first=loadTradeManualPrices(line);resolveLookup({id:"999","manual-only-price":1000});');
+  await run('first');assert.equal(run('priceLine(line).cash'),null,'Wrong product never supplies a manual price');
+  console.log('Manual-only payouts, cardboard/plastic rules, packaging overrides, persistence and component loading checks passed.');
+})().catch(e=>{console.error(e);process.exitCode=1;});

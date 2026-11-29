@@ -2006,6 +2006,13 @@ The site's **only server-side code**. Everything else is static.
     Tests cover
     pricing/persistence plus `scripts/test-trade-no-manual.cjs` async recovery.
 
+  - **Manual only** (`MANUAL_ONLY`, Nov. 29 2026): trade-in games offer a
+    standalone manual condition in search and the line selector. Uses the
+    PriceCharting `manual-only-price` market value at **30% cash / 45% credit**
+    (credit 1.5× cash), bypassing whole-game guide rules and deductions. Missing
+    values need a staff offer; never substitute the game value. Drafts, trade
+    log labels and completion market totals retain the manual condition/value.
+    Floor pricing and its specific premiums are unchanged.
   - **Case only** (`CASE_ONLY` condition on PriceCharting game lines, owner
     Oct 13 2026): an empty case. First-party games (`caseFirstParty()`:
     name has a phrase from `settings.cases.firstParty`, ~95 Nintendo/Sony/
@@ -2018,8 +2025,18 @@ The site's **only server-side code**. Everything else is static.
     rule applies (credit = cash × 1.5). Paying the box-only *market* price
     as credit (the first version) beat the whole game: The Last Guardian
     PS4 box $6.40 vs a CIB offer from a much lower retail buy. Everything
-    else, or a first-party case missing its box or CIB price, pays
-    `settings.cases.amount` ($0.25) flat. No deductions on case lines. Handled first in
+    else made of plastic, or a first-party plastic case missing its box or CIB
+    price, pays `settings.cases.amount` ($0.25) flat. **Cardboard boxes** use the
+    proportional box valuation regardless of first-party status; missing box/CIB
+    data requires a staff offer, never the flat case payout. `cardboardGameBox()`
+    recognizes the common cardboard platforms, not a blanket console-age cutoff
+    (PS1/PS2/GameCube/most Genesis games used plastic). Staff can set
+    `line.packaging` to `cardboard`/`plastic` in the adjustment menu for exceptions,
+    or undo it to use the platform default. Manual/case/incomplete-game component
+    lookups share a guarded one-attempt loader with explicit retry, stale product
+    checks and completion guards; restored drafts also load missing components.
+    Regression coverage: `scripts/test-trade-components.cjs`.
+    No deductions on case lines. Handled first in
     `priceWith()`, before the guide rules. The former v9 Killzone floor
     discount was retired in settings v11 after outlier detection was added.
   - **Loose PSP trade-ins:** PSP, PAL PSP and JP PSP games bypass the disc-only

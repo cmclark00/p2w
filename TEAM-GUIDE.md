@@ -688,7 +688,12 @@ Everyone in the store shares one internet address, so typos add up.
    **Something the calculator can't find?** Click **+ Custom item**,
    describe it, pick its type, and type the cash offer in the **Cash**
    column. Store credit fills in from the type.
-3. Set each game's condition (**Loose / CIB / Game + box, no manual / New**).
+3. Set each game's condition (**Loose / CIB / Game + box, no manual / New / Manual only**).
+   **Manual only** buys just the original manual at **30% of PriceCharting's
+   manual-only market value in cash**, with **1.5× cash in store credit**
+   (45% of market value). A $10 manual pays $3 cash or $4.50 credit. Missing
+   manual prices require a staff offer. Whole-game pricing tiers and deductions
+   do not apply to standalone manuals.
    **Game + box, no manual** is for the game with its original case/box and
    cover art, missing the manual. The offer starts with **normal CIB cash minus
    the full manual replacement cost**: a $30 CIB offer minus an $8 manual pays
@@ -709,7 +714,14 @@ Everyone in the store shares one internet address, so typos add up.
    for just an empty case: a first-party game's case, like Mario, Zelda,
    Pokémon, God of War or Halo, is valued like the game itself (its box's
    share of the CIB price), so store credit is cash × 1.5 and a case never
-   pays more than the game; any other case pays $0.25. If the
+   pays more than the game. **Cardboard boxes also use this valuation**, even
+   for third-party games: they never receive the flat $0.25 case offer.
+   The tool recognizes common cardboard platforms such as NES, SNES, N64,
+   Game Boy/Color/Advance and Game Gear. Older plastic cases such as PlayStation,
+   PS2 and most Genesis releases still use the plastic-case rules.
+   Use **+ Deduction → Cardboard box** or **Plastic case** for packaging
+   exceptions; the choice is saved with the trade. Missing cardboard box/CIB
+   prices require a staff offer. Other plastic cases pay $0.25. If the
    calculator gets first-party wrong, fix it from the line's
    **+ Deduction** menu; managers edit the list under Settings → Case
    only. Use a line's

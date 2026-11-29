@@ -17,9 +17,11 @@ const GAME_CONDITIONS = { loose: 'Loose', cib: 'CIB', new: 'New' };
 // Retain CIB as the reference condition and record missing contents separately.
 const TRADE_NO_MANUAL = 'no-manual';
 const TRADE_NO_MANUAL_LABEL = 'Game + box, no manual';
+const MANUAL_ONLY = 'manual';
+const isManualLine = (line) => line.source === 'pc' && line.condition === MANUAL_ONLY;
 const tradeNoManual = (line) => line.source === 'pc' && isGameCat(line.category) && line.condition === 'cib' && !!line.manualMissing;
 const tradeGameConditions = (category) => isGameCat(category)
-  ? [['loose', 'Loose'], ['cib', 'CIB'], [TRADE_NO_MANUAL, TRADE_NO_MANUAL_LABEL], ['new', 'New']]
+  ? [['loose', 'Loose'], ['cib', 'CIB'], [TRADE_NO_MANUAL, TRADE_NO_MANUAL_LABEL], ['new', 'New'], [MANUAL_ONLY, 'Manual only']]
   : Object.entries(GAME_CONDITIONS);
 function setTradeCondition(line, condition) {
   line.manualMissing = line.source === 'pc' && isGameCat(line.category) && condition === TRADE_NO_MANUAL;
@@ -751,6 +753,10 @@ function caseFirstParty(line, s = settings) {
   return (s.cases?.firstParty || []).some((k) => hasPhrase(text, k));
 }
 const isCaseLine = (line) => line.source === 'pc' && line.condition === CASE_ONLY;
+// Packaging, not system age: PlayStation/Genesis/GameCube normally used plastic cases.
+const cardboardGameBox = (line) => line.packaging ? line.packaging === 'cardboard'
+  : /^(?:nes|super nintendo|nintendo 64|gameboy|gameboy color|gameboy advance|game boy|game boy color|game boy advance|virtual boy|game gear|atari 2600|atari 5200|atari 7800|atari lynx|atari jaguar|intellivision|colecovision|odyssey 2|sega 32x)$/.test(norm(line.platform).replace(/^(?:pal|jp) /, ''));
+const valuedCase = (line, s = settings) => cardboardGameBox(line) || caseFirstParty(line, s);
 
 // Component market values are estimates for this condition, not cash offers.
 // Translate their share of CIB through the existing CIB buying basis/category rule.
@@ -769,6 +775,10 @@ function tradeNoManualValue(line) {
 
 function autoBase(line, rule, s = settings) {
   if (line.source === 'bulk') return line.bulkTotal ?? null;
+  if (isManualLine(line)) {
+    const value = line.prices?.[MANUAL_KEY];
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
   if (tradeNoManual(line)) {
     const value = tradeNoManualValue(line)?.value;
     if (value == null) return null;
@@ -784,7 +794,7 @@ function autoBase(line, rule, s = settings) {
   // the much lower retail buy). Others are flat.
   if (isCaseLine(line)) {
     const box = line.prices?.[BOX_KEY];
-    if (!caseFirstParty(line, s) || !(box > 0)) return null;
+    if (!valuedCase(line, s) || !(box > 0)) return null;
     if ((rule.basis || 'retail-buy') === 'market') return box;
     const cibBasis = line.prices?.[PC_FIELDS['retail-buy'].cib];
     const cibMarket = line.prices?.[PC_FIELDS.market.cib];
@@ -811,7 +821,7 @@ function autoBase(line, rule, s = settings) {
 const isPartsLine = (line) => (line.source === 'hw' || line.source === 'pc') && line.condition === 'parts';
 // Custom items: the typed cash is the final offer, so there's nothing for a deduction to come off.
 // Case only lines are a flat case price too.
-const takesDeductions = (line) => !isPartsLine(line) && !isCaseLine(line) && line.source !== 'bulk' && line.source !== 'custom';
+const takesDeductions = (line) => !isPartsLine(line) && !isCaseLine(line) && !isManualLine(line) && line.source !== 'bulk' && line.source !== 'custom';
 
 function lineDeductions(line, s = settings) {
   if (!takesDeductions(line)) return []; // kept on the line in case it's switched back from Parts
@@ -849,6 +859,7 @@ function normalCreditBonus(line, s = settings) {
 const pcHardwareCreditBasis = line => HW_CATEGORIES.includes(line.category) && line.condition !== 'parts'
   && (line.source === 'pc' || (line.source === 'hw' && isPcCondition(line.condition)));
 function tradeOfferRule(line, s = settings) {
+  if (isManualLine(line)) return { basis: 'market', cashPct: 30, creditPct: 45 };
   const rule = s.rules[line.category] || s.rules.other;
   return pcHardwareCreditBasis(line) ? { ...rule, cashPct: 100 / 1.2, creditPct: 100 } : rule;
 }
@@ -916,17 +927,30 @@ function priceWith(line, s, deds) {
   if (line.pending || line.failed) return out;
   const rule = tradeOfferRule(line, s);
   out.base = line.override ?? autoBase(line, rule, s);
+  // A standalone manual is not a whole game: no disc tiers, game premiums or damage deductions.
+  if (isManualLine(line)) {
+    out.guide = { info: true, note: 'Manual only: 30% cash · 45% store credit of manual value' };
+    if (out.base != null) Object.assign(out, {
+      cash: roundOffer(out.base * rule.cashPct / 100, s),
+      credit: roundOffer(out.base * rule.creditPct / 100, s),
+    });
+    return out;
+  }
   // Case only: a first-party case pays its value (see autoBase, or a typed Value) through the game's own rule, so
-  // store credit is cash × 1.5 and it can't beat the game; any other case, or one PriceCharting has no box or CIB
-  // price for, pays the flat case amount. The guide's rules don't apply to an empty case.
+  // store credit follows the game's rule. Cardboard never falls back to the flat plastic-case amount.
+  // The guide's whole-game rules don't apply to an empty case or box.
   if (isCaseLine(line)) {
-    const first = caseFirstParty(line, s);
+    const cardboard = cardboardGameBox(line), first = valuedCase(line, s);
     if (first && out.base != null) {
       const box = line.prices?.[BOX_KEY];
       Object.assign(out, { cash: roundOffer((out.base * rule.cashPct) / 100, s), credit: roundOffer((out.base * rule.creditPct) / 100, s),
         guide: { info: true, note: line.override == null
-          ? `First-party case: box ${money(box)} of CIB ${money(line.prices?.[PC_FIELDS.market.cib])} on PriceCharting, valued like the game`
-          : 'First-party case: typed value, game rule' } });
+          ? `${cardboard ? 'Cardboard box' : 'First-party case'}: box ${money(box)} of CIB ${money(line.prices?.[PC_FIELDS.market.cib])} on PriceCharting, valued like the game`
+          : 'Case/box: typed value, game rule' } });
+      return out;
+    }
+    if (cardboard) {
+      out.guide = { info: true, note: 'Cardboard box: missing PriceCharting box/CIB value — enter an offer' };
       return out;
     }
     const amount = s.cases?.amount ?? 25;
@@ -986,7 +1010,7 @@ function flash(id) {
   tr.classList.add('flash');
 }
 
-const isPlain = (l) => l.override == null && l.cashOverride == null && l.manualCost == null && !(l.deductions || []).length && !l.guideFlag && !l.firstParty && l.creditBonus == null;
+const isPlain = (l) => l.override == null && l.cashOverride == null && l.manualCost == null && !(l.deductions || []).length && !l.guideFlag && !l.firstParty && !l.packaging && l.creditBonus == null;
 
 function placeLine(line, replaceId) {
   const i = replaceId ? trade.lines.findIndex((l) => l.id === replaceId) : -1;
@@ -1015,7 +1039,7 @@ function hardwareMatch(raw) {
 function applyHardwareMatches() {
   let changed = false;
   trade.lines = trade.lines.map((l) => {
-    if (l.source !== 'pc' || l.override != null) return l;
+    if (l.source !== 'pc' || l.override != null || isManualLine(l) || isCaseLine(l)) return l;
     const hw = hardwareMatch({ 'product-name': l.name, 'console-name': l.platform });
     if (!hw) return l;
     changed = true;
@@ -1036,7 +1060,7 @@ function migrateToyPortalLines() {
     line.category = 'accessory';
     line.deductions = (line.deductions || []).filter((id) => settings.deductions.find((d) => d.id === id)?.appliesTo === 'hardware');
     delete line.guideFlag; delete line.manualMissing; delete line.manualCost;
-    if (line.condition === CASE_ONLY) line.condition = 'loose';
+    if ([CASE_ONLY, MANUAL_ONLY].includes(line.condition)) line.condition = 'loose';
     // Preserve quantity, condition, reference prices and any staff-entered offer.
     changed = true;
   }
@@ -1066,7 +1090,7 @@ function hwConditionFor(hw, pcCondition) {
 }
 
 function addPcProduct(raw, condition, replaceId = null) {
-  const hw = hardwareMatch(raw);
+  const hw = condition === MANUAL_ONLY ? null : hardwareMatch(raw);
   if (hw) {
     addHardware(hw, hwConditionFor(hw, condition), replaceId, pcInfo(raw));
     return;
@@ -1208,31 +1232,23 @@ async function attachPcProduct(target, raw, condition) {
   if (target.referenceOnly) toast('PriceCharting reference linked. Click Complete trade to see the total.');
 }
 
-// A first-party Case only line whose stored prices lack PriceCharting's box-only price (search results may not
-// carry it): fetch the full product once.
-async function loadBoxPrice(line) {
-  if (!isCaseLine(line) || !caseFirstParty(line) || BOX_KEY in (line.prices || {}) || !/^\d+$/.test(line.pcId || '')) return;
-  try {
-    const full = await PC.byId(line.pcId);
-    const box = Number(full?.[BOX_KEY]);
-    line.prices = { ...(line.prices || {}), [BOX_KEY]: box > 0 ? box : 0 };
-    commit();
-  } catch (err) {
-    toast(`Couldn't load the box-only price: ${err.message}`, 'error');
-  }
-}
+// Use the same guarded lookup for cases, manuals and incomplete games, including restored drafts.
+function loadBoxPrice(line) { return loadTradeManualPrices(line); }
 
 // Search responses/older drafts may lack components. One attempt per line;
 // failures expose an explicit retry, never a render-triggered request loop.
 const tradeManualLoads = new WeakMap();
-const tradeManualPending = () => trade.lines.some(l => tradeNoManual(l) && tradeManualLoads.get(l)?.pending);
+const needsComponentPrices = line => tradeNoManual(line) || isManualLine(line) || (isCaseLine(line) && valuedCase(line));
+const tradeManualPending = () => trade.lines.some(l => needsComponentPrices(l) && tradeManualLoads.get(l)?.pending);
 function loadTradeManualPrices(line) {
-  if (!tradeNoManual(line) || !tokenSet || !/^\d+$/.test(line.pcId || '')) return null;
-  const fields = [...PRICE_KEYS, BOX_KEY, MANUAL_KEY];
+  if (!needsComponentPrices(line) || !tokenSet || !/^\d+$/.test(line.pcId || '')) return null;
+  const fields = isManualLine(line) ? [MANUAL_KEY] : isCaseLine(line)
+    ? [BOX_KEY, PC_FIELDS.market.cib, PC_FIELDS['retail-buy'].cib] : [...PRICE_KEYS, BOX_KEY, MANUAL_KEY];
   if (fields.every(k => k in (line.prices || {}))) return null;
   const previous = tradeManualLoads.get(line);
-  if (previous?.id === line.pcId) return previous.promise;
-  const attempt = { id: line.pcId, pending: true, error: false };
+  const fieldKey = fields.join('|');
+  if (previous?.id === line.pcId && previous.fieldKey === fieldKey) return previous.promise;
+  const attempt = { id: line.pcId, fieldKey, pending: true, error: false };
   tradeManualLoads.set(line, attempt);
   attempt.promise = PC.byId(line.pcId).then(full => {
     if (!full || String(full.id) !== attempt.id) throw Error('No matching product returned');
@@ -1265,6 +1281,7 @@ async function loadLinePrices(line) {
 }
 
 function conditionLabel(line) {
+  if (isManualLine(line)) return 'Manual only';
   if (tradeNoManual(line)) return TRADE_NO_MANUAL_LABEL;
   if (line.source === 'pc') return line.condition === 'parts' ? 'Parts' : line.condition === CASE_ONLY ? 'Case only' : GAME_CONDITIONS[line.condition];
   if (line.source === 'hw' && line.condition === THIRD_PARTY) return '3rd party';
@@ -1312,15 +1329,21 @@ function adjustHtml(line) {
     .map((d) => `<option value="ded:${esc(d.id)}">${esc(d.label)} (−${money(d.amount)})</option>`).join('');
   let guideOpt = '';
   if (isCaseLine(line)) {
+    guideOpt += cardboardGameBox(line)
+      ? '<option value="packaging:plastic">Plastic case – use case rules</option>'
+      : '<option value="packaging:cardboard">Cardboard box – use box value</option>';
+    if (line.packaging) chips.push(`<span class="chip">${line.packaging === 'cardboard' ? 'Cardboard box' : 'Plastic case'}<button type="button" data-action="unpackaging" aria-label="Use platform packaging">×</button></span>`);
+  }
+  if (isCaseLine(line) && !cardboardGameBox(line)) {
     // Case only: staff can override whether it's a first-party game's case.
     if (line.firstParty) {
       chips.push(`<span class="chip">${line.firstParty === 'yes' ? 'Marked first-party' : 'Marked not first-party'}<button type="button" data-action="unfirstparty" aria-label="Undo">×</button></span>`);
     } else {
-      guideOpt = caseFirstParty(line)
+      guideOpt += caseFirstParty(line)
         ? '<option value="firstparty:no">Not a first-party game – flat case price</option>'
         : '<option value="firstparty:yes">First-party game – box-only price</option>';
     }
-  } else if (line.source === 'pc' && isGameCat(line.category) && settings.guide.enabled && !line.guideFlag) {
+  } else if (line.source === 'pc' && !isCaseLine(line) && !isManualLine(line) && isGameCat(line.category) && settings.guide.enabled && !line.guideFlag) {
     guideOpt = autoShitboxReason(line)
       ? '<option value="flag:normal">Not a shitbox game – price normally</option>'
       : '<option value="flag:shitbox">Mark as shitbox game</option>';
@@ -1413,6 +1436,16 @@ function updateRow(tr, line) {
   $('[data-cell="credit"]', tr).innerHTML = offerCell(p.credit, line.qty);
 
   const flags = [];
+  if (isCaseLine(line) && valuedCase(line)) {
+    const load = tradeManualLoads.get(line);
+    if (load?.pending) flags.push('<span class="badge info">Loading box price…</span>');
+    if (load?.error) flags.push('<button type="button" class="link" data-action="retry-no-manual">Retry box price</button>');
+  }
+  if (isManualLine(line)) {
+    const load = tradeManualLoads.get(line);
+    if (load?.pending) flags.push('<span class="badge info">Loading manual price…</span>');
+    if (load?.error) flags.push('<button type="button" class="link" data-action="retry-no-manual">Retry manual price</button>');
+  }
   if (tradeNoManual(line)) {
     const estimate = tradeNoManualValue(line), load = tradeManualLoads.get(line);
     const note = load?.pending ? 'Loading box/manual prices…' : tradeManualNote(p);
@@ -1421,14 +1454,14 @@ function updateRow(tr, line) {
     flags.push(`<label class="manual-cost">Manual delivered cost $<input type="text" inputmode="decimal" data-field="manualCost" aria-label="Manual replacement cost including delivery" value="${plain(line.manualCost)}" placeholder="${plain(line.prices?.[MANUAL_KEY]) || 'Unknown'}"><small>${line.manualCost != null ? 'Staff cost · clear to use estimate' : 'PC estimate · check delivery/availability'}</small></label>`);
     if (load?.error) flags.push('<button type="button" class="link" data-action="retry-no-manual">Retry box/manual prices</button>');
   }
-  if (isGameCat(line.category) && line.condition !== CASE_ONLY) flags.push(deadGameNotice(line.name, line.platform, 'Trade-In'));
+  if (isGameCat(line.category) && line.condition !== CASE_ONLY && !isManualLine(line)) flags.push(deadGameNotice(line.name, line.platform, 'Trade-In'));
   if (p.cash == null) flags.push('<span class="badge warn">Needs a price</span>');
   if (p.dontBuy) flags.push(`<span class="badge danger">Don't buy: ${esc(p.guide.note)}</span>`);
   else if (p.flat) flags.push(`<span class="badge guide">Guide: ${esc(p.guide.note)}</span>`);
   else if (p.guide?.info) flags.push(`<span class="badge info">${esc(p.guide.note)}</span>`);
   if (!p.flat && !p.dontBuy && p.cash != null && p.cash < settings.lowValue) flags.push('<span class="badge low">Low value</span>');
   if (line.category === 'pokemon') flags.push('<span class="badge info">Check authenticity – fakes exist</span>');
-  const rhythm = line.source === 'pc' ? rhythmKind(line.name) : null;
+  const rhythm = line.source === 'pc' && !isManualLine(line) ? rhythmKind(line.name) : null;
   if (rhythm === 'disc') flags.push('<span class="badge info">Disc only. Instruments with it? Add them as their own items, or pick the bundle</span>');
   if (rhythm === 'disc' && line.override == null) {
     const rule = settings.rules[line.category] || settings.rules.other;
@@ -1630,6 +1663,7 @@ function onLineChange(e) {
     const val = v.slice(i + 1);
     if (kind === 'ded') line.deductions = [...(line.deductions || []), val];
     if (kind === 'flag') line.guideFlag = val;
+    if (kind === 'packaging' && ['cardboard', 'plastic'].includes(val)) line.packaging = val;
     if (kind === 'firstparty') {
       line.firstParty = val;
       if (val === 'yes') loadBoxPrice(line);
@@ -1648,7 +1682,7 @@ function onLineChange(e) {
     line.deductions = (line.deductions || []).filter((id) => settings.deductions.find((d) => d.id === id)?.appliesTo === target);
     if (!isGameCat(v)) { delete line.guideFlag; delete line.manualMissing; delete line.manualCost; }
     if (line.source === 'pc' && line.condition === 'parts' && !isHwCat(v)) line.condition = 'loose';
-    if (line.source === 'pc' && line.condition === CASE_ONLY && !isGameCat(v)) line.condition = 'loose';
+    if (line.source === 'pc' && [CASE_ONLY, MANUAL_ONLY].includes(line.condition) && !isGameCat(v)) line.condition = 'loose';
     commit();
     return;
   }
@@ -1729,6 +1763,9 @@ function onLineClick(e) {
   } else if (action === 'unfirstparty') {
     delete line.firstParty;
     loadBoxPrice(line);
+    commit();
+  } else if (action === 'unpackaging') {
+    delete line.packaging;
     commit();
   } else if (action === 'resetcash') {
     line.cashOverride = null;
@@ -1829,6 +1866,10 @@ async function runPcSearch(q) {
 }
 
 function basisPrice(raw, cond, category = guessCategory(raw['product-name'] || '', raw.genre)) {
+  if (cond === MANUAL_ONLY) {
+    const value = Number(raw[MANUAL_KEY]);
+    return Number.isFinite(value) && value > 0 ? value : null;
+  }
   if (cond === TRADE_NO_MANUAL) return autoBase({ source: 'pc', category, condition: 'cib', manualMissing: true,
     name: raw['product-name'], platform: raw['console-name'], prices: slimProduct(raw).prices }, settings.rules[category] || settings.rules.game);
   if (flatItemMatch(raw['product-name'])) return settings.flatItems.amount; // steering wheels etc.
@@ -2592,7 +2633,7 @@ function tradePcReference(line) {
     return estimate ? { ...estimate, id: line.pcId || null, name: line.name } : null;
   }
   const condition = tradePcCondition(line);
-  const key = condition === CASE_ONLY ? BOX_KEY : PC_FIELDS.market[condition];
+  const key = condition === MANUAL_ONLY ? MANUAL_KEY : condition === CASE_ONLY ? BOX_KEY : PC_FIELDS.market[condition];
   if (!['pc', 'hw'].includes(line.source) || !key) return null;
   const direct = line.prices?.[key];
   if (Number.isFinite(direct) && direct > 0) return { value: direct, id: line.pcId || line.matchedPcId || null, name: line.matchedFrom || line.name };
