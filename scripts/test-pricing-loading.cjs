@@ -191,6 +191,30 @@ function engine(request) {
   assert.match(switchLoad.element('#floorPricer').innerHTML,/data-floor-act="add">/);
   assert.equal(switchLoad.run('floorCur.directEbay'),undefined,'No automatic eBay tab work for fixed MSRP');
   console.log('PASS Switch release-date enrichment, exact MSRP UI and no unrelated sale checks');
+  switchLoad.run(`floorCur={product:{id:'12','product-name':'Example Adventure','console-name':'Nintendo Switch',
+      'release-date':'2017-03-03','gamestop-price':3499,'loose-price':999,upc:'123456789012'},
+    condition:'loose',quickPricingEnabled:true,sales:{loose:[]},gamestopStock:{state:'loading'}};
+    fetchFloorQuickSales=async()=>({sales:{loose:[{title:'Example Adventure Nintendo Switch cartridge only',price:1799}]}});
+    renderFloorPricer();`);
+  assert.match(switchLoad.element('#floorPricer').innerHTML,/data-floor-act="add" disabled/);
+  assert.equal(switchLoad.run('floorCur.directEbay'),undefined,'No eBay tabs while deciding the in-stock rule');
+  switchLoad.run(`floorCur.gamestopStock={state:'out',title:'Example Adventure Nintendo Switch'};renderFloorPricer();`);
+  await tick();
+  assert.equal(switchLoad.run('floorResult(floorCur).r.price'),2000,'Out-of-stock transition loads ordinary quick sales');
+  switchLoad.run(`floorCur.gamestopUrl='https://www.gamestop.com/example';
+    fetchFloorGameStopStock=()=>new Promise(resolve=>{resolveSwitchStock=resolve;});
+    loadFloorGameStopStock(floorCur);`);
+  assert.equal(switchLoad.run('floorCur.gamestopStock.state'),'loading','Loose stock checks are not skipped after entering quick mode');
+  switchLoad.run(`resolveSwitchStock({state:'in',title:'Example Adventure Nintendo Switch'});`);
+  await tick();
+  switchLoad.run(`floorCur.gamestopStock={state:'in',title:'Example Adventure Nintendo Switch'};
+    floorCur.amazon={publisherCandidates:[{asin:'B000000001',title:'Example Adventure Nintendo Switch',publishers:['Nintendo'],publisherSource:'amazon-publisher'}]};renderFloorPricer();`);
+  assert.equal(switchLoad.run('floorResult(floorCur).r.price'),3499);
+  assert.match(switchLoad.element('#floorPricer').innerHTML,/GameStop pre-owned \$34.99 matched = \$34.99/);
+  switchLoad.run(`floorCur.amazon.publisherCandidates[0].publishers=['Ubisoft'];renderFloorPricer();`);
+  assert.equal(switchLoad.run('floorResult(floorCur).r.price'),2999);
+  assert.match(switchLoad.element('#floorPricer').innerHTML,/data-floor-act="add">/);
+  console.log('PASS loose Switch stock transitions restore quick pricing and display exact publisher-based prices');
   const matching = engine();
   matching.run(`computeCalls=0; const originalCompute=floorComputeListingMismatch;
     floorComputeListingMismatch=(...args)=>{computeCalls++;return originalCompute(...args);};

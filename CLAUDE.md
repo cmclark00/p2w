@@ -790,7 +790,20 @@ The site's **only server-side code**. Everything else is static.
     Ordinary `Videogame` / `Gently Used` descriptions are normalized for identity.
     Explicit PS4 listings may mention a PS5 upgrade; that phrase does not identify
     a PS5 physical copy or excuse any sequel, edition, bundle or condition mismatch.
-    **Recent Nintendo-published Switch fixed price:** Nintendo-published Switch /
+    **Loose Switch in-stock GameStop rule:** Loose Switch / Switch 2 games use
+    exact GameStop pre-owned pricing for confirmed Nintendo publishers, or exactly
+    $5 less for other confirmed publishers, only with matching `state: in` stock
+    evidence and a usable GameStop price. `floorSwitchGsBasis()` takes priority
+    over quick pricing, MSRP, premiums, sports deductions and rounding. Missing
+    or conflicting publisher evidence needs review; zero/negative discounted
+    prices need a typed price. Out-of-stock, unknown/mismatched stock or missing
+    GameStop prices return to normal rules (including quick mode where eligible).
+    Pending stock checks wait rather than publishing an interim market price.
+    CIB/New, hardware and toys retain their existing rules. Dead Games holds and
+    explicit staff overrides remain. Source price, publisher class and discount
+    persist with saved prices; rechecks use the same policy.
+    **Recent Nintendo-published Switch fixed price:** Outside the in-stock loose
+    rule, Nintendo-published Switch /
     Switch 2 games released within the last 3 calendar years use exactly MSRP minus $5 for
     Loose/CIB. `floorRecentSwitch()` uses the selected edition's full product
     `release-date`; the anniversary boundary is inclusive. `floorSwitchMsrpBasis()`

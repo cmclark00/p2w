@@ -1210,7 +1210,15 @@ Guide (the Google Sheet tab).
      PriceCharting reads are reused for five minutes in the open page; refreshing
      clears that browser cache. Large uncached Amazon searches can still take
      longer because Amazon limits request speed.
-   - **Recent Nintendo-published Switch games:** Nintendo-published Switch and
+   - **Loose Switch games with GameStop stock:** When the matching pre-owned game
+     is confirmed in stock online, Nintendo-published games match GameStop exactly;
+     other publishers are exactly $5 less. For example, $34.99 becomes $34.99 or
+     $29.99. No extra rounding, premiums or sports deductions apply. Unknown or
+     conflicting publisher details need review. A discount producing zero or less
+     needs a typed price. If stock is unavailable, unknown or mismatched, or no
+     usable GameStop price exists, normal pricing applies. CIB and New keep their
+     existing rules. This applies to Switch and Switch 2 games.
+   - **Recent Nintendo-published Switch games:** Outside the in-stock loose rule, Nintendo-published Switch and
      Switch 2 games released in the last 3 years are exactly **MSRP minus $5**, for both Loose and CIB.
      For example, $59.99 MSRP means **$54.99**. This fixed price overrides market
      prices, premiums, missing-manual deductions and rounding. The MSRP link

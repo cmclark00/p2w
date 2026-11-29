@@ -4145,6 +4145,7 @@ function floorQuickPricing(cur) {
   if (!cur?.quickPricingEnabled || cur.researchRequested) return false;
   const p = cur.product;
   if (floorIsHardware(p) || floorToyFamily(p) || floorStandardGame(p)
+    || floorSwitchGsBasis({ ...cur, typed: null })
     || floorPricingRule(p['product-name'], p['console-name']) || rhythmKind(p['product-name'])
     || floorRecentSwitch({ ...cur, typed: null })) return false;
   const value = Number(p[PC_FIELDS.market[cur.condition]]);
@@ -4816,7 +4817,7 @@ async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadab
 
 async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => false,
   helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null, cacheRequest = auth.enabled ? api : null) {
-  if (floorQuickPricing(cur) || floorSwitchMsrpBasis(cur)) return; // Quick/fixed prices do not need sold-search tabs.
+  if (floorQuickPricing(cur) || floorSwitchGsBasis(cur) || floorSwitchMsrpBasis(cur)) return; // Quick/fixed prices do not need sold-search tabs.
   const previous = cur.directEbay;
   const resume = (result, evidence) => result?.state === 'ready' && result.stoppedAtMatch && (result.more || result.sharedCache)
     && !floorSales({ ...evidence, condition: cur.condition, directEbay: { result } })
@@ -5211,7 +5212,7 @@ function floorQuickBasis(cur) {
 function floorBasis(cur = floorCur) {
   if (floorQuickPricing(cur)) return floorQuickBasis(cur);
   const b = floorUnverifiedBasis(cur), driver = floorEbayDriver(cur, b);
-  if (b.from === 'msrp') return b;
+  if (b.from === 'msrp' || b.from === 'switchgs') return b;
   const state = cur.targetedEbay;
   const historical = !!(driver?.sale.historicalInfo?.retained);
   const multiSold = driver?.sale.verification?.state === 'multi-sold';
@@ -5265,7 +5266,7 @@ function floorEbayCandidates(cur, limit, early = false) {
 }
 async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => false,
   helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null) {
-  if (floorQuickPricing(cur)) return;
+  if (floorQuickPricing(cur) || floorSwitchGsBasis(cur)) return;
   if (cur.targetedEbay?.running || cur.ebayChecks?.loading || cancelled() || cur.typed != null) return;
   const previous = cur.targetedEbay;
   // A search that returned actual rows proves the bridge can respond. Recover
@@ -5349,7 +5350,7 @@ async function fetchFloorGameStopStock(product, url, request = (route, params) =
 }
 
 async function loadFloorGameStopStock(cur) {
-  if (floorQuickPricing(cur)) return;
+  if (floorQuickPricing(cur) && !floorLooseSwitch(cur)) return;
   if (!cur.gamestopUrl) return;
   cur.gamestopStock = { state: 'loading' };
   cur.gamestopStock = await fetchFloorGameStopStock(cur.product, cur.gamestopUrl);
@@ -6317,6 +6318,8 @@ function floorAmazonLowest(cur, showPartial = false) {
 // Games with sold evidence and a $500+ sale or Amazon offer
 // use sales/GameStop instead of either Amazon baseline. Specific adjustments follow.
 function floorUnverifiedBasis(cur = floorCur) {
+  const switchGs = floorSwitchGsBasis(cur);
+  if (switchGs) return switchGs;
   const msrp = floorSwitchMsrpBasis(cur);
   if (msrp) return msrp;
   const own = floorOwnBasis(cur);
@@ -6503,6 +6506,30 @@ function floorSwitchPublisher(cur) {
   }
   return states.size === 1 ? [...states][0] : 'unknown';
 }
+function floorLooseSwitch(cur) {
+  const p = cur.product || {};
+  return cur.condition === 'loose' && /^nintendo switch(?: 2)?$/i.test(p['console-name'] || '')
+    && !floorIsHardware(p) && !floorToyFamily(p);
+}
+function floorSwitchGsBasis(cur) {
+  if (!floorLooseSwitch(cur) || cur.typed != null) return null;
+  const checks = ['Loose Switch games with matching GameStop pre-owned stock: match GameStop for Nintendo-published games; other publishers are exactly $5 less. No additional premiums, deductions or rounding.'];
+  const pending = { basis: null, from: 'switchgs', checks };
+  if (cur.fullLoading || cur.gamestopStock?.state === 'loading'
+    || !cur.gamestopStock && (cur.gamestopUrl || !cur.sales && !cur.salesError)) return { ...pending, waiting: true };
+  const gs = floorGsFor(cur);
+  const stock = cur.gamestopStock;
+  if (!(gs > 0) || stock?.state !== 'in' || !stock.title || stock.mismatch
+    || floorListingMismatch(stock.title, cur.product)) return null;
+  const a = cur.amazon;
+  if (a?.loading || amazonSet && !a) return { ...pending, waiting: true };
+  const publisher = !a || a.error || a.incomplete || amazonSandbox ? 'unknown' : floorSwitchPublisher(cur);
+  if (publisher === 'unknown') return { ...pending, need: 'Confirm whether Nintendo published this game. Publisher details are missing or conflicting; match GameStop for first-party or subtract $5 for third-party, then type the price.' };
+  const discount = publisher === 'nintendo' ? 0 : 500;
+  if (gs <= discount) return { ...pending, need: 'GameStop minus $5 would be zero or negative. Review this loose Switch game and type a price.' };
+  checks.push(`${publisher === 'nintendo' ? 'Nintendo' : 'Third-party publisher'} confirmed by matching Amazon publisher/manufacturer metadata. GameStop pre-owned ${money(gs)}${discount ? ' minus $5' : ''}.`);
+  return { basis: gs - discount, from: 'switchgs', gamestopPrice: gs, switchPublisher: publisher, switchDiscount: discount, checks };
+}
 function floorSwitchMsrpBasis(cur) {
   if (cur.typed != null) return null; // Deliberate staff overrides remain explicit.
   const recent = floorRecentSwitch(cur);
@@ -6584,7 +6611,7 @@ function floorConditionResult(cur) {
     return { b: { ...b, need: note, checks: [...b.checks, `${note} ${playability.caveats}`] }, r: null, shitbox, premium: null, hw, toy, toyGroup, playability };
   }
   const typed = b.from === 'typed';
-  if (b.from === 'msrp' || typed && floorSwitchMsrpBasis({ ...cur, typed: null })) {
+  if (b.from === 'msrp' || b.from === 'switchgs' || typed && (floorSwitchGsBasis({ ...cur, typed: null }) || floorSwitchMsrpBasis({ ...cur, typed: null }))) {
     const price = b.basis;
     const r = price > 0 ? { price, full: price, premiumBasis: price, beforeShelfRound: price, min: 0, ded: 0, exact: true } : null;
     return { b, r, shitbox: null, premium: null, hw, toy, toyGroup, playability };
@@ -6604,7 +6631,7 @@ function floorConditionResult(cur) {
 // Display-only preview: never use this for Add to list, saved prices or audits.
 // Run the same pricing rules against available evidence, including premiums.
 function floorEstimate(cur) {
-  if (floorSwitchMsrpBasis(cur)) return null;
+  if (floorSwitchGsBasis(cur) || floorSwitchMsrpBasis(cur)) return null;
   if (!floorResult(cur).b.waiting || !floorAutoSale(floorSales(cur)).sale) return null;
   return floorResult({ ...cur, fullLoading: false, salesLoading: false, directEbay: cur.directEbay ? { ...cur.directEbay, loading: false } : undefined,
     amazon: !cur.amazon || cur.amazon.loading ? { found: false } : cur.amazon,
@@ -6741,6 +6768,9 @@ function renderFloorPricer() {
   const cur = floorCur = floorConditionCur(floorCur);
   const condition = cur.condition;
   const quick = floorQuickPricing(cur);
+  if (quick && !cur.quickSales) startFloorResearch(); // Stock checks may return a loose Switch game to quick mode.
+  if (!quick && floorLooseSwitch(cur) && cur.gamestopStock?.state === 'in'
+    && !cur.amazon && !cur.fullLoading && amazonSet) void loadFloorAmazon();
   if (cur.condition === 'new' && cur.typed != null) cur.cibComparison = null;
   if (!quick && floorNeedsCibFloor(cur)) {
     const comparison = floorCibCur(cur);
@@ -6884,8 +6914,9 @@ function renderFloorPricer() {
         <details class="floor-details"><summary>Market references</summary><p class="muted small-print">PriceCharting ${pcPrices}${gs}</p>${fulcrumReference(cur, result?.price)}</details>
         <details class="floor-details"><summary>Pricing rules</summary><p class="muted small-print">${b.expensiveGameBasis ? "High-value game: highest eligible PriceCharting sale, with the GameStop minimum. Amazon is reference-only. Specific adjustments and final rounding still apply" : toy ? 'Toys to life: with a verified Amazon offer, use the highest of the highest eligible eBay sale, lowest matching Amazon offer, and GameStop. Without one, Skylanders/Infinity below $15 on PriceCharting use its market average; $15 and up use the highest eligible sale. Recognized special Skylanders keep a $20 minimum regardless of the average. Review unrecognized variants using the pricing group. Amiibo: $5 steps. Other figures: $2 steps below $15, then $5 steps. Nearest step, ties up.' : esc(tier.rule)}</p>
           ${!toy ? `<ul>
-            <li>Nintendo-published pre-owned Switch / Switch 2 games released within 3 years: exactly MSRP minus $5, with no further premiums, deductions or rounding. Missing or conflicting publisher/MSRP details need review.</li>
-            <li>Ordinary games with a PriceCharting average below $15 use the highest sale in that condition's PriceCharting list without exclusions or verification. The average is a fallback when no usable price is available. Research this item runs full checks. Missing values, $15 and above, hardware, toys-to-life, edition baselines and specific pricing rules retain full research.</li>
+            <li>Loose Switch / Switch 2 games when matching GameStop pre-owned stock is confirmed: exactly GameStop for Nintendo-published games, or $5 less for other publishers. No extra rounding, premiums or deductions. Unknown publisher needs review. Out-of-stock, unknown stock or missing GameStop prices use normal pricing.</li>
+            <li>Otherwise, Nintendo-published pre-owned Switch / Switch 2 games released within 3 years: exactly MSRP minus $5, with no further premiums, deductions or rounding. Missing or conflicting publisher/MSRP details need review.</li>
+            <li>Ordinary games with a PriceCharting average below $15 use the highest matching sale after local identity, condition and outlier checks, without sale verification. All rows remain visible with exclusion reasons. The average is a fallback when no eligible price is available. Research this item runs full checks. Missing values, $15 and above, hardware, toys-to-life, edition baselines and specific pricing rules retain full research.</li>
             <li>Researched baseline for other games: highest eligible eBay sale, lowest Amazon offer, or GameStop.</li>
             <li>Games with a valid sale and either sold or lowest Amazon above $502 ($500 + $2 buffer): use sold evidence and the GameStop minimum; Amazon is reference-only.</li>
             <li>Amazon: use the lowest eligible offer for the selected condition, including shipping.</li>
@@ -6966,6 +6997,7 @@ function floorMath(b, r) {
   if (r.cibFloor) return `${floorMath(b, { ...r, price: r.beforeCibFloor, cibFloor: null })} → held at CIB price ${money(r.cibFloor)}`;
   if (r.sportsDiscount) return `${floorMath(b, { ...r, price: r.price + r.sportsDiscount, sportsDiscount: 0 })} → sports under $20 −${money(r.sportsDiscount)}: ${money(r.price)}`;
   if (b.from === 'msrp') return `MSRP ${money(b.msrp)} − $5.00 = ${money(r.price)} · exact price`;
+  if (b.from === 'switchgs') return `GameStop pre-owned ${money(b.gamestopPrice)}${b.switchDiscount ? ' − $5.00' : ' matched'} = ${money(r.price)} · exact price`;
   const parts = [`${FROM_LABELS[b.from] || ''} ${money(b.basis)}`];
   if (r.premium) parts.push(`${premiumText(r.premium)}: ${money(r.premiumBasis)}`);
   if (r.toy) {
@@ -6990,6 +7022,7 @@ const floorBasisInfo = (b) => ({
   saleDate: ['sale', 'pcsale'].includes(b.from) ? b.sale?.date || '' : '',
   reviewNotes: b.checks || [],
   ...(b.from === 'msrp' ? { msrp: b.msrp, msrpUrl: b.msrpUrl } : {}),
+  ...(b.from === 'switchgs' ? { gamestopPrice: b.gamestopPrice, switchPublisher: b.switchPublisher, switchDiscount: b.switchDiscount } : {}),
 });
 
 function addFloorItem() {
@@ -7101,7 +7134,7 @@ function onFloorPricerChange(e) {
 
 /* ---------------------------------------------------------------- the list */
 
-const FROM_LABELS = { msrp: 'MSRP minus $5', standard: 'Standard-game baseline', sale: 'eBay sale', pcsale: 'PriceCharting sale', toyaverage: 'PriceCharting market average', pricecharting: 'PriceCharting', retailsell: 'PriceCharting retail sell', gamestop: 'GameStop', amazon: 'Amazon', amazonMid: 'Toward Amazon', ebay: 'eBay', typed: 'Typed' };
+const FROM_LABELS = { switchgs: 'Loose Switch · in-stock GameStop', msrp: 'MSRP minus $5', standard: 'Standard-game baseline', sale: 'eBay sale', pcsale: 'PriceCharting sale', toyaverage: 'PriceCharting market average', pricecharting: 'PriceCharting', retailsell: 'PriceCharting retail sell', gamestop: 'GameStop', amazon: 'Amazon', amazonMid: 'Toward Amazon', ebay: 'eBay', typed: 'Typed' };
 
 // A re-check's suggestion that differs from the list price (it.recheck = { price, basis, from, saleDate, at } or { error }).
 const recheckChanged = (it) => !!globalThis.P2WDeadGames && !deadGameHeld(it.name, it.platform)

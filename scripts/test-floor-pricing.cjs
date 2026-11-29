@@ -807,6 +807,51 @@ test('Amazon-driven prices through $80 use the same nearest $5 rounding as other
   const floors=invoke('floorPrice',2799,{amazonRounding:true,referenceMin:2799,gs:2700});assert.equal(floors.price,3000,'Reference minimum cannot undo Amazon rounding');
 });
 
+test('loose Switch GameStop rule requires matching in-stock evidence and confirmed publisher', () => {
+  const p = {...item, 'product-name':'Pokemon Adventure', 'console-name':'Nintendo Switch', 'release-date':'2017-03-03', 'gamestop-price':3499, 'loose-price':999};
+  const publisher = {asin:'B000000001',title:'Pokemon Adventure Nintendo Switch',publishers:['Nintendo'],publisherSource:'amazon-publisher'};
+  const c = cur(p, {condition:'loose', quickPricingEnabled:true, gamestopStock:{state:'in',title:publisher.title},
+    amazon:{found:false,publisherCandidates:[publisher]},sales:{loose:[{title:'Pokemon Adventure Nintendo Switch cartridge only',price:7500}]}});
+  for (const system of ['Nintendo Switch','Nintendo Switch 2']) {
+    const selected = {...c,product:{...p,'console-name':system},gamestopStock:{state:'in',title:`Pokemon Adventure ${system}`},
+      amazon:{publisherCandidates:[{...publisher,title:`Pokemon Adventure ${system}`}]}};
+    const first = invoke('floorResult',selected);
+    assert.equal(first.r.price,3499); assert.equal(first.r.exact,true); assert.equal(first.premium,null);
+    assert.equal(first.b.from,'switchgs'); assert.equal(invoke('floorQuickPricing',selected),false);
+    assert.equal(invoke('floorBasisInfo',first.b).gamestopPrice,3499);
+    assert.match(invoke('floorMath',first.b,first.r),/matched.*exact price/);
+    const third = invoke('floorResult',{...selected,amazon:{publisherCandidates:[{...publisher,title:`Pokemon Adventure ${system}`,publishers:['Ubisoft']}]}});
+    assert.equal(third.r.price,2999,'Publisher metadata, not Pokemon in the title, decides the discount');
+    assert.equal(third.b.switchDiscount,500); assert.equal(third.premium,null);
+    assert.equal(invoke('floorResult',{...selected,typed:2345}).r.price,2345);
+  }
+  for (const stock of [{state:'out',title:publisher.title},{state:'unknown'},{state:'in'},
+    {state:'in',title:'Different Game Nintendo Switch'},{state:'in',title:publisher.title,mismatch:true}]) {
+    const fallback={...c,gamestopStock:stock};
+    assert.equal(invoke('floorSwitchGsBasis',fallback),null,JSON.stringify(stock));
+    assert.equal(invoke('floorQuickPricing',fallback),false,'Pokemon keeps its normal specific-premium research');
+  }
+  const unavailable={...c,product:{...p,'gamestop-price':0}};
+  assert.equal(invoke('floorSwitchGsBasis',unavailable),null,'Missing price uses normal pricing');
+  assert.equal(invoke('floorQuickPricing',{...c,product:{...p,'product-name':'Example Adventure'},gamestopStock:{state:'out',title:'Example Adventure Nintendo Switch'}}),true,'Ordinary under-$15 games return to quick pricing');
+  for (const amazon of [{loading:true},{error:'offline'},{incomplete:true,publisherCandidates:[publisher]},
+    {publisherCandidates:[{...publisher,title:'Different Game Nintendo Switch'}]},
+    {publisherCandidates:[{...publisher,publishers:['Nintendo','Ubisoft']}]}]) {
+    const r=invoke('floorResult',{...c,amazon});assert.equal(r.r,null);assert.ok(r.b.waiting||r.b.need);
+  }
+  const pending={...c,gamestopStock:{state:'loading'}};
+  assert.equal(invoke('floorResult',pending).r,null);assert.equal(invoke('floorEstimate',pending),null);
+  const cheap={...c,product:{...p,'gamestop-price':499},amazon:{publisherCandidates:[{...publisher,publishers:['Ubisoft']}]}};
+  assert.match(invoke('floorResult',cheap).b.need,/zero or negative/);
+  for(const condition of ['cib','new']) assert.equal(invoke('floorSwitchGsBasis',{...c,condition}),null);
+  for(const name of ['Nintendo Switch Console','Nintendo Switch Pro Controller'])
+    assert.equal(invoke('floorSwitchGsBasis',{...c,product:{...p,'product-name':name}}),null);
+  const recent={...c,quickPricingEnabled:false,product:{...p,'release-date':new Date().toISOString().slice(0,10)},
+    amazon:{publisherCandidates:[publisher],msrpCandidates:[{...publisher,msrp:5999,msrpSource:'amazon-list-price'}]}};
+  assert.equal(invoke('floorResult',recent).r.price,3499,'In-stock rule takes priority over recent MSRP');
+  assert.equal(invoke('floorResult',{...recent,gamestopStock:{state:'out',title:publisher.title}}).r.price,5499,'Out of stock restores the normal MSRP rule');
+});
+
 test('recent pre-owned Switch games keep exact MSRP minus $5 through all pricing adjustments', () => {
   const release = new Date().toISOString().slice(0,10);
   const product = {...item, 'product-name':'Pokemon New Adventure', 'console-name':'Nintendo Switch', 'release-date':release, 'gamestop-price':12000};
