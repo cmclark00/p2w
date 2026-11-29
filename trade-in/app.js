@@ -5167,21 +5167,44 @@ async function fetchFloorQuickSales(product) {
   } catch (err) { return { error: err.message }; }
 }
 function floorQuickSales(cur) {
-  // Trust the selected PriceCharting condition bucket in quick mode. Do not
-  // inherit full-research exclusions or verification from another snapshot.
-  return (cur.quickSales?.sales?.[cur.condition] || []).map((s, i) => ({
+  // Local checks only: no extra requests, archive checks or inherited research state.
+  const sales = (cur.quickSales?.sales?.[cur.condition] || []).map((s, i) => ({
     title: s.title, url: s.url, date: s.date, price: Number(s.price), i,
   })).filter(s => Number.isFinite(s.price) && s.price > 0).sort((a, b) => b.price - a.price);
+  const market = Number(cur.product?.[PC_FIELDS.market[cur.condition]]);
+  const limit = market > 0 ? market * FLOOR_SALE_PC_LIMIT_RATIO + FLOOR_PRICE_CUTOFF_BUFFER : Infinity;
+  for (const sale of sales) {
+    sale.exclusion = floorListingMismatch(sale.title, cur.product)
+      || floorLooseConditionMismatch(sale.title, cur.condition, cur.product)
+      || (HOME_CONSOLE_RE.test(sale.title) ? 'Console/hardware bundle, not the game' : null)
+      || (floorOdd(sale, cur.condition, rhythmKind(cur.product?.['product-name']), cur.product) ? 'Non-comparable item or condition' : null);
+    sale.odd = !!sale.exclusion;
+    if (!sale.odd && sale.price > limit) {
+      sale.outlier = { pcMarket: market, pcLimit: limit };
+      sale.exclusion = `Above 3× PriceCharting plus $2 (${money(limit)})`;
+    }
+  }
+  const normal = sales.filter(s => !s.odd && !s.outlier);
+  if (normal.length >= FLOOR_SALE_OUTLIER_MIN) {
+    const [top, next] = normal;
+    if (top.price > Math.max(next.price * FLOOR_SALE_OUTLIER_RATIO, next.price + FLOOR_SALE_OUTLIER_GAP) + FLOOR_PRICE_CUTOFF_BUFFER) {
+      top.outlier = { nextPrice: next.price, lowerCount: normal.length - 1 };
+      top.exclusion = `Isolated high sale; next comparable ${money(next.price)}`;
+    }
+  }
+  return sales;
 }
 function floorQuickBasis(cur) {
-  const checks = ['Quick pricing: highest sale in the selected PriceCharting condition, without exclusion filters or sale verification. Amazon and direct eBay searches are skipped. Use Research this item for full checks.'];
+  const checks = ['Quick pricing: highest matching PriceCharting sale after local title, condition and price-outlier checks. Sales are not verified. Amazon and direct eBay searches are skipped. Use Research this item for full checks.'];
   if (cur.typed != null) return { basis: cur.typed, from: 'typed', quick: true, checks };
   if (!cur.quickSales || cur.quickSales.loading) return { basis: null, quick: true, waiting: true, checks };
   const sales = floorQuickSales(cur);
-  const sale = sales[0];
+  const sale = sales.find(s => !s.odd && !s.outlier);
+  const excluded = sales.filter(s => s.odd || s.outlier).length;
+  if (excluded) checks.push(`${excluded} PriceCharting sale${excluded === 1 ? '' : 's'} excluded from quick pricing; reasons are shown in the sales list.`);
   if (sale) return { basis: sale.price, from: 'pcsale', sale, quick: true, checks };
   checks.push(cur.quickSales.error ? `PriceCharting sales check failed: ${cur.quickSales.error}. Using the condition average as fallback; research before labeling.`
-    : 'No PriceCharting sale with a usable price found for this condition. Using the condition average as fallback.');
+    : 'No matching PriceCharting sale passed the quick checks. Using the condition average as fallback.');
   return { basis: Number(cur.product[PC_FIELDS.market[cur.condition]]), from: 'pricecharting', quick: true,
     quickFallback: true, checks };
 }
@@ -5660,6 +5683,11 @@ function floorKnownGameTitle(title, product) {
     title = String(title).replace(/\b(?:with\s+|includes?\s+)?(?:free\s+)?(?:ps5|playstation\s*5)\s+upgrade(?:\s+(?:available|included))?\b/gi, ' ');
   }
   const core = floorTitleWords(floorVariantName(product)).filter(w => w !== 'legend').join(' ');
+  // PriceCharting shortens the original PS2 release to Metal Gear Solid 2.
+  // Keep Substance, other games and edition qualifiers for the normal checks.
+  if (/^(?:playstation 2|ps2)$/.test(floorGamePlatform(product)) && core === 'metal gear solid 2') {
+    title = String(title || '').replace(/\b(metal\s+gear\s+solid\s+(?:2|II))\s*[:\-]?\s*sons\s+of\s+liber(?:t)?y\b/gi, '$1');
+  }
   // Sellers expand this annual series' two-digit year and include its publisher.
   // Normalize the whole franchise phrase, retaining the actual year/edition.
   // This is a title alias, never a pricing exception or a generic year eraser.
@@ -6641,7 +6669,7 @@ function floorSaleDateHtml(s) {
 function floorSaleTable(rows, b, selectable = true) {
   return `<table class="floor-sales"><tbody>${rows.map(s => `<tr${selectable ? ` data-sale="${s.i}"` : ''} class="${['sale', 'pcsale'].includes(b.from) && b.sale?.i === s.i ? 'picked' : ''}${s.odd || s.outlier ? ' odd' : ''}">
     <td class="num">${money(s.price)}</td>
-    <td>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
+    <td>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
     <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>Direct eBay · ${esc(s.conditionText)}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
 function floorSalesHtml(cur, sales, b) {
@@ -6828,7 +6856,7 @@ function renderFloorPricer() {
     <div class="floor-body">
       <div class="floor-sales-wrap">
         ${quick ? `<div class="eyebrow">${esc(GAME_CONDITIONS[cur.condition])} PriceCharting sales · quick pricing</div>
-        <p class="muted small-print">${b.quickFallback ? 'PriceCharting average fallback. ' : b.sale ? `Highest PriceCharting sale: ${money(b.sale.price)}. ` : ''}Unfiltered · not verified. Use <strong>Research this item</strong> for full checks.</p>
+        <p class="muted small-print">${b.quickFallback ? 'PriceCharting average fallback. ' : b.sale ? `Highest matching PriceCharting sale: ${money(b.sale.price)}. ` : ''}Local checks only · sales not verified. Use <strong>Research this item</strong> for full checks.</p>
         ${floorQuickSalesHtml(cur, b)}` : `
         <div class="eyebrow">Recent ${esc(GAME_CONDITIONS[cur.condition])} eBay sales · PriceCharting + direct search</div>
         ${floorDirectSearchHtml(cur)}

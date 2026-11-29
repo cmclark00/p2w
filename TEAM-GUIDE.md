@@ -830,12 +830,14 @@ Guide (the Google Sheet tab).
    automatic replay of earlier scans after reloading. A helper is still needed
    for fresh eBay checks. Use **Save session** to keep items you added to the list.
    Ordinary games with a **PriceCharting value below $15 in that condition**
-   show a **Quick price** from the **highest PriceCharting sale** for
+   show a **Quick price** from the **highest matching PriceCharting sale** for
    that condition, with normal rounding and deductions. The tool reads one
-   PriceCharting page without filtering its listings or verifying the sales.
-   The sales list stays visible, with the highest sale highlighted; click a title
+   PriceCharting page and checks titles, editions, platforms, regions, packaging,
+   bundles and unusually high prices locally, without opening individual listings.
+   Sales remain unverified. The full sales list stays visible with skipped rows
+   showing their reasons and the selected sale highlighted; click a title
    to inspect it or **Show all** to see more than the first eight rows.
-   If no usable sale price is available, it clearly labels the average as a fallback.
+   If no sale passes these checks, it clearly labels the average as a fallback.
    These skip Amazon and direct eBay research and do not use GameStop as a minimum.
    Click **Research this item** beside the price whenever a closer check is
    needed; it runs the normal sold-listing, Amazon and GameStop checks.

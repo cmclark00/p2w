@@ -43,15 +43,15 @@ function engine(request) {
   quickPending.resolve(quickData);
   await tick();
   assert.equal(quickCalls.length,1,'Repaints do not repeat the selected-page lookup');
-  assert.equal(quick.run('floorResult(floorCur).r.price'),5000,'Highest PC sale wins without exclusions or unchecked GameStop');
+  assert.equal(quick.run('floorResult(floorCur).r.price'),2500,'Highest locally eligible PC sale wins without unchecked GameStop');
   assert.equal(quick.run('floorBasis().from'),'pcsale');
-  assert.equal(quick.run('floorQuickSales(floorCur).length'),5,'Quick mode keeps bundles, platform/region mismatches and high outliers');
+  assert.equal(quick.run('floorQuickSales(floorCur).length'),5,'Rejected rows remain visible for review');
   assert.equal(quick.run('floorCur.salesRequested'),undefined);
   assert.equal(quick.run('floorCur.fullRequested'),undefined,'Missing UPC alone does not trigger research');
   assert.equal(quick.run('floorCur.directEbay'),undefined);
   assert.equal(quick.run('floorCur.amazon'),undefined);
-  assert.match(quick.element('#floorPricer').innerHTML,/Highest PriceCharting sale: \$50.00/);
-  assert.match(quick.element('#floorPricer').innerHTML,/Unfiltered · not verified/);
+  assert.match(quick.element('#floorPricer').innerHTML,/Highest matching PriceCharting sale: \$25.00/);
+  assert.match(quick.element('#floorPricer').innerHTML,/Local checks only · sales not verified/);
   assert.match(quick.element('#floorPricer').innerHTML,/class="floor-sales"/);
   assert.match(quick.element('#floorPricer').innerHTML,/class="picked"/);
   assert.match(quick.element('#floorPricer').innerHTML,/Bundle Lot of 3 Games/);
@@ -60,7 +60,7 @@ function engine(request) {
   assert.match(quick.element('#floorPricer').innerHTML,/data-floor-act="add">/);
   assert.doesNotMatch(quick.element('#floorPricer').innerHTML,/No matching offers|Reading recent sales/);
   assert.equal(quick.run('floorBasisInfo(floorBasis()).quickPricing'),true,'Saved result records skipped research');
-  assert.equal(quick.run(`floorResult({...floorCur,condition:'new'}).r.price`),5000,'Quick sealed price retains CIB sale floor');
+  assert.equal(quick.run(`floorResult({...floorCur,condition:'new'}).r.price`),2500,'Quick sealed price retains locally checked CIB sale floor');
   assert.equal(quick.run('floorBasisInfo(floorBasis()).saleDate'),new Date().toISOString().slice(0,10));
   assert.equal(quick.run(`floorBasis({...floorCur,quickSales:{sales:{loose:[],cib:[],new:[]}}}).quickFallback`),true);
   assert.equal(quick.run(`floorResult({...floorCur,quickSales:{error:'offline'}}).r.price`),1500,'Failed lookup visibly falls back to condition average');
@@ -122,7 +122,7 @@ function engine(request) {
   assert.equal(quickRecheck.run('amzCalls'),2);
   assert.equal(quickRecheck.run('stockCalls'),2);
   assert.equal(quickRecheck.run('floor.items[0].recheck.quickPricing'),true);
-  assert.equal(quickRecheck.run('floor.items[0].recheck.price'),5000,'Saved quick rechecks use highest unfiltered sale');
+  assert.equal(quickRecheck.run('floor.items[0].recheck.price'),2500,'Saved quick rechecks apply the same local checks');
   assert.equal(quickRecheck.run('floor.items[1].recheck.quickPricing'),undefined);
   quickRecheck.run('useRecheck(floor.items[0]);useRecheck(floor.items[1]);');
   assert.equal(quickRecheck.run('floor.items[0].quickPricing'),true);

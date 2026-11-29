@@ -1922,7 +1922,7 @@ test('preorders, multi-game lots and unknown named editions are held for review'
   assert.equal(invoke('floorListingMismatch', 'Example Game Zelda 40th Edition PS4', product), null);
 });
 
-test('named content packs stay filtered in research and Amazon, but quick mode trusts PriceCharting', () => {
+test('named content packs stay filtered in research, Amazon and quick pricing', () => {
   const product = { ...item, 'product-name': 'The Evil Within', 'console-name': 'Xbox One', 'cib-price': 809 };
   const packTitle = 'The Evil Within (Xbox One, 2014) with Fighting Chance Pack Lenticular Slipcover';
   for (const title of [packTitle, 'The Evil Within Xbox One Fighting Chance Pack',
@@ -1950,35 +1950,66 @@ test('named content packs stay filtered in research and Amazon, but quick mode t
   const sales = { cib: [{ title: packTitle, price: 1529, date: '2026-11-01' },
     { title: 'The Evil Within Xbox One CIB', price: 1299, date: '2026-11-02' }] };
   const quick = invoke('floorQuickBasis', cur(product, { quickSales: { sales } }));
-  assert.equal(quick.basis, 1529);
+  assert.equal(quick.basis, 1299);
   const full = invoke('floorResult', cur(product, { sales }));
   assert.equal(full.b.basis, 1299);
 });
 
-test('quick sales use only the selected condition, bypass all exclusions and remain inspectable', () => {
+test('quick sales locally reject mismatches and outliers, retain history and remain inspectable', () => {
   const product = { ...item, 'product-name': 'Metal Gear Solid 2', 'console-name': 'Playstation 2', 'cib-price': 999 };
   const rows = [
     { title: 'Metal Gear Solid 2 Sons of Libery PS2 CIB', price: 6000, date: '2020-01-01', odd: true, outlier: {}, verification: { state: 'ended' } },
     { title: 'Metal Gear Solid 2 PS2 bundle', price: 5000 },
     { title: 'Metal Gear Solid 2 PS2 Disc Only', price: 4000 },
     { title: 'Metal Gear Solid 2 PS2 PAL', price: 3000 },
-    ...Array.from({ length: 6 }, (_, i) => ({ title: `PriceCharting row ${i}`, price: 2000 - i })),
+    ...Array.from({ length: 6 }, (_, i) => ({ title: 'Metal Gear Solid 2 Sons of Libery PS2 CIB', price: 2000 - i, date:'2020-01-01', odd:true, verification:{state:'ended'} })),
     { title: 'Invalid price', price: 'bad' }, { title: 'Zero price', price: 0 },
   ];
   const c = cur(product, { quickSales: { sales: { cib: rows, new: [{ title: 'Sealed', price: 20000 }] } },
     sales: { cib: [{ title: 'Stale research', price: 30000 }] }, directEbay: { sales: [{ price: 40000 }] } });
   const basis = invoke('floorQuickBasis', c);
-  assert.equal(basis.basis, 6000);
+  assert.equal(basis.basis, 2000);
   const sales = invoke('floorQuickSales', c);
   assert.equal(sales.length, 10);
-  assert.equal(sales.some(s => s.odd || s.outlier || s.verification), false);
+  assert.equal(sales.filter(s => s.odd || s.outlier).length, 4);
+  assert.equal(sales.some(s => s.verification), false,'Quick mode does not inherit old verification failures');
+  assert.equal(sales.find(s=>s.price===2000).odd,false,'Known subtitle spelling and old history are retained');
+  assert.equal(invoke('floorListingMismatch', 'Metal Gear Solid 2 Sons of Liberty PS2 CIB', product), null);
+  assert.ok(invoke('floorListingMismatch', 'Metal Gear Solid 2 Substance PS2 CIB', product));
+  assert.ok(invoke('floorListingMismatch', 'Metal Gear Solid 2 Sons of Liberty and Metal Gear Solid 3 PS2', product));
   const html = invoke('floorQuickSalesHtml', c, basis);
   assert.match(html, /Sons of Libery/);
   assert.match(html, /2020-01-01/);
   assert.match(html, /Show all 10 PriceCharting sales/);
-  assert.doesNotMatch(html, /PriceCharting row 5|data-sale="/);
-  assert.match(invoke('floorQuickSalesHtml', { ...c, showAll: true }, basis), /PriceCharting row 5/);
+  assert.doesNotMatch(html, /data-sale="/);
+  assert.match(invoke('floorQuickSalesHtml', { ...c, showAll: true }, basis), /\$19\.95/);
   assert.match(invoke('floorQuickSalesHtml', { ...c, quickSales: { error: '<offline>' } }, {}), /&lt;offline&gt;/);
+});
+
+test('NBA 2K22 quick pricing rejects the Switch console and high outlier without marketplace research', () => {
+  const p={id:'1','product-name':'NBA 2K22','console-name':'Nintendo Switch','release-date':'2021-09-10','cib-price':843};
+  const rows=[
+    {title:'Nintendo Switch with 2 Neon Blue Joy-Cons HAC-001 Console NBA 2K22 64GB SD Card',price:10999},
+    {title:'NBA 2K22 - Nintendo Switch',price:3594},
+    {title:'NBA 2K22 Nintendo Switch - Complete CIB',price:1795},
+    {title:'NBA 2K22 Nintendo Switch 2021 Cart and Case Great Condition',price:1479},
+    {title:'2K NBA 2K22 Sports Basketball Game Online Play Nintendo Switch In-Game Purchases',price:1299},
+    {title:'NBA 2K22 for Nintendo Switch Game',price:1200},
+  ];
+  const c=cur(p,{quickPricingEnabled:true,quickSales:{sales:{cib:rows}}});
+  assert.equal(invoke('floorQuickPricing',c),true);
+  const sales=invoke('floorQuickSales',c);
+  assert.ok(sales[0].odd);assert.ok(sales[1].outlier);
+  assert.equal(invoke('floorQuickBasis',c).basis,1795);
+  assert.equal(invoke('floorResult',c).r.price,1500,'Nearest $5 then existing sports adjustment');
+  const html=invoke('floorQuickSalesHtml',c,invoke('floorQuickBasis',c));
+  assert.match(html,/Console NBA 2K22/);assert.match(html,/Above 3× PriceCharting/);
+  const bad={...c,quickSales:{sales:{cib:rows.slice(0,2)}}};
+  assert.equal(invoke('floorQuickBasis',bad).quickFallback,true);
+  assert.equal(invoke('floorQuickBasis',bad).basis,843);
+  const isolated={...c,quickSales:{sales:{cib:[2500,1200,1150,1100].map(price=>({title:'NBA 2K22 Nintendo Switch CIB',price}))}}};
+  assert.ok(invoke('floorQuickSales',isolated)[0].outlier);
+  assert.equal(invoke('floorQuickBasis',{...c,typed:2000}).basis,2000,'Staff override remains explicit');
 });
 
 test('normal naming, selected extras and genuine collections remain comparable', () => {

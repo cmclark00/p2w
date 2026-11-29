@@ -562,16 +562,20 @@ The site's **only server-side code**. Everything else is static.
     `node scripts/test-floor-direct.cjs`.
   - Interactive ordinary games with a positive selected-condition PriceCharting
     market value **below $15** use quick pricing from the **highest
-    selected-condition PriceCharting sale**, with existing rounding/deductions.
-    One selected-page `pc/sales` request supplies all conditions. Quick mode trusts
-    the selected condition bucket without title, packaging, region, age, bundle,
-    outlier or verification exclusions; only unusable/nonpositive prices are skipped.
+    matching selected-condition PriceCharting sale**, with existing rounding/deductions.
+    One selected-page `pc/sales` request supplies all conditions. Local title,
+    edition, platform, region, packaging and bundle checks reject mismatches.
+    Existing outlier limits apply: above 3× the condition average plus $2, or
+    an isolated high sale among at least four comparables (1.5× the next sale
+    or $5 above it, whichever is greater, plus $2). No age or verification checks
+    run, and unusable/nonpositive prices are skipped.
     The linked sales list shows eight rows initially, with a show-all toggle and
-    the driving sale highlighted. It is labeled unfiltered/not verified; selecting
+    the driving sale highlighted and excluded rows retained with reasons. It is
+    labeled local checks only/not verified; selecting
     a row does not start helper research or override the highest-sale basis.
     No sibling-page discovery,
     Amazon, direct eBay/helper research or GameStop floor runs in quick mode.
-    Until sales load, Add is disabled. With no usable sale price (or a failed lookup),
+    Until sales load, Add is disabled. With no sale passing local checks (or a failed lookup),
     the condition average is an explicitly labeled fallback. `quickSales` is
     separate from full-research state so late responses cannot overwrite it.
     Exactly $15, missing values, hardware, toys-to-life, rhythm titles, standard
