@@ -2606,9 +2606,7 @@ Three via **Formspree** (endpoints are public client-side by design):
 
 - `team.html`: the displayed individuals plus the full-crew group shot
   (`assets/team/full-crew.jpg`) have real photos and written bios
-  (Mark, Josiah, Nick, Corey, Travis, Keith). The event manager card is omitted
-  while the role is open; `careers.html` lists Event Manager in the role cards
-  and application choices. Keith's bio also appears on `repairs.html`
+  (Mark, Josiah, Nick, Corey, Travis, Keith). Keith's bio also appears on `repairs.html`
   (same text in both spots).
 - **`showcase/` partially re-shot; `upgrades/` restored from the old shots.**
   All photos were originally deleted to be re-shot (saved ~50 MB); each card
