@@ -2050,8 +2050,12 @@ The site's **only server-side code**. Everything else is static.
     lacked it) × the game's retail CIB buy ÷ CIB market, then the game
     rule applies (credit = cash × 1.5).
     **Safety check (Dec. 2):** `caseValueReview()` withholds automatic offers
-    when a valued case/box has a positive box-only value at or above its positive
-    CIB market value. Show both amounts and require a reviewed Cash offer; never
+    when the box-only value and `max(0, CIB − Loose)` differ by **more than 3×
+    AND at least $5**, in either direction. All three source prices must be
+    positive and finite; missing/zero prices do not count as a zero gap. Case
+    component lookups include Loose. Show all source amounts and the subtraction;
+    negative differences are compared as zero and labeled. Being at/above CIB
+    alone no longer triggers review. Require a reviewed Cash offer; never
     silently fall back to $0.25 for this anomaly. Normal first-party valuation
     and cardboard treatment remain. Explicit Cash/Value overrides work and keep
     the review explanation. Restored drafts recompute the check and completion

@@ -757,14 +757,19 @@ const isCaseLine = (line) => line.source === 'pc' && line.condition === CASE_ONL
 const cardboardGameBox = (line) => line.packaging ? line.packaging === 'cardboard'
   : /^(?:nes|super nintendo|nintendo 64|gameboy|gameboy color|gameboy advance|game boy|game boy color|game boy advance|virtual boy|game gear|atari 2600|atari 5200|atari 7800|atari lynx|atari jaguar|intellivision|colecovision|odyssey 2|sega 32x)$/.test(norm(line.platform).replace(/^(?:pal|jp) /, ''));
 const valuedCase = (line, s = settings) => cardboardGameBox(line) || caseFirstParty(line, s);
-// Component estimates can accidentally equal the whole game (Xenoblade X:
-// box $9.58, CIB $9.58). Keep the exception, but require a reviewed offer when
-// the box would consume all or more of the complete game's market value.
+// Compare independent market estimates, not the box directly with the whole
+// game. The CIB-minus-Loose gap includes packaging/manuals; small differences
+// are normal. Only a large relative AND dollar disparity needs staff review.
+const CASE_VALUE_REVIEW_RATIO = 3;
+const CASE_VALUE_REVIEW_GAP = 500;
 function caseValueReview(line, s = settings) {
   if (!isCaseLine(line) || !valuedCase(line, s)) return null;
-  const box = line.prices?.[BOX_KEY], cib = line.prices?.[PC_FIELDS.market.cib];
-  return Number.isFinite(box) && Number.isFinite(cib) && box > 0 && cib > 0 && box >= cib
-    ? `Review box value: PriceCharting box-only ${money(box)} is ${box === cib ? 'equal to' : 'above'} the complete game ${money(cib)}` : null;
+  const box = line.prices?.[BOX_KEY], cib = line.prices?.[PC_FIELDS.market.cib], loose = line.prices?.[PC_FIELDS.market.loose];
+  if (![box, cib, loose].every(v => Number.isFinite(v) && v > 0)) return null;
+  const difference = cib - loose, gap = Math.max(0, difference);
+  return Math.max(box, gap) > Math.min(box, gap) * CASE_VALUE_REVIEW_RATIO
+    && Math.abs(box - gap) >= CASE_VALUE_REVIEW_GAP
+    ? `Review box value: PriceCharting box-only ${money(box)} versus CIB ${money(cib)} − Loose ${money(loose)} = ${money(difference)}; values are more than 3× and at least $5 apart${difference < 0 ? ' (negative difference compared as $0)' : ''}` : null;
 }
 
 // Component market values are estimates for this condition, not cash offers.
@@ -1258,7 +1263,7 @@ const tradeManualPending = () => trade.lines.some(l => needsComponentPrices(l) &
 function loadTradeManualPrices(line) {
   if (!needsComponentPrices(line) || !tokenSet || !/^\d+$/.test(line.pcId || '')) return null;
   const fields = isManualLine(line) ? [MANUAL_KEY] : isCaseLine(line)
-    ? [BOX_KEY, PC_FIELDS.market.cib, PC_FIELDS['retail-buy'].cib] : [...PRICE_KEYS, BOX_KEY, MANUAL_KEY];
+    ? [BOX_KEY, PC_FIELDS.market.loose, PC_FIELDS.market.cib, PC_FIELDS['retail-buy'].cib] : [...PRICE_KEYS, BOX_KEY, MANUAL_KEY];
   if (fields.every(k => k in (line.prices || {}))) return null;
   const previous = tradeManualLoads.get(line);
   const fieldKey = fields.join('|');

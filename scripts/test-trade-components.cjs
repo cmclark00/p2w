@@ -12,7 +12,7 @@ run(`tokenSet=true;var calls=0,resolveLookup,rejectLookup,notices=[];
   toast=m=>notices.push(m);commit=()=>{saveTrade();for(const l of trade.lines)loadTradeManualPrices(l);};
   PC.byId=()=>{calls++;return new Promise((resolve,reject)=>{resolveLookup=resolve;rejectLookup=reject;});};
   var fresh=()=>({id:'line',pcId:'123',source:'pc',category:'game',name:'Example Adventure',platform:'Playstation 2',
-    condition:'manual',qty:1,prices:{'manual-only-price':1000,'cib-price':4000,'retail-cib-buy':2400,'box-only-price':800},deductions:[]});
+    condition:'manual',qty:1,prices:{'manual-only-price':1000,'loose-price':2000,'cib-price':4000,'retail-cib-buy':2400,'box-only-price':800},deductions:[]});
   var line=fresh();trade.lines=[line];`);
 assert.equal(run('priceLine(line).cash'),300);
 assert.equal(run('priceLine(line).credit'),450);
@@ -54,7 +54,7 @@ for(const box of [958,1200]) {
   assert.equal(run('priceLine(suspect).cash'),null,'Suspicious component cannot pay the full-game offer');
   assert.equal(run('priceLine(suspect).credit'),null);
   assert.equal(run('priceLine(suspect).flat'),false,'Do not silently replace the exception with 25 cents');
-  assert.match(run('priceLine(suspect).guide.note'),/Review box value.*complete game.*reviewed Cash offer/);
+  assert.match(run('priceLine(suspect).guide.note'),/Review box value.*CIB \$9.58 − Loose \$9.55 = \$0.03.*reviewed Cash offer/);
   assert.equal(run('priceLine({...suspect,platform:"NES",firstParty:"no"}).cash'),null,'Cardboard uses review, never flat fallback');
   assert.equal(run('priceLine({...suspect,category:"pokemon"}).cash'),null,'Market-based category cannot bypass guard');
 }
@@ -69,7 +69,20 @@ ctx.savedDraft=stored.get('p2w-trade');run('trade.lines=JSON.parse(savedDraft).l
 assert.equal(run('priceLine(trade.lines[0]).cash'),null,'Restored drafts re-evaluate suspicious values');
 run('openComplete()');assert.match(run('notices.at(-1)'),/still need a price/);
 run('trade.lines=[line]');
-assert.equal(run('caseValueReview({...suspect,prices:{...suspect.prices,"box-only-price":957}})'),null,'No invented percentage cap on legitimate first-party values');
+for (const [loose,cib,box,review] of [
+  [955,958,900,true], // Much too high versus the gap, even below CIB.
+  [1000,5000,500,true], // Much too low versus the gap also needs review.
+  [100,1000,1000,false], // Box at CIB is not by itself suspicious.
+  [100,1000,1100,false], // Nor is a slightly higher independent box estimate.
+  [1000,1100,599,false], [1000,1100,600,true], // Dollar-gap boundary.
+  [1000,1500,1500,false], [1000,1500,1501,true], // Ratio boundary.
+  [1000,1000,499,false], [1000,1000,500,true], // Near-zero gaps need a dollar buffer.
+  [1500,1000,600,true], // Negative market difference is treated as zero.
+  [0,958,958,false], [null,958,958,false], [955,0,958,false],
+]) {
+  ctx.comparison={loose,cib,box};
+  assert.equal(run('!!caseValueReview({...suspect,prices:{"loose-price":comparison.loose,"cib-price":comparison.cib,"box-only-price":comparison.box}})'),review,JSON.stringify(ctx.comparison));
+}
 assert.equal(run('priceLine({...suspect,prices:{}}).cash'),25,'Existing missing-data plastic fallback stays intact');
 assert.equal(run('isPlain({...line,packaging:"cardboard"})'),false,'Marked packaging cannot merge into an unmarked line');
 assert.match(run('adjustHtml(line)'),/packaging:cardboard/);
@@ -80,6 +93,10 @@ assert.equal(JSON.parse(stored.get('p2w-trade')).lines[0].packaging,'cardboard')
 run(`onLineClick({target:{closest:()=>({dataset:{action:'unpackaging'},closest:()=>({dataset:{id:line.id}})})}});`);
 assert.equal(run('line.packaging'),undefined);
 (async()=>{
+  run('line={...fresh(),condition:CASE_ONLY,name:"Xenoblade Chronicles X",prices:{"box-only-price":958,"cib-price":958,"retail-cib-buy":380}};trade.lines=[line];var gapLoad=loadBoxPrice(line);');
+  assert.equal(run('tradeManualPending()'),true,'Fetch missing Loose value before completing a case offer');
+  run('resolveLookup({id:"123","loose-price":955,"cib-price":958,"box-only-price":958,"retail-cib-buy":380});');await run('gapLoad');
+  assert.equal(run('priceLine(line).cash'),null,'Loaded Loose price reveals the disparity');
   for(const condition of ['manual','case']) {
     ctx.testCondition=condition;
     run(`line={...fresh(),condition:testCondition,platform:'NES',prices:{}};trade.lines=[line];var first=loadTradeManualPrices(line);`);

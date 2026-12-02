@@ -716,8 +716,12 @@ Everyone in the store shares one internet address, so typos add up.
    share of the CIB price), so store credit is cash × 1.5 and a case never
    pays more than the game. **Cardboard boxes also use this valuation**, even
    for third-party games: they never receive the flat $0.25 case offer.
-   If PriceCharting's box-only value equals or exceeds the complete game's value,
-   the tool shows **Review box value** and leaves the automatic offer blank.
+   Compare PriceCharting's box-only value with **CIB minus Loose**. If the values
+   are **more than 3× apart and at least $5 apart**, in either direction, the tool
+   shows **Review box value** and leaves the automatic offer blank. The warning
+   shows the source prices and subtraction. Missing values do not count as zero;
+   a negative CIB-minus-Loose difference is compared as zero. The box being close
+   to the complete game's price alone does not trigger review.
    Check the case/box and enter an agreed **Cash** offer; normal store credit
    follows. This keeps the first-party exception without automatically paying
    the full-game amount for suspicious component data. The warning remains
