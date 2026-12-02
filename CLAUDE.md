@@ -2048,7 +2048,15 @@ The site's **only server-side code**. Everything else is static.
     PriceCharting's **box-only price** (`box-only-price`, `BOX_KEY`; kept
     by `slimProduct()`, fetched by `loadBoxPrice()` when a search result
     lacked it) × the game's retail CIB buy ÷ CIB market, then the game
-    rule applies (credit = cash × 1.5). Paying the box-only *market* price
+    rule applies (credit = cash × 1.5).
+    **Safety check (Dec. 2):** `caseValueReview()` withholds automatic offers
+    when a valued case/box has a positive box-only value at or above its positive
+    CIB market value. Show both amounts and require a reviewed Cash offer; never
+    silently fall back to $0.25 for this anomaly. Normal first-party valuation
+    and cardboard treatment remain. Explicit Cash/Value overrides work and keep
+    the review explanation. Restored drafts recompute the check and completion
+    is blocked until an offer is supplied. Other conditions are unaffected.
+    Paying the box-only *market* price
     as credit (the first version) beat the whole game: The Last Guardian
     PS4 box $6.40 vs a CIB offer from a much lower retail buy. Everything
     else made of plastic, or a first-party plastic case missing its box or CIB

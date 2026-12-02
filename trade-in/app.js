@@ -757,6 +757,15 @@ const isCaseLine = (line) => line.source === 'pc' && line.condition === CASE_ONL
 const cardboardGameBox = (line) => line.packaging ? line.packaging === 'cardboard'
   : /^(?:nes|super nintendo|nintendo 64|gameboy|gameboy color|gameboy advance|game boy|game boy color|game boy advance|virtual boy|game gear|atari 2600|atari 5200|atari 7800|atari lynx|atari jaguar|intellivision|colecovision|odyssey 2|sega 32x)$/.test(norm(line.platform).replace(/^(?:pal|jp) /, ''));
 const valuedCase = (line, s = settings) => cardboardGameBox(line) || caseFirstParty(line, s);
+// Component estimates can accidentally equal the whole game (Xenoblade X:
+// box $9.58, CIB $9.58). Keep the exception, but require a reviewed offer when
+// the box would consume all or more of the complete game's market value.
+function caseValueReview(line, s = settings) {
+  if (!isCaseLine(line) || !valuedCase(line, s)) return null;
+  const box = line.prices?.[BOX_KEY], cib = line.prices?.[PC_FIELDS.market.cib];
+  return Number.isFinite(box) && Number.isFinite(cib) && box > 0 && cib > 0 && box >= cib
+    ? `Review box value: PriceCharting box-only ${money(box)} is ${box === cib ? 'equal to' : 'above'} the complete game ${money(cib)}` : null;
+}
 
 // Component market values are estimates for this condition, not cash offers.
 // Translate their share of CIB through the existing CIB buying basis/category rule.
@@ -793,6 +802,7 @@ function autoBase(line, rule, s = settings) {
   // the whole game (The Last Guardian, PS4, Oct 2026: box $6.40 vs CIB $16.44 market, but the CIB offer comes from
   // the much lower retail buy). Others are flat.
   if (isCaseLine(line)) {
+    if (caseValueReview(line, s)) return null;
     const box = line.prices?.[BOX_KEY];
     if (!valuedCase(line, s) || !(box > 0)) return null;
     if ((rule.basis || 'retail-buy') === 'market') return box;
@@ -941,12 +951,17 @@ function priceWith(line, s, deds) {
   // The guide's whole-game rules don't apply to an empty case or box.
   if (isCaseLine(line)) {
     const cardboard = cardboardGameBox(line), first = valuedCase(line, s);
+    const review = caseValueReview(line, s);
+    if (review && line.override == null) {
+      out.guide = { info: true, note: `${review}. Automatic offer withheld; enter a reviewed Cash offer.` };
+      return out;
+    }
     if (first && out.base != null) {
       const box = line.prices?.[BOX_KEY];
       Object.assign(out, { cash: roundOffer((out.base * rule.cashPct) / 100, s), credit: roundOffer((out.base * rule.creditPct) / 100, s),
         guide: { info: true, note: line.override == null
           ? `${cardboard ? 'Cardboard box' : 'First-party case'}: box ${money(box)} of CIB ${money(line.prices?.[PC_FIELDS.market.cib])} on PriceCharting, valued like the game`
-          : 'Case/box: typed value, game rule' } });
+          : `Case/box: typed value, game rule${review ? `. ${review}` : ''}` } });
       return out;
     }
     if (cardboard) {

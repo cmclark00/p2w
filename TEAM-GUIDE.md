@@ -716,6 +716,12 @@ Everyone in the store shares one internet address, so typos add up.
    share of the CIB price), so store credit is cash × 1.5 and a case never
    pays more than the game. **Cardboard boxes also use this valuation**, even
    for third-party games: they never receive the flat $0.25 case offer.
+   If PriceCharting's box-only value equals or exceeds the complete game's value,
+   the tool shows **Review box value** and leaves the automatic offer blank.
+   Check the case/box and enter an agreed **Cash** offer; normal store credit
+   follows. This keeps the first-party exception without automatically paying
+   the full-game amount for suspicious component data. The warning remains
+   visible, and an unpriced line cannot be completed.
    The tool recognizes common cardboard platforms such as NES, SNES, N64,
    Game Boy/Color/Advance and Game Gear. Older plastic cases such as PlayStation,
    PS2 and most Genesis releases still use the plastic-case rules.

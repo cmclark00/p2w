@@ -45,6 +45,32 @@ for(const platform of ['Playstation','Playstation 2','Sega Genesis','Gamecube','
 assert.equal(run('priceLine({...line,platform:"Sega Genesis",packaging:"cardboard"}).cash'),336,'Cardboard exceptions can be marked');
 assert.equal(run('priceLine({...line,platform:"NES",packaging:"plastic"}).cash'),25);
 assert.equal(run('priceLine({...line,name:"Super Mario Bros."}).cash'),336,'Existing first-party case valuation remains');
+run(`var suspect={...line,name:'Xenoblade Chronicles X',platform:'Wii U',
+  prices:{'loose-price':955,'cib-price':958,'box-only-price':958,'retail-cib-buy':380}};`);
+for(const box of [958,1200]) {
+  ctx.box=box;
+  run('suspect.prices[BOX_KEY]=box');
+  assert.equal(run('autoBase(suspect,settings.rules.game)'),null);
+  assert.equal(run('priceLine(suspect).cash'),null,'Suspicious component cannot pay the full-game offer');
+  assert.equal(run('priceLine(suspect).credit'),null);
+  assert.equal(run('priceLine(suspect).flat'),false,'Do not silently replace the exception with 25 cents');
+  assert.match(run('priceLine(suspect).guide.note'),/Review box value.*complete game.*reviewed Cash offer/);
+  assert.equal(run('priceLine({...suspect,platform:"NES",firstParty:"no"}).cash'),null,'Cardboard uses review, never flat fallback');
+  assert.equal(run('priceLine({...suspect,category:"pokemon"}).cash'),null,'Market-based category cannot bypass guard');
+}
+assert.equal(run('priceLine({...suspect,cashOverride:100}).cash'),100);
+assert.equal(run('priceLine({...suspect,cashOverride:100}).credit'),150,'Reviewed cash keeps the normal credit multiplier');
+assert.equal(run('priceLine({...suspect,override:100}).cash'),70,'Explicit value override remains available');
+assert.match(run('priceLine({...suspect,override:100}).guide.note'),/typed value.*Review box value/);
+assert.equal(run('priceLine({...suspect,firstParty:"no"}).cash'),25,'Ordinary plastic cases retain flat pricing');
+assert.equal(run('priceLine({...suspect,condition:"manual",prices:{...suspect.prices,"manual-only-price":1000}}).cash'),300);
+run('trade.lines=[suspect];saveTrade();');
+ctx.savedDraft=stored.get('p2w-trade');run('trade.lines=JSON.parse(savedDraft).lines');
+assert.equal(run('priceLine(trade.lines[0]).cash'),null,'Restored drafts re-evaluate suspicious values');
+run('openComplete()');assert.match(run('notices.at(-1)'),/still need a price/);
+run('trade.lines=[line]');
+assert.equal(run('caseValueReview({...suspect,prices:{...suspect.prices,"box-only-price":957}})'),null,'No invented percentage cap on legitimate first-party values');
+assert.equal(run('priceLine({...suspect,prices:{}}).cash'),25,'Existing missing-data plastic fallback stays intact');
 assert.equal(run('isPlain({...line,packaging:"cardboard"})'),false,'Marked packaging cannot merge into an unmarked line');
 assert.match(run('adjustHtml(line)'),/packaging:cardboard/);
 run(`var changePackaging=v=>onLineChange({target:{value:'packaging:'+v,dataset:{field:'adjust'},closest:()=>({dataset:{id:line.id}})}});
