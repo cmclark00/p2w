@@ -1384,6 +1384,20 @@ function creditControlHtml(line) {
     aria-label="Custom store credit, percent more than cash">%<button type="button" data-action="uncredit" title="Back to normal store credit" aria-label="Back to normal store credit">×</button></span>`;
 }
 
+// Measure actual columns so custom credit controls and larger amounts cannot
+// overlap the adjacent pinned cash column when the table resizes.
+function pinTradePayouts(table) {
+  const credit = $('th.credit', table), remove = $('th:last-child', table);
+  const measure = () => {
+    table.style.setProperty('--remove-width', `${remove.getBoundingClientRect().width}px`);
+    table.style.setProperty('--credit-width', `${credit.getBoundingClientRect().width}px`);
+  };
+  const observer = new ResizeObserver(measure);
+  observer.observe(credit);
+  observer.observe(remove);
+  measure();
+}
+
 function rowHtml(line) {
   const removeBtn = '<button type="button" class="icon-btn" data-action="remove" title="Remove" aria-label="Remove">×</button>';
   if (line.pending) {
@@ -7577,6 +7591,7 @@ function wireEvents() {
   document.addEventListener('click', (e) => { if (!e.target.closest('.scan, [data-field="condition"]') && !$('#results').hidden) closeResults(); });
 
   const body = $('#lineBody');
+  pinTradePayouts(body.closest('table'));
   body.addEventListener('change', onLineChange);
   body.addEventListener('click', onLineClick);
   body.addEventListener('keydown', (e) => {

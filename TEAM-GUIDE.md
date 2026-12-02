@@ -713,8 +713,9 @@ Everyone in the store shares one internet address, so typos add up.
    For **Game + box, no manual**, the row shows the recommended approach in one
    short line. Open **Manual cost & calculation** to edit the delivered manual
    cost or inspect the supporting math. It stays open while you edit that item.
-   The **× Remove** button stays at the visible right edge of each trade row,
-   even when the table is wider than the screen; no sideways scrolling is needed.
+   **Cash**, **Credit**, and **× Remove** stay at the visible right edge of each
+   trade row, even when the table is wider than the screen; no sideways scrolling
+   is needed to see the offer or remove an item.
    Choose **Case only**
    for just an empty case: a first-party game's case, like Mario, Zelda,
    Pokémon, God of War or Halo, is valued like the game itself (its box's

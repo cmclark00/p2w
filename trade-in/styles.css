@@ -204,6 +204,15 @@ td.num { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .sub { font-size: 0.82rem; color: var(--muted); }
 
 .lines td.item { min-width: 240px; }
+.lines { --remove-width: 48px; --credit-width: 100px; }
+.lines td.cash, .lines th.cash, .lines td.credit, .lines th.credit {
+  position: sticky; z-index: 1; background: var(--surface);
+}
+.lines td.cash, .lines th.cash {
+  right: calc(var(--remove-width) + var(--credit-width));
+  box-shadow: -2px 0 var(--line);
+}
+.lines td.credit, .lines th.credit { right: var(--remove-width); }
 .lines .remove-cell, .lines th:last-child {
   position: sticky; right: 0; z-index: 1; background: var(--surface);
   box-shadow: -1px 0 var(--line); width: 44px; padding: 10px 8px;
