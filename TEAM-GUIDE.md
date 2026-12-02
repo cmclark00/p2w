@@ -710,6 +710,11 @@ Everyone in the store shares one internet address, so typos add up.
    remains a separate component market estimate (Loose + Box, or CIB minus
    Manual only when those components are missing), not the cash offer.
    Use **CIB** for a complete release that never came with a manual.
+   For **Game + box, no manual**, the row shows the recommended approach in one
+   short line. Open **Manual cost & calculation** to edit the delivered manual
+   cost or inspect the supporting math. It stays open while you edit that item.
+   The **× Remove** button stays at the visible right edge of each trade row,
+   even when the table is wider than the screen; no sideways scrolling is needed.
    Choose **Case only**
    for just an empty case: a first-party game's case, like Mario, Zelda,
    Pokémon, God of War or Halo, is valued like the game itself (its box's

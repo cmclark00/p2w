@@ -1258,6 +1258,7 @@ function loadBoxPrice(line) { return loadTradeManualPrices(line); }
 // Search responses/older drafts may lack components. One attempt per line;
 // failures expose an explicit retry, never a render-triggered request loop.
 const tradeManualLoads = new WeakMap();
+const tradeManualExpanded = new WeakSet(); // View state only; never part of a saved trade.
 const needsComponentPrices = line => tradeNoManual(line) || isManualLine(line) || (isCaseLine(line) && valuedCase(line));
 const tradeManualPending = () => trade.lines.some(l => needsComponentPrices(l) && tradeManualLoads.get(l)?.pending);
 function loadTradeManualPrices(line) {
@@ -1386,11 +1387,11 @@ function creditControlHtml(line) {
 function rowHtml(line) {
   const removeBtn = '<button type="button" class="icon-btn" data-action="remove" title="Remove" aria-label="Remove">×</button>';
   if (line.pending) {
-    return `<tr data-id="${line.id}" class="pending"><td colspan="7"><span class="spinner"></span>${esc(line.name)}</td><td>${removeBtn}</td></tr>`;
+    return `<tr data-id="${line.id}" class="pending"><td colspan="7"><span class="spinner"></span>${esc(line.name)}</td><td class="remove-cell">${removeBtn}</td></tr>`;
   }
   if (line.failed) {
     return `<tr data-id="${line.id}" class="failed"><td colspan="7"><strong>${esc(line.name)}</strong>
-      <div class="sub">${esc(line.error)} Try typing the name instead.</div></td><td>${removeBtn}</td></tr>`;
+      <div class="sub">${esc(line.error)} Try typing the name instead.</div></td><td class="remove-cell">${removeBtn}</td></tr>`;
   }
   const catOpts = Object.entries(CATEGORIES)
     .map(([v, label]) => `<option value="${v}"${v === line.category ? ' selected' : ''}>${esc(label)}</option>`).join('');
@@ -1426,7 +1427,7 @@ function rowHtml(line) {
     <td class="num value-cell">${line.source === 'custom' ? '<span class="muted">—</span>' : '<span class="money-input"><span>$</span><input type="text" data-field="value" inputmode="decimal" autocomplete="off" placeholder="Price"></span><button type="button" class="reset" data-action="reset" title="Back to automatic price" hidden>↺ auto</button>'}</td>
     <td class="num cash value-cell"><span class="money-input"><span>$</span><input type="text" data-field="cash" inputmode="decimal" autocomplete="off" placeholder="Cash" aria-label="Cash offer each"></span><button type="button" class="reset" data-action="resetcash" title="Back to the calculated cash offer" hidden>↺ auto</button><small data-cell="cash-total"></small></td>
     <td class="num credit"><div data-cell="credit"></div>${creditControlHtml(line)}</td>
-    <td>${removeBtn}</td>
+    <td class="remove-cell">${removeBtn}</td>
   </tr>`;
 }
 
@@ -1469,10 +1470,24 @@ function updateRow(tr, line) {
   if (tradeNoManual(line)) {
     const estimate = tradeNoManualValue(line), load = tradeManualLoads.get(line);
     const note = load?.pending ? 'Loading box/manual prices…' : tradeManualNote(p);
-    if (note) flags.push(`<span class="badge ${p.cash == null ? 'warn' : 'info'}">${esc(note)}</span>`);
-    if (estimate) flags.push(`<span class="badge info" title="Estimated market value, separate from the cash offer">As-is value: ${esc(estimate.note)}</span>`);
-    flags.push(`<label class="manual-cost">Manual delivered cost $<input type="text" inputmode="decimal" data-field="manualCost" aria-label="Manual replacement cost including delivery" value="${plain(line.manualCost)}" placeholder="${plain(line.prices?.[MANUAL_KEY]) || 'Unknown'}"><small>${line.manualCost != null ? 'Staff cost · clear to use estimate' : 'PC estimate · check delivery/availability'}</small></label>`);
-    if (load?.error) flags.push('<button type="button" class="link" data-action="retry-no-manual">Retry box/manual prices</button>');
+    const status = load?.pending ? note : p.cashEdited ? 'Staff cash offer' : p.noManual?.method === 'sell-as-is'
+      ? (p.noManual.manualCost == null ? 'Sell as-is · manual cost unavailable' : 'Sell as-is · better offer without buying a manual') : p.noManual?.method === 'complete-copy'
+      ? 'Offer includes the cost of a replacement manual' : note;
+    flags.push(`<div class="manual-pricing">
+      <div class="manual-pricing-status${p.cash == null ? ' needs-review' : ''}">${esc(status)}</div>
+      <details data-manual-details${tradeManualExpanded.has(line) ? ' open' : ''}>
+        <summary>Manual cost &amp; calculation</summary>
+        <div class="manual-pricing-body">
+          <label class="manual-cost">Manual cost, including shipping
+            <span class="money-input"><span>$</span><input type="text" inputmode="decimal" data-field="manualCost" aria-label="Manual replacement cost including delivery" value="${plain(line.manualCost)}" placeholder="${plain(line.prices?.[MANUAL_KEY]) || 'Unknown'}"></span>
+          </label>
+          <p>${line.manualCost != null ? 'Your cost · clear to use the estimate.' : 'PriceCharting estimate · check shipping and availability.'}</p>
+          <p>${esc(note)}</p>
+          ${estimate ? `<p>As-is market value: ${esc(estimate.note)}</p>` : ''}
+          ${load?.error ? '<button type="button" class="link" data-action="retry-no-manual">Retry box/manual prices</button>' : ''}
+        </div>
+      </details>
+    </div>`);
   }
   if (isGameCat(line.category) && line.condition !== CASE_ONLY && !isManualLine(line)) flags.push(deadGameNotice(line.name, line.platform, 'Trade-In'));
   if (p.cash == null) flags.push('<span class="badge warn">Needs a price</span>');
@@ -1517,6 +1532,11 @@ function updateRow(tr, line) {
   if (p.customCredit) flags.push(`<span class="badge edited">Custom store credit +${line.creditBonus}%</span>`);
   if (line.override != null) flags.push('<span class="badge edited">Price edited</span>');
   $('[data-cell="flags"]', tr).innerHTML = flags.join('');
+  const manualDetails = $('[data-manual-details]', tr);
+  manualDetails?.addEventListener('toggle', () => {
+    if (manualDetails.open) tradeManualExpanded.add(line);
+    else tradeManualExpanded.delete(line);
+  });
 }
 
 let tradeSort = store.get('p2w-trade-sort', 'added');
