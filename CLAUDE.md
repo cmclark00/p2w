@@ -2039,6 +2039,19 @@ The site's **only server-side code**. Everything else is static.
     values need a staff offer; never substitute the game value. Drafts, trade
     log labels and completion market totals retain the manual condition/value.
     Floor pricing and its specific premiums are unchanged.
+  - **Case + manual, no disc** (`CASE_MANUAL`, Dec. 2 2026): trade-only option
+    in game search and row conditions. Uses positive finite CIB minus Loose as
+    the packaging market estimate, scaled through the CIB retail-buy basis for
+    retail-buy categories (capped at market), then normal category payouts.
+    Does not add the standalone manual payout or apply disc/whole-game guide
+    rules/deductions. Reuses the box-versus-gap review check regardless of
+    first-party status. Missing/invalid gaps or buying basis, and automatic
+    offers not exceeding case-only in cash and credit, require a reviewed offer.
+    Typed Cash/Value and custom credit remain available. Packaging/first-party
+    adjustments affect the case comparison; existing case-only rules are intact.
+    Loads box, Loose, CIB and retail CIB once with the shared component loader.
+    Drafts/logs preserve the condition; market totals use the gap, never full CIB.
+    Covered by `scripts/test-trade-components.cjs`.
   - **Case only** (`CASE_ONLY` condition on PriceCharting game lines, owner
     Oct 13 2026): an empty case. First-party games (`caseFirstParty()`:
     name has a phrase from `settings.cases.firstParty`, ~95 Nintendo/Sony/

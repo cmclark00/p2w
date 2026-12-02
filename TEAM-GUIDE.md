@@ -716,6 +716,12 @@ Everyone in the store shares one internet address, so typos add up.
    **Cash**, **Credit**, and **× Remove** stay at the visible right edge of each
    trade row, even when the table is wider than the screen; no sideways scrolling
    is needed to see the offer or remove an item.
+   Choose **Case + manual, no disc** when both packaging pieces are present but
+   the game is missing. It uses **PriceCharting CIB minus Loose**, scaled through
+   the game's usual buying basis and payout rates, like a valued case. It does
+   not add the standalone manual payout. Missing/invalid values, large box-value
+   discrepancies, or an offer that does not exceed case-only require review and
+   a typed Cash offer. First-party and cardboard case-only rules stay intact.
    Choose **Case only**
    for just an empty case: a first-party game's case, like Mario, Zelda,
    Pokémon, God of War or Halo, is valued like the game itself (its box's

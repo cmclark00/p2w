@@ -92,21 +92,46 @@ assert.equal(run('priceLine(line).cash'),336);
 assert.equal(JSON.parse(stored.get('p2w-trade')).lines[0].packaging,'cardboard');
 run(`onLineClick({target:{closest:()=>({dataset:{action:'unpackaging'},closest:()=>({dataset:{id:line.id}})})}});`);
 assert.equal(run('line.packaging'),undefined);
+run(`var noDisc={...fresh(),condition:CASE_MANUAL,name:'Super Mario Bros.',
+  prices:{'loose-price':3400,'cib-price':4000,'retail-cib-buy':2400,'box-only-price':400,'manual-only-price':9999}};`);
+assert.equal(run('priceLine(noDisc).cash'),252,'Case and manual use the CIB-minus-Loose share of the game buying basis');
+assert.equal(run('priceLine(noDisc).credit'),378);
+assert.equal(run('priceLine({...noDisc,condition:CASE_ONLY}).cash'),168,'Case-only payout remains unchanged');
+assert.equal(run('tradePcValue(noDisc)'),600,'Market reference is the packaging gap, not manual plus box');
+assert.equal(run('priceLine({...noDisc,name:"Example",firstParty:"no"}).cash'),252,'Ordinary plastic case and manual also use the gap');
+assert.equal(run('priceLine({...noDisc,platform:"NES",firstParty:"no"}).cash'),252,'Cardboard case and manual use the gap');
+assert.equal(run('priceLine({...noDisc,category:"pokemon"}).cash'),300,'Market-based category keeps its own basis');
+assert.equal(run('priceLine({...noDisc,cashOverride:500}).credit'),750);
+assert.equal(run('priceLine({...noDisc,override:1000}).cash'),700);
+assert.equal(run('priceLine({...noDisc,name:"Madden NFL 16",guideFlag:"shitbox",deductions:["scratch"]}).cash'),252,'Disc tiers and damage deductions never apply to packaging');
+assert.match(run('conditionSelect(noDisc)'),/value="case-manual" selected/);
+assert.equal(run('tradeGameConditions("accessory").some(x=>x[0]===CASE_MANUAL)'),false);
+assert.equal(run('Object.hasOwn(GAME_CONDITIONS,CASE_MANUAL)'),false,'Shelf conditions remain unchanged');
+for(const prices of [{}, {'cib-price':4000}, {'loose-price':4000,'cib-price':4000}, {'loose-price':5000,'cib-price':4000}]) {
+  ctx.noDiscPrices=prices;
+  assert.equal(run('priceLine({...noDisc,prices:noDiscPrices}).cash'),null,'Missing or nonpositive gaps require review');
+}
+assert.equal(run('priceLine({...noDisc,prices:{...noDisc.prices,"box-only-price":1000}}).cash'),null,'Do not offer less than case-only');
+assert.equal(run('priceLine({...suspect,condition:CASE_MANUAL}).cash'),null,'Case-value disparity guard also protects case plus manual');
+run('trade.lines=[noDisc];saveTrade()');
+assert.equal(JSON.parse(stored.get('p2w-trade')).lines[0].condition,'case-manual');
+assert.equal(run('tradeItems()[0].condition'),'Case + manual, no disc');
+run('trade.lines=[line]');
 (async()=>{
   run('line={...fresh(),condition:CASE_ONLY,name:"Xenoblade Chronicles X",prices:{"box-only-price":958,"cib-price":958,"retail-cib-buy":380}};trade.lines=[line];var gapLoad=loadBoxPrice(line);');
   assert.equal(run('tradeManualPending()'),true,'Fetch missing Loose value before completing a case offer');
   run('resolveLookup({id:"123","loose-price":955,"cib-price":958,"box-only-price":958,"retail-cib-buy":380});');await run('gapLoad');
   assert.equal(run('priceLine(line).cash'),null,'Loaded Loose price reveals the disparity');
-  for(const condition of ['manual','case']) {
+  for(const condition of ['manual','case','case-manual']) {
     ctx.testCondition=condition;
     run(`line={...fresh(),condition:testCondition,platform:'NES',prices:{}};trade.lines=[line];var first=loadTradeManualPrices(line);`);
     const before=run('calls');
     assert.equal(run('loadTradeManualPrices(line)===first'),true);
     assert.equal(run('tradeManualPending()'),true);
     run('openComplete()');assert.match(run('notices.at(-1)'),/Wait for the box\/manual/);
-    run('resolveLookup({id:"123","manual-only-price":1000,"box-only-price":800,"cib-price":4000,"retail-cib-buy":2400})');await run('first');
+    run('resolveLookup({id:"123","manual-only-price":1000,"box-only-price":800,"loose-price":2000,"cib-price":4000,"retail-cib-buy":2400})');await run('first');
     assert.equal(run('calls'),before,'Loading cannot loop on render');
-    assert.equal(run('priceLine(line).cash'),condition==='manual'?300:336);
+    assert.equal(run('priceLine(line).cash'),condition==='manual'?300:condition==='case'?336:840);
     assert.equal(run('tradeManualPending()'),false);
   }
   run('line={...fresh(),condition:CASE_ONLY,platform:"NES",prices:{}};trade.lines=[line];first=loadBoxPrice(line);rejectLookup(Error("offline"));');

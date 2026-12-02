@@ -18,10 +18,13 @@ const GAME_CONDITIONS = { loose: 'Loose', cib: 'CIB', new: 'New' };
 const TRADE_NO_MANUAL = 'no-manual';
 const TRADE_NO_MANUAL_LABEL = 'Game + box, no manual';
 const MANUAL_ONLY = 'manual';
+const CASE_MANUAL = 'case-manual';
+const CASE_MANUAL_LABEL = 'Case + manual, no disc';
+const isCaseManualLine = (line) => line.source === 'pc' && line.condition === CASE_MANUAL;
 const isManualLine = (line) => line.source === 'pc' && line.condition === MANUAL_ONLY;
 const tradeNoManual = (line) => line.source === 'pc' && isGameCat(line.category) && line.condition === 'cib' && !!line.manualMissing;
 const tradeGameConditions = (category) => isGameCat(category)
-  ? [['loose', 'Loose'], ['cib', 'CIB'], [TRADE_NO_MANUAL, TRADE_NO_MANUAL_LABEL], ['new', 'New'], [MANUAL_ONLY, 'Manual only']]
+  ? [['loose', 'Loose'], ['cib', 'CIB'], [TRADE_NO_MANUAL, TRADE_NO_MANUAL_LABEL], ['new', 'New'], [MANUAL_ONLY, 'Manual only'], [CASE_MANUAL, CASE_MANUAL_LABEL]]
   : Object.entries(GAME_CONDITIONS);
 function setTradeCondition(line, condition) {
   line.manualMissing = line.source === 'pc' && isGameCat(line.category) && condition === TRADE_NO_MANUAL;
@@ -774,6 +777,11 @@ function caseValueReview(line, s = settings) {
 
 // Component market values are estimates for this condition, not cash offers.
 // Translate their share of CIB through the existing CIB buying basis/category rule.
+function caseManualValue(line) {
+  const cib = line.prices?.['cib-price'], loose = line.prices?.['loose-price'];
+  return Number.isFinite(cib) && Number.isFinite(loose) && loose > 0 && cib > loose ? cib - loose : null;
+}
+
 function tradeNoManualValue(line) {
   const price = key => { const n = line.prices?.[key]; return Number.isFinite(n) && n > 0 ? n : null; };
   const loose = price('loose-price'), box = price(BOX_KEY), cib = price('cib-price'), manual = price(MANUAL_KEY);
@@ -789,6 +797,13 @@ function tradeNoManualValue(line) {
 
 function autoBase(line, rule, s = settings) {
   if (line.source === 'bulk') return line.bulkTotal ?? null;
+  if (isCaseManualLine(line)) {
+    const gap = caseManualValue(line);
+    if (gap == null || caseValueReview({ ...line, condition: CASE_ONLY, firstParty: 'yes' }, s)) return null;
+    if (rule.basis === 'market') return gap;
+    const cibBasis = line.prices?.[PC_FIELDS['retail-buy'].cib], cibMarket = line.prices?.[PC_FIELDS.market.cib];
+    return Number.isFinite(cibBasis) && cibBasis > 0 ? Math.round(gap * Math.min(cibBasis, cibMarket) / cibMarket) : null;
+  }
   if (isManualLine(line)) {
     const value = line.prices?.[MANUAL_KEY];
     return Number.isFinite(value) && value > 0 ? value : null;
@@ -836,7 +851,7 @@ function autoBase(line, rule, s = settings) {
 const isPartsLine = (line) => (line.source === 'hw' || line.source === 'pc') && line.condition === 'parts';
 // Custom items: the typed cash is the final offer, so there's nothing for a deduction to come off.
 // Case only lines are a flat case price too.
-const takesDeductions = (line) => !isPartsLine(line) && !isCaseLine(line) && !isManualLine(line) && line.source !== 'bulk' && line.source !== 'custom';
+const takesDeductions = (line) => !isPartsLine(line) && !isCaseLine(line) && !isManualLine(line) && !isCaseManualLine(line) && line.source !== 'bulk' && line.source !== 'custom';
 
 function lineDeductions(line, s = settings) {
   if (!takesDeductions(line)) return []; // kept on the line in case it's switched back from Parts
@@ -942,6 +957,23 @@ function priceWith(line, s, deds) {
   if (line.pending || line.failed) return out;
   const rule = tradeOfferRule(line, s);
   out.base = line.override ?? autoBase(line, rule, s);
+  if (isCaseManualLine(line)) {
+    const review = caseValueReview({ ...line, condition: CASE_ONLY, firstParty: 'yes' }, s);
+    const gap = caseManualValue(line);
+    out.guide = { info: true, note: line.override != null ? `Case + manual: typed value, game rule${review ? `. ${review}` : ''}`
+      : review || (gap == null ? 'Case + manual: missing or invalid CIB-minus-Loose value — enter a reviewed Cash offer'
+        : `Case + manual: CIB ${money(line.prices['cib-price'])} − Loose ${money(line.prices['loose-price'])} = ${money(gap)} market value, valued like the case`) };
+    if (out.base == null) return out;
+    const cash = roundOffer(out.base * rule.cashPct / 100, s);
+    const credit = roundOffer(out.base * rule.creditPct / 100, s);
+    const caseOffer = priceWith({ ...line, condition: CASE_ONLY, override: null }, s, []);
+    if (line.override == null && (caseOffer.cash == null || cash <= caseOffer.cash || credit <= caseOffer.credit)) {
+      out.guide = { info: true, note: 'Review case + manual: calculated offer does not exceed case-only, or the case needs review — enter a reviewed Cash offer' };
+      return out;
+    }
+    Object.assign(out, { cash, credit });
+    return out;
+  }
   // A standalone manual is not a whole game: no disc tiers, game premiums or damage deductions.
   if (isManualLine(line)) {
     out.guide = { info: true, note: 'Manual only: 30% cash · 45% store credit of manual value' };
@@ -1059,7 +1091,7 @@ function hardwareMatch(raw) {
 function applyHardwareMatches() {
   let changed = false;
   trade.lines = trade.lines.map((l) => {
-    if (l.source !== 'pc' || l.override != null || isManualLine(l) || isCaseLine(l)) return l;
+    if (l.source !== 'pc' || l.override != null || isManualLine(l) || isCaseLine(l) || isCaseManualLine(l)) return l;
     const hw = hardwareMatch({ 'product-name': l.name, 'console-name': l.platform });
     if (!hw) return l;
     changed = true;
@@ -1080,7 +1112,7 @@ function migrateToyPortalLines() {
     line.category = 'accessory';
     line.deductions = (line.deductions || []).filter((id) => settings.deductions.find((d) => d.id === id)?.appliesTo === 'hardware');
     delete line.guideFlag; delete line.manualMissing; delete line.manualCost;
-    if ([CASE_ONLY, MANUAL_ONLY].includes(line.condition)) line.condition = 'loose';
+    if ([CASE_ONLY, MANUAL_ONLY, CASE_MANUAL].includes(line.condition)) line.condition = 'loose';
     // Preserve quantity, condition, reference prices and any staff-entered offer.
     changed = true;
   }
@@ -1110,7 +1142,7 @@ function hwConditionFor(hw, pcCondition) {
 }
 
 function addPcProduct(raw, condition, replaceId = null) {
-  const hw = condition === MANUAL_ONLY ? null : hardwareMatch(raw);
+  const hw = [MANUAL_ONLY, CASE_MANUAL].includes(condition) ? null : hardwareMatch(raw);
   if (hw) {
     addHardware(hw, hwConditionFor(hw, condition), replaceId, pcInfo(raw));
     return;
@@ -1259,11 +1291,11 @@ function loadBoxPrice(line) { return loadTradeManualPrices(line); }
 // failures expose an explicit retry, never a render-triggered request loop.
 const tradeManualLoads = new WeakMap();
 const tradeManualExpanded = new WeakSet(); // View state only; never part of a saved trade.
-const needsComponentPrices = line => tradeNoManual(line) || isManualLine(line) || (isCaseLine(line) && valuedCase(line));
+const needsComponentPrices = line => tradeNoManual(line) || isManualLine(line) || isCaseManualLine(line) || (isCaseLine(line) && valuedCase(line));
 const tradeManualPending = () => trade.lines.some(l => needsComponentPrices(l) && tradeManualLoads.get(l)?.pending);
 function loadTradeManualPrices(line) {
   if (!needsComponentPrices(line) || !tokenSet || !/^\d+$/.test(line.pcId || '')) return null;
-  const fields = isManualLine(line) ? [MANUAL_KEY] : isCaseLine(line)
+  const fields = isManualLine(line) ? [MANUAL_KEY] : (isCaseLine(line) || isCaseManualLine(line))
     ? [BOX_KEY, PC_FIELDS.market.loose, PC_FIELDS.market.cib, PC_FIELDS['retail-buy'].cib] : [...PRICE_KEYS, BOX_KEY, MANUAL_KEY];
   if (fields.every(k => k in (line.prices || {}))) return null;
   const previous = tradeManualLoads.get(line);
@@ -1302,6 +1334,7 @@ async function loadLinePrices(line) {
 }
 
 function conditionLabel(line) {
+  if (isCaseManualLine(line)) return CASE_MANUAL_LABEL;
   if (isManualLine(line)) return 'Manual only';
   if (tradeNoManual(line)) return TRADE_NO_MANUAL_LABEL;
   if (line.source === 'pc') return line.condition === 'parts' ? 'Parts' : line.condition === CASE_ONLY ? 'Case only' : GAME_CONDITIONS[line.condition];
@@ -1349,13 +1382,13 @@ function adjustHtml(line) {
   const dedOpts = settings.deductions.filter((d) => takesDeductions(line) && d.appliesTo === target && !applied.has(d.id))
     .map((d) => `<option value="ded:${esc(d.id)}">${esc(d.label)} (−${money(d.amount)})</option>`).join('');
   let guideOpt = '';
-  if (isCaseLine(line)) {
+  if (isCaseLine(line) || isCaseManualLine(line)) {
     guideOpt += cardboardGameBox(line)
       ? '<option value="packaging:plastic">Plastic case – use case rules</option>'
       : '<option value="packaging:cardboard">Cardboard box – use box value</option>';
     if (line.packaging) chips.push(`<span class="chip">${line.packaging === 'cardboard' ? 'Cardboard box' : 'Plastic case'}<button type="button" data-action="unpackaging" aria-label="Use platform packaging">×</button></span>`);
   }
-  if (isCaseLine(line) && !cardboardGameBox(line)) {
+  if ((isCaseLine(line) || isCaseManualLine(line)) && !cardboardGameBox(line)) {
     // Case only: staff can override whether it's a first-party game's case.
     if (line.firstParty) {
       chips.push(`<span class="chip">${line.firstParty === 'yes' ? 'Marked first-party' : 'Marked not first-party'}<button type="button" data-action="unfirstparty" aria-label="Undo">×</button></span>`);
@@ -1364,7 +1397,7 @@ function adjustHtml(line) {
         ? '<option value="firstparty:no">Not a first-party game – flat case price</option>'
         : '<option value="firstparty:yes">First-party game – box-only price</option>';
     }
-  } else if (line.source === 'pc' && !isCaseLine(line) && !isManualLine(line) && isGameCat(line.category) && settings.guide.enabled && !line.guideFlag) {
+  } else if (line.source === 'pc' && !isCaseLine(line) && !isManualLine(line) && !isCaseManualLine(line) && isGameCat(line.category) && settings.guide.enabled && !line.guideFlag) {
     guideOpt = autoShitboxReason(line)
       ? '<option value="flag:normal">Not a shitbox game – price normally</option>'
       : '<option value="flag:shitbox">Mark as shitbox game</option>';
@@ -1471,7 +1504,7 @@ function updateRow(tr, line) {
   $('[data-cell="credit"]', tr).innerHTML = offerCell(p.credit, line.qty);
 
   const flags = [];
-  if (isCaseLine(line) && valuedCase(line)) {
+  if ((isCaseLine(line) && valuedCase(line)) || isCaseManualLine(line)) {
     const load = tradeManualLoads.get(line);
     if (load?.pending) flags.push('<span class="badge info">Loading box price…</span>');
     if (load?.error) flags.push('<button type="button" class="link" data-action="retry-no-manual">Retry box price</button>');
@@ -1503,14 +1536,14 @@ function updateRow(tr, line) {
       </details>
     </div>`);
   }
-  if (isGameCat(line.category) && line.condition !== CASE_ONLY && !isManualLine(line)) flags.push(deadGameNotice(line.name, line.platform, 'Trade-In'));
+  if (isGameCat(line.category) && line.condition !== CASE_ONLY && !isManualLine(line) && !isCaseManualLine(line)) flags.push(deadGameNotice(line.name, line.platform, 'Trade-In'));
   if (p.cash == null) flags.push('<span class="badge warn">Needs a price</span>');
   if (p.dontBuy) flags.push(`<span class="badge danger">Don't buy: ${esc(p.guide.note)}</span>`);
   else if (p.flat) flags.push(`<span class="badge guide">Guide: ${esc(p.guide.note)}</span>`);
   else if (p.guide?.info) flags.push(`<span class="badge info">${esc(p.guide.note)}</span>`);
   if (!p.flat && !p.dontBuy && p.cash != null && p.cash < settings.lowValue) flags.push('<span class="badge low">Low value</span>');
   if (line.category === 'pokemon') flags.push('<span class="badge info">Check authenticity – fakes exist</span>');
-  const rhythm = line.source === 'pc' && !isManualLine(line) ? rhythmKind(line.name) : null;
+  const rhythm = line.source === 'pc' && !isManualLine(line) && !isCaseManualLine(line) ? rhythmKind(line.name) : null;
   if (rhythm === 'disc') flags.push('<span class="badge info">Disc only. Instruments with it? Add them as their own items, or pick the bundle</span>');
   if (rhythm === 'disc' && line.override == null) {
     const rule = settings.rules[line.category] || settings.rules.other;
@@ -1736,7 +1769,7 @@ function onLineChange(e) {
     line.deductions = (line.deductions || []).filter((id) => settings.deductions.find((d) => d.id === id)?.appliesTo === target);
     if (!isGameCat(v)) { delete line.guideFlag; delete line.manualMissing; delete line.manualCost; }
     if (line.source === 'pc' && line.condition === 'parts' && !isHwCat(v)) line.condition = 'loose';
-    if (line.source === 'pc' && [CASE_ONLY, MANUAL_ONLY].includes(line.condition) && !isGameCat(v)) line.condition = 'loose';
+    if (line.source === 'pc' && [CASE_ONLY, MANUAL_ONLY, CASE_MANUAL].includes(line.condition) && !isGameCat(v)) line.condition = 'loose';
     commit();
     return;
   }
@@ -1775,7 +1808,7 @@ function onLineChange(e) {
       return;
     }
     if (line.source === 'pc') { // Parts and Case only hide/show the deduction menu
-      if (v === CASE_ONLY) loadBoxPrice(line);
+      if (v === CASE_ONLY || v === CASE_MANUAL) loadBoxPrice(line);
       commit();
       return;
     }
@@ -1920,6 +1953,8 @@ async function runPcSearch(q) {
 }
 
 function basisPrice(raw, cond, category = guessCategory(raw['product-name'] || '', raw.genre)) {
+  if (cond === CASE_MANUAL) return autoBase({ source: 'pc', category, condition: CASE_MANUAL,
+    name: raw['product-name'], platform: raw['console-name'], prices: slimProduct(raw).prices }, settings.rules[category] || settings.rules.game);
   if (cond === MANUAL_ONLY) {
     const value = Number(raw[MANUAL_KEY]);
     return Number.isFinite(value) && value > 0 ? value : null;
@@ -2682,6 +2717,10 @@ function tradePcCondition(line) {
 }
 
 function tradePcReference(line) {
+  if (isCaseManualLine(line)) {
+    const value = caseManualValue(line);
+    return value == null ? null : { value, id: line.pcId || null, name: line.name, method: 'cib-minus-loose' };
+  }
   if (tradeNoManual(line)) {
     const estimate = tradeNoManualValue(line);
     return estimate ? { ...estimate, id: line.pcId || null, name: line.name } : null;
