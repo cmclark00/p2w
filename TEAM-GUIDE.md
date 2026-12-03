@@ -654,13 +654,17 @@ Everyone in the store shares one internet address, so typos add up.
 2. For consoles, handhelds, and controllers, type part of the name (for
    example `ps2`, `wavebird`, or `3ds xl`), then click **Complete**,
    **Console only**, **Working**, or **Parts**. For boxed or sealed
-   hardware, set the line's condition to **CIB** or **New**. Those use
-   PriceCharting prices: a search opens in the big box, and you click the
-   exact model/color that matches what the customer brought in.
+   hardware, select **CIB** or **New**. Standard Wii U, Switch (including Lite,
+   OLED and Switch 2), PS4, PS5, PS Portal, Xbox One and Xbox Series X/S
+   systems pay the **same cash and store credit for Complete and CIB**.
+   Select CIB when the box is present so it appears on the receipt. Special
+   editions and themed bundles use their own boxed price. When a PriceCharting
+   search opens, choose the exact model and edition the customer brought in.
    **Consoles, handhelds, accessories and Other items priced from PriceCharting:** its retail-buy value is the store
    credit offer; cash is that value divided by 1.2. For example, $366.60 credit
    means $305.50 cash before whole-dollar trade-total rounding. This includes
-   Loose/CIB/New hardware catalog entries and guide hardware switched to CIB/New.
+   hardware catalog entries and guide hardware that uses PriceCharting for CIB or New.
+   A standard console found only in the catalog uses its own Loose buying value for CIB.
    Fixed buying-guide prices, Parts, custom items, TCG bulk and flat-price exceptions keep their rules.
    Guide controllers always pay more boxed: CIB cash is at least the Working cash price
    + 10%, and New at least CIB + 10% (or the cash equivalent of PriceCharting's buying value, if higher).

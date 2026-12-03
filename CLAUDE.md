@@ -1925,7 +1925,13 @@ The site's **only server-side code**. Everything else is static.
   - **Hardware CIB / New** (`HW_PC_CONDITIONS`): hardware lines offer
     CIB and New next to the guide conditions, priced from a PriceCharting
     product attached to the line (`matchedPcId`/`matchedFrom`/`prices`)
-    through the category rule. For consoles, handhelds, accessories and Other items priced from PriceCharting (all
+    through the category rule. Standard Wii U, Switch/Switch 2 (including Lite
+    and OLED), PS4/PS5/Portal and Xbox One/Series models use the Complete
+    guide offer for CIB, or their own Loose buying value on catalog-only lines.
+    `offerCondition()` maps the payout condition while preserving CIB on receipts
+    and market references. Only recognized stock model names qualify. Special
+    editions keep their own pricing, including bracketed variants in search.
+    For consoles, handhelds, accessories and Other items priced from PriceCharting (all
     non-Parts PC conditions and guide lines switched to CIB/New), retail buy
     is the credit value and cash is that value divided by 1.2. `tradeOfferRule()`
     scopes this to those lines, including restored trades; fixed guide prices,

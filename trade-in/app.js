@@ -696,7 +696,35 @@ function guideCheck(line, s) {
 
 const hwItem = (line) => hardware.find((h) => h.id === line.hwId);
 
-const pcPriceKey = (line, rule, condition = line.condition) => PC_FIELDS[rule.basis || 'retail-buy'][condition];
+const SHARED_CONSOLE_FAMILY = /\b(?:wii ?u|switch|(?:ps|play ?station) ?(?:[45]|portal)|xbox ?(?:one|series))\b/;
+
+// Recognize only stock models. Keep edition text inside brackets and parentheses:
+// a new themed release must keep its own CIB price even if its name omits "edition".
+function standardTradeConsole(name, platform = '') {
+  let model = norm(name);
+  if (!model) return false;
+  if (!SHARED_CONSOLE_FAMILY.test(model)) model = norm(`${platform} ${model}`);
+  const key = consoleMarketKey(model.replace(/\bneon blue and neon red\b/g, 'neon blue and red'))
+    .replace(/\bwiiu\b/, 'wii u').replace(/\bxbox(one|series)\b/, 'xbox $1')
+    .replace(/\bplaystation([45])\b/g, 'playstation $1')
+    .replace(/^(playstation [45])\b(.*?) \1$/, '$1$2')
+    .replace(/^ps portal playstation$/, 'playstation portal');
+  return /^wii u(?: gamepad| basic(?: set)?| deluxe(?: set)?| premium(?: pack)?)?$/.test(key)
+    || /^switch(?: 2| lite(?: coral)?| oled(?: model)?(?: set)?| v[12])?$/.test(key)
+    || /^playstation [45](?: slim| pro)?(?: disc| digital)?$/.test(key)
+    || /^(?:ps|playstation) portal(?: remote player)?$/.test(key)
+    || /^xbox one(?: [sx])?(?: all digital)?$/.test(key)
+    || /^xbox series [sx](?: digital| robot| carbon)?$/.test(key);
+}
+
+// Only the payout uses the equivalent condition. Receipts and market comparisons keep CIB.
+function offerCondition(line, condition = line.condition) {
+  if (condition !== 'cib' || !['console', 'handheld'].includes(line.category)) return condition;
+  if (!standardTradeConsole(line.name, line.platform) || (line.matchedFrom && !standardTradeConsole(line.matchedFrom, line.platform))) return condition;
+  return line.source === 'pc' ? 'loose' : 'complete';
+}
+
+const pcPriceKey = (line, rule) => PC_FIELDS[rule.basis || 'retail-buy'][offerCondition(line)];
 
 // Buying-guide names use short system names ("PS4 Controller"); PriceCharting spells systems out.
 const SYSTEM_ALIASES = {
@@ -831,7 +859,6 @@ function autoBase(line, rule, s = settings) {
     return cibBasis > 0 && cibMarket > 0 ? Math.round((box * Math.min(cibBasis, cibMarket)) / cibMarket) : null;
   }
   if (line.source === 'pc' && line.condition === 'parts') return pcPartsPrice(line, s)?.price ?? null;
-  if (line.source === 'hw' && isPcCondition(line.condition)) return boxedPrice(line.prices, lineHw(line).unit, line.category, line.condition, s);
   if (line.source === 'pc') {
     const v = line.prices?.[pcPriceKey(line, rule)];
     if (!(v > 0)) return null;
@@ -840,8 +867,10 @@ function autoBase(line, rule, s = settings) {
   }
   if (line.source === 'hw') {
     const hw = lineHw(line);
-    if (line.condition === THIRD_PARTY) return hw.unit != null ? thirdPartyPrice(hw, s) : null;
-    return hw[line.condition] ?? null;
+    const condition = offerCondition(line);
+    if (isPcCondition(condition)) return boxedPrice(line.prices, hw.unit, line.category, condition, s);
+    if (condition === THIRD_PARTY) return hw.unit != null ? thirdPartyPrice(hw, s) : null;
+    return hw[condition] ?? null;
   }
   return null;
 }
@@ -887,7 +916,7 @@ function normalCreditBonus(line, s = settings) {
 // PriceCharting hardware/Other values are credit offers, not the guide's cash prices.
 // Keep guide conditions and Parts on their own rules.
 const pcHardwareCreditBasis = line => HW_CATEGORIES.includes(line.category) && line.condition !== 'parts'
-  && (line.source === 'pc' || (line.source === 'hw' && isPcCondition(line.condition)));
+  && (line.source === 'pc' || (line.source === 'hw' && isPcCondition(offerCondition(line))));
 function tradeOfferRule(line, s = settings) {
   if (isManualLine(line)) return { basis: 'market', cashPct: 30, creditPct: 45 };
   const rule = s.rules[line.category] || s.rules.other;
@@ -1082,7 +1111,11 @@ function hardwareMatch(raw) {
   const exact = variants.map((v) => squash(norm(v)));
   const loose = variants.map((v) => squash(baseTitle(v)));
   return hardware.find((h) => h.name && exact.includes(squash(norm(h.name))))
-    || hardware.find((h) => h.name && loose.includes(squash(baseTitle(h.name))))
+    || hardware.find((h) => {
+      if (!h.name || !loose.includes(squash(baseTitle(h.name)))) return false;
+      if (!['console', 'handheld'].includes(h.category) || !SHARED_CONSOLE_FAMILY.test(norm(`${system} ${h.name}`))) return true;
+      return standardTradeConsole(h.name) && standardTradeConsole(name, system);
+    })
     || null;
 }
 
@@ -1098,7 +1131,7 @@ function applyHardwareMatches() {
     return {
       id: l.id, source: 'hw', hwId: hw.id, name: hw.name, category: hw.category, condition: hwConditionFor(hw, l.condition),
       qty: l.qty, override: null, deductions: [], hwPrices: { complete: hw.complete, unit: hw.unit, parts: hw.parts }, matchedFrom: l.name, matchedPcId: l.pcId,
-      prices: l.prices, cashOverride: l.cashOverride, creditBonus: l.creditBonus, // an agreed price or credit % stays
+      platform: l.platform, prices: l.prices, cashOverride: l.cashOverride, creditBonus: l.creditBonus, // an agreed price or credit % stays
     };
   });
   if (changed) saveTrade();
@@ -1136,6 +1169,7 @@ function migrateCustomLines() {
 
 // PriceCharting condition -> buying-guide condition: accessories are "Working"; loose consoles are "Console only".
 function hwConditionFor(hw, pcCondition) {
+  if (pcCondition === 'cib' && offerCondition(hw, pcCondition) === 'complete') return 'cib';
   if (pcCondition === 'parts' && hw.parts != null) return 'parts';
   const want = hw.category === 'accessory' || pcCondition === 'loose' ? 'unit' : 'complete';
   return want in hwConditionLabels(hw.category) && hw[want] != null ? want : defaultHwCondition(hw);
@@ -1176,7 +1210,7 @@ function defaultHwCondition(hw) {
 }
 
 // The parts of a PriceCharting product a hardware line keeps, for its CIB/New prices and link.
-const pcInfo = (raw) => ({ id: String(raw.id), name: raw['product-name'] || '', prices: slimProduct(raw).prices });
+const pcInfo = (raw) => ({ id: String(raw.id), name: raw['product-name'] || '', platform: raw['console-name'], prices: slimProduct(raw).prices });
 
 // pc: the PriceCharting product ({ id, name, prices }) when a scanned/searched item was matched to this hardware item.
 function addHardware(hw, condition = defaultHwCondition(hw), replaceId = null, pc = null) {
@@ -1193,7 +1227,7 @@ function addHardware(hw, condition = defaultHwCondition(hw), replaceId = null, p
   const line = {
     id: replaceId || uid(), source: 'hw', hwId: hw.id, name: hw.name, category: hw.category, condition, qty: 1, override: null, deductions: [],
     hwPrices: { complete: hw.complete, unit: hw.unit, parts: hw.parts },
-    matchedFrom: pc?.name || null, matchedPcId: pc?.id || null, prices: pc?.prices,
+    matchedFrom: pc?.name || null, matchedPcId: pc?.id || null, platform: pc?.platform, prices: pc?.prices,
   };
   placeLine(line, replaceId);
   commit();
@@ -1278,7 +1312,11 @@ async function attachPcProduct(target, raw, condition) {
   const line = trade.lines.find((l) => l.id === target.lineId);
   if (!line) return; // removed meanwhile
   const pc = pcInfo(full);
-  Object.assign(line, { condition: target.referenceOnly ? line.condition : condition, matchedFrom: pc.name, matchedPcId: pc.id, prices: pc.prices });
+  if (target.referenceOnly && line.condition === 'cib' && offerCondition(line) === 'complete' && !standardTradeConsole(pc.name, pc.platform)) {
+    toast('Choose the standard model for this reference. Add special editions as their own trade item.');
+    return;
+  }
+  Object.assign(line, { condition: target.referenceOnly ? line.condition : condition, matchedFrom: pc.name, matchedPcId: pc.id, platform: pc.platform, prices: pc.prices });
   commit();
   flash(line.id);
   if (target.referenceOnly) toast('PriceCharting reference linked. Click Complete trade to see the total.');
@@ -1366,8 +1404,10 @@ function conditionSelect(line) {
     const hw = lineHw(line);
     const guide = Object.entries(hwConditionLabels(hw.category)).filter(([f]) => hw[f] != null || f === line.condition);
     if (takesThirdParty(hw) || line.condition === THIRD_PARTY) guide.push([THIRD_PARTY, '3rd party']);
+    const pc = Object.entries(HW_PC_CONDITIONS).filter(([c]) => isPcCondition(offerCondition(line, c)));
+    if (offerCondition(line, 'cib') === 'complete') guide.push(['cib', 'CIB']);
     return `<select data-field="condition"><optgroup label="Buying guide">${guide.map(opt).join('')}</optgroup>
-      <optgroup label="PriceCharting">${Object.entries(HW_PC_CONDITIONS).map(opt).join('')}</optgroup></select>`;
+      <optgroup label="PriceCharting">${pc.map(opt).join('')}</optgroup></select>`;
   }
   return '<span class="muted">—</span>';
 }
@@ -1454,16 +1494,18 @@ function rowHtml(line) {
     item = `<input type="text" class="name-input" data-field="name" value="${esc(line.name)}" placeholder="Describe the item">
       <div class="sub">Type the cash offer in the Cash column</div>`;
   } else if (line.source === 'hw') {
-    const fromPc = isPcCondition(line.condition);
+    const fromPc = isPcCondition(offerCondition(line));
     const pcName = line.matchedFrom ? ` · PriceCharting “${pcLink(line.matchedPcId, line.matchedFrom)}”` : '';
     let source = 'Buying guide price';
     if (fromPc) source = 'PriceCharting price';
+    else if (line.condition === 'cib') source = 'Buying guide Complete price';
     else if (line.condition === THIRD_PARTY) source = `3rd party: ${pctText(settings.thirdPartyPct)}% of the first-party Working price`;
     item = `<div class="item-name">${esc(line.name)}</div><div class="sub">${source}${pcName}</div>
       ${fromPc && line.prices ? `<div class="ref">${refLine(line)}</div>` : ''}`;
   } else {
+    const offerNote = line.condition === 'cib' && offerCondition(line) === 'loose' ? ' · CIB uses the unboxed offer' : '';
     item = `<div>${pcLink(line.pcId, line.name, 'item-name')}</div>
-      <div class="sub">${esc(line.platform)}${line.upc ? ` · UPC ${esc(line.upc)}` : ''}</div>
+      <div class="sub">${esc(line.platform)}${line.upc ? ` · UPC ${esc(line.upc)}` : ''}${offerNote}</div>
       <div class="ref">${refLine(line)}</div>`;
   }
   return `<tr data-id="${line.id}">
@@ -1567,7 +1609,7 @@ function updateRow(tr, line) {
   }
   if (line.condition === THIRD_PARTY) flags.push('<span class="badge info">Premium brand (8BitDo, Hori, Scuf, Nacon…)? Search PriceCharting instead</span>');
   if (p.scratchWaived) flags.push(`<span class="badge guide">${money(SCRATCH_FREE_MAX)} or less – no scratch deduction</span>`);
-  if (line.source === 'hw' && isPcCondition(line.condition) && line.override == null && !p.flat && p.base != null) {
+  if (line.source === 'hw' && line.category === 'accessory' && isPcCondition(line.condition) && line.override == null && !p.flat && p.base != null) {
     const pcValue = line.prices?.[pcPriceKey(line, settings.rules[line.category] || settings.rules.other)];
     if (!(pcValue >= p.base)) { // the controller minimum beat PriceCharting's price
       const from = line.condition === 'cib' ? 'Working' : 'CIB';
@@ -1794,7 +1836,8 @@ function onLineChange(e) {
     else line.cashOverride = cents == null || cents === auto ? null : cents;
     e.target.value = plain(priceLine(line).cash);
   } else if (field === 'condition') {
-    if (line.source === 'hw' && isPcCondition(v) && !line.matchedPcId) {
+    const fromPc = line.source === 'hw' && isPcCondition(offerCondition(line, v));
+    if (fromPc && !line.matchedPcId) {
       // No PriceCharting product on this line yet: keep the old condition until staff pick one.
       e.target.value = line.condition;
       openPcPicker(line, v);
@@ -1803,7 +1846,7 @@ function onLineChange(e) {
     setTradeCondition(line, v);
     if (line.source === 'hw') {
       const rule = settings.rules[line.category] || settings.rules.other;
-      if (isPcCondition(v) && !(pcPriceKey(line, rule) in (line.prices || {}))) loadLinePrices(line);
+      if (fromPc && !(pcPriceKey(line, rule) in (line.prices || {}))) loadLinePrices(line);
       commit(); // Parts hides/shows the deduction menu; CIB/New show PriceCharting prices
       return;
     }
@@ -1919,7 +1962,7 @@ function openPcPicker(line, condition, referenceOnly = false) {
   input.focus();
   input.scrollIntoView({ block: 'nearest' });
   runPcSearch(q);
-  search.attachTo = { lineId: line.id, name: line.name, category: line.category, unit: lineHw(line).unit, condition, referenceOnly };
+  search.attachTo = { ...lineHw(line), lineId: line.id, condition, referenceOnly };
   renderResults();
 }
 
@@ -1963,7 +2006,8 @@ function basisPrice(raw, cond, category = guessCategory(raw['product-name'] || '
     name: raw['product-name'], platform: raw['console-name'], prices: slimProduct(raw).prices }, settings.rules[category] || settings.rules.game);
   if (flatItemMatch(raw['product-name'])) return settings.flatItems.amount; // steering wheels etc.
   const rule = settings.rules[category] || settings.rules.game;
-  const v = Number(raw[PC_FIELDS[rule.basis || 'retail-buy'][cond]]);
+  const condition = offerCondition({ source: 'pc', category, platform: raw['console-name'], name: raw['product-name'] }, cond);
+  const v = Number(raw[PC_FIELDS[rule.basis || 'retail-buy'][condition]]);
   if (!(v > 0)) return null;
   const cap = rhythmDiscCap(raw['product-name'], raw, rule.basis, cond);
   return cap != null && v > cap ? cap : v;
@@ -1974,8 +2018,16 @@ const flatOr = (name, price) => (flatItemMatch(name) ? settings.flatItems.amount
 const condBtn = (cond, label, price) => `<button type="button" class="cond-btn" data-cond="${cond}">${label} <b>${money(price)}</b></button>`;
 const thirdPartyBtn = (hw) => (takesThirdParty(hw) ? condBtn(THIRD_PARTY, '3rd party', flatOr(hw.name, thirdPartyPrice(hw))) : '');
 // CIB/New buttons for hardware, priced from a PriceCharting product (with the controller minimums when unit is given).
-const pcCondBtns = (p, category, unit = null) => Object.entries(HW_PC_CONDITIONS).map(([c, label]) => condBtn(c, label,
-  flatOr(p['product-name'], boxedPrice(slimProduct(p).prices, unit, category, c)))).join('');
+const pcCondBtns = (p, hw) => Object.entries(HW_PC_CONDITIONS)
+  .filter(([c]) => isPcCondition(offerCondition(hw, c)))
+  .map(([c, label]) => condBtn(c, label, flatOr(p['product-name'], boxedPrice(slimProduct(p).prices, hw.unit, hw.category, c)))).join('');
+
+function guideCondBtns(hw) {
+  const buttons = Object.entries(hwConditionLabels(hw.category)).filter(([c]) => hw[c] != null)
+    .map(([c, label]) => condBtn(c, label, flatOr(hw.name, hw[c])));
+  if (hw.complete != null && offerCondition(hw, 'cib') === 'complete') buttons.push(condBtn('cib', 'CIB', flatOr(hw.name, hw.complete)));
+  return buttons.join('') + thirdPartyBtn(hw);
+}
 
 function renderResults() {
   const el = $('#results');
@@ -1991,8 +2043,7 @@ function renderResults() {
     html += '<div class="results-group">Buying guide <span>cash prices · click a condition to add</span></div>';
     for (const h of search.hw) {
       const i = search.items.push({ kind: 'hw', hw: h }) - 1;
-      const conds = Object.entries(hwConditionLabels(h.category)).filter(([f]) => h[f] != null)
-        .map(([f, label]) => condBtn(f, label, flatOr(h.name, h[f]))).join('') + thirdPartyBtn(h);
+      const conds = guideCondBtns(h);
       html += `<div class="result" data-i="${i}">
         <div class="r-main"><div class="r-name">${esc(h.name)}</div><div class="sub">${esc(CATEGORIES[h.category])}</div></div>
         <div class="r-conds">${conds || '<span class="badge warn">No price yet</span>'}</div></div>`;
@@ -2012,17 +2063,16 @@ function renderResults() {
         const i = search.items.push({ kind: 'pc', product: p }) - 1;
         const buttons = attach.referenceOnly
           ? condBtn('reference', 'Use market reference', Number(p[PC_FIELDS.market[tradePcCondition(attach)]]) || null)
-          : pcCondBtns(p, attach.category, attach.unit);
+          : pcCondBtns(p, { ...attach, matchedFrom: p['product-name'], platform: p['console-name'] });
         html += `<div class="result" data-i="${i}">${sub}</div></div><div class="r-conds">${buttons}</div></div>`;
         continue;
       }
       const hw = hardwareMatch(p);
       if (hw) { // priced from the buying guide, plus CIB/New from PriceCharting
         const i = search.items.push({ kind: 'hw', hw, product: p }) - 1;
-        const conds = Object.entries(hwConditionLabels(hw.category)).filter(([f]) => hw[f] != null)
-          .map(([f, label]) => condBtn(f, label, flatOr(hw.name, hw[f]))).join('') + thirdPartyBtn(hw);
+        const conds = guideCondBtns(hw);
         html += `<div class="result" data-i="${i}">${sub} · buying guide price (${esc(hw.name)})</div></div>
-          <div class="r-conds">${conds}${pcCondBtns(p, hw.category, hw.unit)}</div></div>`;
+          <div class="r-conds">${conds}${pcCondBtns(p, hw)}</div></div>`;
         continue;
       }
       const i = search.items.push({ kind: 'pc', product: p }) - 1;
@@ -2054,7 +2104,7 @@ function choose(item, condition) {
     attachPcProduct(attach, item.product, isPcCondition(condition) ? condition : attach.condition);
   } else if (item.kind === 'hw') {
     const cond = condition || defaultHwCondition(item.hw);
-    if (isPcCondition(cond)) addHardwareFromSearch(item.hw, item.product, cond);
+    if (isPcCondition(offerCondition(item.hw, cond))) addHardwareFromSearch(item.hw, item.product, cond);
     else addHardware(item.hw, cond, null, item.product ? pcInfo(item.product) : null);
   } else {
     addFromSearch(item.product, condition || settings.defaultCondition);
