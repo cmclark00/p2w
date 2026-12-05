@@ -7,6 +7,7 @@ const ctx=vm.createContext({console,Date,URL,setTimeout,clearTimeout,crypto:requ
   localStorage:{getItem:k=>stored.get(k)||null,setItem:(k,v)=>stored.set(k,v)},
   document:{querySelector:el,querySelectorAll:()=>[],addEventListener(){}},window:{addEventListener(){}}});
 const run=s=>vm.runInContext(s,ctx);
+run(fs.readFileSync('trade-in/dead-games.js','utf8'));
 run(fs.readFileSync('trade-in/app.js','utf8').replace(/\binit\(\);\s*$/,''));
 run(`tokenSet=true;var calls=0,resolveLookup,rejectLookup,notices=[];
   toast=m=>notices.push(m);commit=()=>{saveTrade();for(const l of trade.lines)loadTradeManualPrices(l);};
@@ -24,7 +25,7 @@ assert.equal(run('tradeGameConditions("accessory").some(x=>x[0]===MANUAL_ONLY)')
 assert.equal(run('Object.hasOwn(GAME_CONDITIONS,MANUAL_ONLY)'),false,'Shelf conditions remain unchanged');
 for(const name of ['Madden NFL 16','Guitar Hero','Super Mario Bros.']) {
   ctx.name=name;
-  assert.equal(run('priceLine({...line,name,guideFlag:"shitbox",deductions:["scratch"]}).cash'),300,'Whole-game guide rules do not price manuals');
+  assert.equal(run('priceLine({...line,name,guideFlag:"shitbox",deductions:["scratch"]}).cash'),300,'CIB above $20 retains the ordinary manual rate');
 }
 assert.equal(run('priceLine({...line,category:"pokemon"}).credit'),450);
 assert.equal(run('priceLine({...line,cashOverride:500}).credit'),750);
@@ -107,6 +108,58 @@ assert.equal(run('priceLine({...noDisc,name:"Madden NFL 16",guideFlag:"shitbox",
 assert.match(run('conditionSelect(noDisc)'),/value="case-manual" selected/);
 assert.equal(run('tradeGameConditions("accessory").some(x=>x[0]===CASE_MANUAL)'),false);
 assert.equal(run('Object.hasOwn(GAME_CONDITIONS,CASE_MANUAL)'),false,'Shelf conditions remain unchanged');
+// Title policies must run before the component branches, including restored
+// drafts and games whose name also qualifies for first-party case valuation.
+run(`var cheap={...fresh(),name:'Wii Fit',platform:'Wii',
+  prices:{'loose-price':400,'cib-price':1000,'new-price':1500,
+    'retail-loose-buy':200,'retail-cib-buy':500,'retail-new-buy':800,
+    'box-only-price':400,'manual-only-price':500}};
+  var components=[CASE_ONLY,MANUAL_ONLY,CASE_MANUAL];`);
+for(const name of ['Wii Fit','Wii Fit Plus','Madden NFL 16','Destiny','Kinect Adventures']) {
+  ctx.gameName=name;
+  for(const condition of ['loose','cib','new','case','manual','case-manual']) {
+    ctx.gameCondition=condition;
+    const expected=condition==='loose'?10:25;
+    assert.equal(run('priceLine({...cheap,name:gameName,condition:gameCondition}).cash'),expected,`${name}: ${condition} cash`);
+    assert.equal(run('priceLine({...cheap,name:gameName,condition:gameCondition}).credit'),expected,`${name}: ${condition} credit`);
+  }
+  assert.equal(run('priceLine({...cheap,name:gameName,condition:"cib",manualMissing:true}).cash'),25);
+}
+for(const condition of ['case','manual','case-manual']) {
+  ctx.gameCondition=condition;
+  assert.equal(run('priceLine({...cheap,condition:gameCondition,deductions:["scratch-heavy"]}).cash'),25,'No disc means no resurfacing charge');
+  assert.equal(run('priceLine({...cheap,condition:gameCondition,packaging:"cardboard"}).cash'),25,'Title policy also applies to cardboard');
+  assert.equal(run('priceLine({...cheap,condition:gameCondition,prices:{...cheap.prices,"cib-price":2000}}).cash'),25,'CIB exactly $20 keeps the title rule');
+  assert.notEqual(run('priceLine({...cheap,condition:gameCondition,prices:{...cheap.prices,"cib-price":2001}}).cash'),25,'CIB over $20 preserves the existing exception');
+  assert.equal(run('priceLine({...cheap,condition:gameCondition,cashOverride:100}).cash'),100,'Explicit staff cash still wins');
+  assert.equal(run('priceLine({...cheap,condition:gameCondition,override:100}).flat'),false,'Typed values bypass automatic title rules');
+  assert.equal(run('priceLine({...cheap,condition:gameCondition,creditBonus:50}).credit'),37,'Custom credit remains last with existing round-down settings');
+  assert.equal(run('priceLine({...cheap,condition:gameCondition,guideFlag:"normal"}).flat'),false,'Normal-game staff exception is preserved');
+  assert.equal(run('priceLine({...cheap,condition:gameCondition},{...settings,guide:{...settings.guide,enabled:false}}).flat'),false);
+  assert.equal(run('priceLine({...cheap,name:"Wii Sports",condition:gameCondition}).flat'),false,'Sports exception remains intact');
+  assert.equal(run('priceLine({...cheap,name:"Example Adventure",condition:gameCondition,guideFlag:"shitbox"}).cash'),25,'Staff low-value flag applies to components');
+}
+for(const condition of ['loose','cib','new','case','manual','case-manual']) {
+  ctx.gameCondition=condition;
+  assert.equal(run('priceLine({...cheap,condition:gameCondition},{...settings,guide:{...settings.guide,deadGames:["Wii Fit"]}}).dontBuy'),true,'Manager title restriction applies in every condition');
+  assert.equal(run('priceLine({...cheap,condition:gameCondition,platform:"PC Games"}).dontBuy'),true);
+  assert.equal(run('priceLine({...cheap,condition:gameCondition,name:"The Crew",platform:"Playstation 4"}).dontBuy'),true,'Curated platform-specific restriction applies to components');
+  assert.equal(run('priceLine({...cheap,condition:gameCondition,name:"The Crew 2",platform:"Playstation 4"}).dontBuy'),false,'Sequel is not restricted');
+}
+run('trade.lines=[{...cheap,condition:CASE_ONLY}];saveTrade();');
+ctx.cheapDraft=stored.get('p2w-trade');
+assert.equal(run('priceLine(JSON.parse(cheapDraft).lines[0]).cash'),25,'Old/current drafts use the shared title rule');
+run(`var rhythm={...fresh(),name:'Guitar Hero Live',platform:'Wii U',firstParty:'yes',
+  prices:{'loose-price':2000,'cib-price':10000,'retail-loose-buy':100,'retail-cib-buy':6000,
+    'box-only-price':6000,'manual-only-price':5000}};`);
+for(const condition of ['case','manual','case-manual']) {
+  ctx.gameCondition=condition;
+  assert.equal(run('priceLine({...rhythm,condition:gameCondition}).cash'),140,'Components cannot bypass the rhythm CIB cap');
+  assert.equal(run('priceLine({...rhythm,condition:gameCondition}).credit'),210);
+  assert.equal(run('priceLine({...rhythm,condition:gameCondition,deductions:["scratch-heavy"]}).cash'),140,'Stored disc damage cannot lower the component cap');
+}
+assert.equal(run('priceLine({...rhythm,condition:MANUAL_ONLY,override:1000}).cash'),300,'Typed value still bypasses the rhythm component cap');
+assert.equal(run('priceLine({...cheap,condition:"loose",deductions:["scratch-heavy"]}).cash'),2,'Existing disc-only resurfacing tier remains');
 for(const prices of [{}, {'cib-price':4000}, {'loose-price':4000,'cib-price':4000}, {'loose-price':5000,'cib-price':4000}]) {
   ctx.noDiscPrices=prices;
   assert.equal(run('priceLine({...noDisc,prices:noDiscPrices}).cash'),null,'Missing or nonpositive gaps require review');
@@ -118,6 +171,10 @@ assert.equal(JSON.parse(stored.get('p2w-trade')).lines[0].condition,'case-manual
 assert.equal(run('tradeItems()[0].condition'),'Case + manual, no disc');
 run('trade.lines=[line]');
 (async()=>{
+  run('line={...cheap,condition:MANUAL_ONLY,prices:{"manual-only-price":500}};trade.lines=[line];var manualPolicyLoad=loadTradeManualPrices(line);');
+  assert.equal(run('tradeManualPending()'),true,'Manual lookup also loads CIB for the title-policy exception');
+  run('resolveLookup({id:"123","manual-only-price":500,"cib-price":2500});');await run('manualPolicyLoad');
+  assert.equal(run('priceLine(line).cash'),150,'Loaded CIB above $20 restores the normal manual offer');
   run('line={...fresh(),condition:CASE_ONLY,name:"Xenoblade Chronicles X",prices:{"box-only-price":958,"cib-price":958,"retail-cib-buy":380}};trade.lines=[line];var gapLoad=loadBoxPrice(line);');
   assert.equal(run('tradeManualPending()'),true,'Fetch missing Loose value before completing a case offer');
   run('resolveLookup({id:"123","loose-price":955,"cib-price":958,"box-only-price":958,"retail-cib-buy":380});');await run('gapLoad');

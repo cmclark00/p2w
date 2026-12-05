@@ -2041,7 +2041,7 @@ The site's **only server-side code**. Everything else is static.
   - **Manual only** (`MANUAL_ONLY`, Nov. 29 2026): trade-in games offer a
     standalone manual condition in search and the line selector. Uses the
     PriceCharting `manual-only-price` market value at **30% cash / 45% credit**
-    (credit 1.5× cash), bypassing whole-game guide rules and deductions. Missing
+    (credit 1.5× cash), subject to title-wide guide rules but without disc deductions. Missing
     values need a staff offer; never substitute the game value. Drafts, trade
     log labels and completion market totals retain the manual condition/value.
     Floor pricing and its specific premiums are unchanged.
@@ -2049,8 +2049,8 @@ The site's **only server-side code**. Everything else is static.
     in game search and row conditions. Uses positive finite CIB minus Loose as
     the packaging market estimate, scaled through the CIB retail-buy basis for
     retail-buy categories (capped at market), then normal category payouts.
-    Does not add the standalone manual payout or apply disc/whole-game guide
-    rules/deductions. Reuses the box-versus-gap review check regardless of
+    Does not add the standalone manual payout or apply disc-only tiers/deductions.
+    Title-wide guide rules still apply. Reuses the box-versus-gap review check regardless of
     first-party status. Missing/invalid gaps or buying basis, and automatic
     offers not exceeding case-only in cash and credit, require a reviewed offer.
     Typed Cash/Value and custom credit remain available. Packaging/first-party
@@ -2093,12 +2093,26 @@ The site's **only server-side code**. Everything else is static.
     lookups share a guarded one-attempt loader with explicit retry, stale product
     checks and completion guards; restored drafts also load missing components.
     Regression coverage: `scripts/test-trade-components.cjs`.
-    No deductions on case lines. Handled first in
-    `priceWith()`, before the guide rules. The former v9 Killzone floor
+    No deductions on case lines. Handled in `priceWith()` after title-wide
+    guide rules. The former v9 Killzone floor
     discount was retired in settings v11 after outlier detection was added.
   - **Loose PSP trade-ins:** PSP, PAL PSP and JP PSP games bypass the disc-only
     flat-price tiers and use the normal loose-game offer. Other disc systems,
     CIB/New rules, manager overrides and Dead Games restrictions are unchanged.
+  - **Title rules across conditions (Dec. 5):** `priceWith()` runs the shared
+    buying-guide policy before case-only, manual-only and case+manual pricing.
+    Low-value/accessory-dependent/sports titles and staff low-value flags inherit
+    the CIB game's $0.25 cash/credit rule; the existing over-$20 exception uses
+    CIB market value, not the component price. Manager don't-buy titles, exact
+    platform-scoped confirmed Dead Games and PC-game restrictions apply to all
+    conditions too. Disc tiers/resurfacing only apply when a disc is present.
+    Rhythm-disc components cannot exceed the capped CIB offer. Normal component
+    valuation/review remains when no title rule applies; typed Value/Cash,
+    custom credit, guide-disabled and normal-game exceptions remain supported.
+    Manual component lookups include CIB, and rhythm components load the prices
+    needed for the existing cap, once with the shared retry/stale-response guard.
+    Restored drafts reprice through these same rules; saved completed trades and
+    all shelf-pricing premiums remain unchanged. Covered by component regressions.
   - **Toys-to-life readers:** standalone Disney Infinity portals/bases, Skylanders
     portals and LEGO Dimensions toy pads are accessories, not disc games. Starter
     packs/game bundles keep game classification. Startup repairs old PriceCharting

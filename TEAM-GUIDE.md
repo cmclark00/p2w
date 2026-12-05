@@ -696,8 +696,8 @@ Everyone in the store shares one internet address, so typos add up.
    **Manual only** buys just the original manual at **30% of PriceCharting's
    manual-only market value in cash**, with **1.5× cash in store credit**
    (45% of market value). A $10 manual pays $3 cash or $4.50 credit. Missing
-   manual prices require a staff offer. Whole-game pricing tiers and deductions
-   do not apply to standalone manuals.
+   manual prices require a staff offer. Disc-only tiers and resurfacing deductions
+   do not apply to standalone manuals. Game-specific buying rules still apply.
    **Game + box, no manual** is for the game with its original case/box and
    cover art, missing the manual. The offer starts with **normal CIB cash minus
    the full manual replacement cost**: a $30 CIB offer minus an $8 manual pays
@@ -726,6 +726,14 @@ Everyone in the store shares one internet address, so typos add up.
    not add the standalone manual payout. Missing/invalid values, large box-value
    discrepancies, or an offer that does not exceed case-only require review and
    a typed Cash offer. First-party and cardboard case-only rules stay intact.
+   **Game-specific rules apply to every condition**, including cases, manuals,
+   and case + manual. For example, a low-value Wii Fit CIB copy and its packaging
+   each pay **$0.25 cash or credit**, instead of the case bypassing the game's rule.
+   The existing **over-$20 exception uses the game's CIB market value** for
+   components. Don't-buy title/platform rules also apply; rhythm-game components
+   cannot exceed the game's capped CIB offer. Ordinary component rates and review
+   checks still apply when no title rule takes priority. Staff can still enter an
+   agreed price or use the existing normal-game exception.
    Choose **Case only**
    for just an empty case: a first-party game's case, like Mario, Zelda,
    Pokémon, God of War or Halo, is valued like the game itself (its box's

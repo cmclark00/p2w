@@ -673,7 +673,11 @@ function guideCheck(line, s) {
 
   const reason = shitboxReason(line, g);
   const loose = line.prices?.['loose-price'];
-  const condMarket = tradeNoManual(line) ? tradeNoManualValue(line)?.value : line.prices?.[PC_FIELDS.market[line.condition]];
+  const component = isCaseLine(line) || isManualLine(line) || isCaseManualLine(line);
+  // A manual/box must inherit its game's title policy. Use CIB for the $20
+  // exception, not the component value or an undefined condition field.
+  const condMarket = component ? line.prices?.[PC_FIELDS.market.cib]
+    : tradeNoManual(line) ? tradeNoManualValue(line)?.value : line.prices?.[PC_FIELDS.market[line.condition]];
   // A loose rhythm-game bundle is the disc plus its instruments, not a disc-only game.
   const discOnly = line.condition === 'loose' && DISC_PLATFORM_RE.test(norm(line.platform)) && rhythmKind(line.name) !== 'bundle';
 
@@ -687,7 +691,7 @@ function guideCheck(line, s) {
   }
   if (reason && line.condition !== 'loose') {
     if (condMarket > 2000) return { info: true, note: `${reason}, but over $20 – priced normally` };
-    return { flat: 25, outlier: true, note: `${reason} in box → $0.25` };
+    return { flat: 25, outlier: true, note: `${reason}${component ? ' component (CIB game rule)' : ' in box'} → $0.25` };
   }
   return null;
 }
@@ -941,7 +945,19 @@ function priceBeforeCredit(line, s = settings) {
       out = { ...clean, scratchWaived: true };
     }
   }
-  return tradeNoManualOffer(line, s, out);
+  out = tradeNoManualOffer(line, s, out);
+  // Rhythm-disc CIB values can include instrument bundles. Components cannot
+  // escape that game's existing cap by using their independent PC values.
+  if ((isCaseLine(line) || isManualLine(line) || isCaseManualLine(line))
+      && line.override == null && !out.flat && !out.dontBuy && out.cash != null
+      && rhythmDiscCap(line.name, line.prices, s.rules[line.category]?.basis, 'cib') != null) {
+    const complete = priceBeforeCredit({ ...line, condition: 'cib', manualMissing: false, deductions: [] }, s);
+    if (complete.cash != null && complete.credit != null && (out.cash > complete.cash || out.credit > complete.credit)) {
+      out = { ...out, cash: Math.min(out.cash, complete.cash), credit: Math.min(out.credit, complete.credit),
+        guide: { ...out.guide, note: `${out.guide?.note || 'Component offer'} · Limited to the rhythm game's CIB offer` } };
+    }
+  }
+  return out;
 }
 
 // Compare completing the copy against selling it as-is. Reserve the FULL manual
@@ -986,6 +1002,23 @@ function priceWith(line, s, deds) {
   if (line.pending || line.failed) return out;
   const rule = tradeOfferRule(line, s);
   out.base = line.override ?? autoBase(line, rule, s);
+  // Title restrictions and low-value rules apply to every condition, including
+  // components. Explicit staff prices still win; disc tiers/damage remain
+  // condition-specific in guideCheck() and lineDeductions().
+  out.guide = line.override == null ? guideCheck(line, s) : null;
+  if (out.guide?.dontBuy) {
+    Object.assign(out, { cash: 0, credit: 0, dontBuy: true });
+    return out;
+  }
+  if (out.guide?.flat != null) {
+    let flat = out.guide.flat;
+    if (out.guide.outlier && deds.some((d) => d.resurface)) {
+      flat = Math.floor(flat / 5);
+      out.guide = { ...out.guide, note: `${out.guide.note}, ÷5 for resurfacing = ${money(flat)}` };
+    }
+    Object.assign(out, { cash: flat, credit: flat, flat: true });
+    return out;
+  }
   if (isCaseManualLine(line)) {
     const review = caseValueReview({ ...line, condition: CASE_ONLY, firstParty: 'yes' }, s);
     const gap = caseManualValue(line);
@@ -1003,7 +1036,7 @@ function priceWith(line, s, deds) {
     Object.assign(out, { cash, credit });
     return out;
   }
-  // A standalone manual is not a whole game: no disc tiers, game premiums or damage deductions.
+  // Ordinary standalone manuals retain their own rate, without disc tiers or damage deductions.
   if (isManualLine(line)) {
     out.guide = { info: true, note: 'Manual only: 30% cash · 45% store credit of manual value' };
     if (out.base != null) Object.assign(out, {
@@ -1014,7 +1047,7 @@ function priceWith(line, s, deds) {
   }
   // Case only: a first-party case pays its value (see autoBase, or a typed Value) through the game's own rule, so
   // store credit follows the game's rule. Cardboard never falls back to the flat plastic-case amount.
-  // The guide's whole-game rules don't apply to an empty case or box.
+  // Title-wide guide rules have already run above.
   if (isCaseLine(line)) {
     const cardboard = cardboardGameBox(line), first = valuedCase(line, s);
     const review = caseValueReview(line, s);
@@ -1040,23 +1073,6 @@ function priceWith(line, s, deds) {
     return out;
   }
   const dedTotal = deds.reduce((sum, d) => sum + d.amount, 0);
-  // Guide rules run first: their tiers use the market price, so they work even without a retail buy price.
-  out.guide = line.override == null ? guideCheck(line, s) : null;
-
-  if (out.guide?.dontBuy) {
-    Object.assign(out, { cash: 0, credit: 0, dontBuy: true });
-    return out;
-  }
-  if (out.guide?.flat != null) {
-    // Guide: outliers that need resurfacing are divided by 5.
-    let flat = out.guide.flat;
-    if (out.guide.outlier && deds.some((d) => d.resurface)) {
-      flat = Math.floor(flat / 5);
-      out.guide = { ...out.guide, note: `${out.guide.note}, ÷5 for resurfacing = ${money(flat)}` };
-    }
-    Object.assign(out, { cash: flat, credit: flat, flat: true });
-    return out;
-  }
   if (out.base == null) return out;
   if (line.source === 'bulk') { // TCG bulk rates are flat: cash and store credit pay the same
     Object.assign(out, { cash: out.base, credit: out.base });
@@ -1329,12 +1345,14 @@ function loadBoxPrice(line) { return loadTradeManualPrices(line); }
 // failures expose an explicit retry, never a render-triggered request loop.
 const tradeManualLoads = new WeakMap();
 const tradeManualExpanded = new WeakSet(); // View state only; never part of a saved trade.
-const needsComponentPrices = line => tradeNoManual(line) || isManualLine(line) || isCaseManualLine(line) || (isCaseLine(line) && valuedCase(line));
+const needsComponentPrices = line => tradeNoManual(line) || isManualLine(line) || isCaseManualLine(line)
+  || (isCaseLine(line) && (valuedCase(line) || (settings.guide.enabled && shitboxReason(line, settings.guide))));
 const tradeManualPending = () => trade.lines.some(l => needsComponentPrices(l) && tradeManualLoads.get(l)?.pending);
 function loadTradeManualPrices(line) {
   if (!needsComponentPrices(line) || !tokenSet || !/^\d+$/.test(line.pcId || '')) return null;
-  const fields = isManualLine(line) ? [MANUAL_KEY] : (isCaseLine(line) || isCaseManualLine(line))
+  let fields = isManualLine(line) ? [MANUAL_KEY, PC_FIELDS.market.cib] : (isCaseLine(line) || isCaseManualLine(line))
     ? [BOX_KEY, PC_FIELDS.market.loose, PC_FIELDS.market.cib, PC_FIELDS['retail-buy'].cib] : [...PRICE_KEYS, BOX_KEY, MANUAL_KEY];
+  if (rhythmKind(line.name) === 'disc') fields = [...new Set([...fields, ...PRICE_KEYS])];
   if (fields.every(k => k in (line.prices || {}))) return null;
   const previous = tradeManualLoads.get(line);
   const fieldKey = fields.join('|');

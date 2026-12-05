@@ -101,8 +101,10 @@ trade offer is entered. No new trade-in cash/credit calculation is introduced.
 
 The guide's numerical don't-buy rule still applies only to exact confirmed unplayable aliases
 on their listed consoles, when the guide is enabled. Existing manual trade
-value/cash overrides keep working, with playability guidance visible. Empty
-cases and hardware are not newly restricted. Conditional entries carry a
+value/cash overrides keep working, with playability guidance visible. As of
+Dec. 5, 2026, game components (case, manual, case + manual) inherit the same
+title/platform buying restrictions as complete games. Hardware is unaffected.
+Conditional entries carry a
 warning instead of being called completely unplayable or automatically zeroed.
 
 Floor Pricing holds confirmed and conditional exact editions from Add to list,
