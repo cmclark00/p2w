@@ -4028,6 +4028,11 @@ function floorGameFaultMismatch(title, product) {
 // Amazon Used catalogs do not distinguish Loose/CIB; apply packaging checks to sold-item evidence only.
 function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging = true) {
   const toy = floorToyFamily(product);
+  // "Complete" is part of Lunar's title, not proof that the collector pack-ins
+  // or every game disc are present. Never erase explicit missing-part evidence.
+  if (floorLunarCollectorProduct(product) && checkPackaging && condition !== 'loose'
+    && /\b(?:no|missing|without)\s+(?:the\s+)?(?:(?:original|outer|big|game)\s+)?(?:disc\s*\d*|pend[ae]nt|amulet|map|standees?|soundtrack|omake|manual|box)\b|\b(?:disc\s*\d*|pend[ae]nt|amulet|map|standees?|soundtrack|omake)\s+(?:is\s+)?(?:missing|not included)\b/i.test(sale.title || '')) return true;
+  if (floorLunarCollectorProduct(product) && /\b(?:pendants?|standees?|soundtrack|omake|(?:game )?disc\s*\d+)\s+only\b|\bonly\s+(?:the\s+)?(?:pendant|standees|soundtrack|omake)\b/i.test(sale.title || '')) return true;
   if (condition === 'new' && /\b(?:pre[ -]?owned|used|unsealed|opened|open box|new\s*\(other\)|like new|not sealed|no seal)\b/i.test(sale.title || '')) return true;
   if (checkPackaging && floorLoosePackagingMismatch(sale.title, condition, product)) return true;
   // Opened packaging is valid used-figure evidence, not a sealed collectible.
@@ -4879,6 +4884,9 @@ function floorOutsideEbayWindow(sale, now = Date.now()) {
 const floorEbayExcluded = (verification) => ['ended', 'offer', 'price', 'mismatch', 'location'].includes(verification?.state) || !!verification?.skipped;
 function floorEbaySearchQuery(product) {
   if (floorNetworkAdapterProduct(product)) return 'Xbox 360 Wireless Network Adapter';
+  // Sellers identify this package by its pendant/box rather than the catalog's
+  // Collector's label. Search broadly, then require that evidence in matching.
+  if (floorLunarCollectorProduct(product)) return 'Lunar 2 Eternal Blue PS1';
   // Seller titles commonly use PS4/GBA/etc. Keep edition identity, but no
   // packaging adjectives: these are evaluated on results, not demanded in search.
   const system = String(product['console-name'] || '').replace(/playstation\s*([1-5])/i, 'PS$1')
@@ -5744,6 +5752,14 @@ function floorBundleTitle(title, gameContents = false) {
 // seller-added extras, standalone parts and unrelated games/accessories.
 function floorEditionContentsTitle(title, product) {
   const name = product?.['product-name'] || '';
+  if (floorLunarCollectorProduct(product)) {
+    // These are factory contents of this particular release. Keep standalone,
+    // missing and seller-added items for the ordinary exclusion checks.
+    title = String(title || '').replace(/\b(?:(?:lucia|original|included|official|cardboard|character)\s+)*(?:pendants?|standees?|figurines?|soundtracks?|omake|OST|Sndtk)\b/gi,
+      (match, offset, text) => /\b(?:no|missing|without|extra|additional|spare|custom)\s*$/i.test(text.slice(0, offset)) || /^\s*(?:only|not included|missing)\b/i.test(text.slice(offset + match.length)) ? match : ' ')
+      .replace(/\b(?:4|5)[ -]discs?\b/gi, ' ')
+      .replace(/\bbig box\b/gi, 'box');
+  }
   if (floorToyFamily(product) || floorIsHardware(product)
     || !/\b(?:collector'?s|limited|special|deluxe|premium|ultimate|legendary|anniversary|signature|launch|day one|bonus content)\b|\[[^\]]*\b(?:edition|collection)\b[^\]]*\]/i.test(name)) return title;
   const item = String.raw`(?:posters?|maps?|art[ -]?books?|art[ -]?cards?|post[ -]?cards?|lithographs?|sound[ -]?tracks?(?:\s+(?:cds?|discs?))?|music cds?|steel[ -]?books?(?:\s+cases?)?|figurines?|figures?|statues?|pins?|patches|key[ -]?chains?|bonus discs?)\b`;
@@ -5809,10 +5825,24 @@ function floorNumberedGameBundle(title, product) {
   return !!pair && floorTitleWords(pair[1]).join(' ') !== floorTitleWords(pair[2]).join(' ');
 }
 
-// PriceCharting abbreviates this GBA release; Four Swords is included on the
-// same cartridge. Normalize only this known title/platform combination, keeping
-// other games, extras, condition words and edition qualifiers for the filters.
+// The separate PS1 collector package has identifiable factory pack-ins.
+function floorLunarCollectorProduct(product) {
+  return /^(?:playstation|ps1)$/.test(floorGamePlatform(product))
+    && /^lunar 2 eternal blue complete collector(?: s|s)? edition$/.test(norm(product?.['product-name']));
+}
+// Normalize known release names while retaining other games, extra items,
+// condition words and conflicting edition qualifiers for the filters.
 function floorKnownGameTitle(title, product) {
+  // Possessive punctuation and "Ed." are spelling differences, not editions.
+  title = String(title || '').replace(/\bcollector(?:['’]?s)?\s+(?:edition|ed\.?)(?=\s|[\]).,:-]|$)/gi, "Collector's Edition");
+  if (floorLunarCollectorProduct(product) && /\blunar\s*(?:2|ii)\s*:?\s*eternal blue\b/i.test(title)) {
+    title = title.replace(/\bcollector['’]?s\s+box\b/gi, "Collector's Edition Box")
+      .replace(/\bworking designs\b/gi, ' ');
+    // The pendant identifies the collector package even when the seller omits
+    // its marketing label. A bare CIB title alone remains insufficient.
+    if (!/\bcollector's edition\b/i.test(title)
+      && /\b(?:with\s+|w\/\s*|w\s+|includes?\s+)(?:lucia\s+)?pendant\b|\bpendant\s+included\b/i.test(title)) title += " Collector's Edition";
+  }
   // Publisher credits and a repeated FF-number abbreviation do not change the
   // game's identity. Retain other FF numbers so a sequel/bundle still fails.
   const finalFantasy = floorTitleWords(floorVariantName(product)).join(' ').match(/^final fantasy (\d+)$/);

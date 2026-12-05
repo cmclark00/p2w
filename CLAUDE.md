@@ -1066,6 +1066,16 @@ The site's **only server-side code**. Everything else is static.
     and a repeated acronym after the full game name. Acronyms alone do not confirm
     identity; bundles, other editions and condition/region conflicts still fail.
 
+  - **Lunar 2 Collector's Edition audit:** Collector/Collectors/Collector’s Ed.
+    spellings normalize before edition checks. For this PS1 release only,
+    Collector's Box or explicit included-pendant wording identifies the collector
+    package; bare CIB wording does not. Its pendant, standees, soundtrack/OST and
+    Omake are factory contents, not additional games. Search omits the restrictive
+    Collector's term and still filters every result. Missing pack-ins/discs and
+    standalone components cannot price CIB; guide bundles, other games, platforms,
+    regions, verification, outliers and all pricing premiums remain checked.
+    Regression coverage: `scripts/test-floor-pricing.cjs`.
+
   - **Loose game packaging:** `floorLoosePackagingMismatch` excludes boxed/CIB
     sales and included cases/manuals from loose game evidence before outlier ranking,
     with the visible reason "Box/manual included — not loose". Explicit absence

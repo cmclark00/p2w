@@ -24,6 +24,41 @@ const json = (js) => JSON.parse(JSON.stringify(run(js)));
 const invoke = (name, ...args) => run(`${name}(...${JSON.stringify(args)})`);
 let checks = 0;
 function test(name, fn) { fn(); checks++; console.log(`PASS ${name}`); }
+test('Lunar collector audit recognizes spelling and factory contents but keeps incomplete and extra-item exclusions', () => {
+  const p = {id:'45141','product-name':"Lunar 2 Eternal Blue Complete [Collector's Edition]",'console-name':'Playstation','cib-price':19948};
+  const accepted = [
+    'PlayStation Lunar 2 Eternal Blue Complete Collectors Edition PS1 2000 Vintage',
+    "Lunar 2: Eternal Blue Complete PS1 2000 collector's Ed. W/ Pendant Standees CIB",
+    'Lunar 2: Eternal Blue Complete Collector’s Edition PS1, Pendant Included',
+    'Lunar 2 Eternal Blue Complete PS1 Collector’s Edition Big Box Omake 4 Discs',
+    "Lunar 2: Eternal Blue Complete Collector's Box (PS1, 2000)",
+    'Lunar 2 Eternal Blue Complete (PlayStation 1, PS1) w/ Pendant - CIB - Mint Discs',
+    'Lunar 2 Eternal Blue Complete PS1 CIB Complete in Box 2000 with Pendant',
+    'Lunar 2 Eternal Blue Complete CIB w pendant, map, book figurines soundtrack MINT',
+    'Lunar 2 Eternal Blue Complete CIB w/pendant, map, book, figurines, soundtrack',
+  ];
+  for (const title of accepted) {
+    assert.equal(invoke('floorListingMismatch',title,p),null,title);
+    assert.equal(invoke('floorOdd',{title},'cib',null,p),false,title);
+  }
+  for (const suffix of ['No Pendant','Missing Disc1','without map','standees missing','No Outer Box','Missing Game Disc','No Amulet']) {
+    assert.equal(invoke('floorOdd',{title:`Lunar 2 Eternal Blue Complete Collectors Edition PS1 ${suffix}`,cibUsedEvidence:true},'cib',null,p),true,suffix);
+  }
+  assert.equal(invoke('floorEbaySearchQuery',p),'Lunar 2 Eternal Blue PS1');
+  const rows = accepted.map((title,i)=>({title,price:30000-i*1000}));
+  rows.push({title:"Lunar 2 Eternal Blue Complete Collector's Edition PS1 No Pendant",price:50000});
+  const result = invoke('floorResult',{product:p,condition:'cib',sales:{cib:rows}});
+  assert.equal(result.r.price,30000,'Recovered comparable evidence sets the price; incomplete higher sales cannot');
+  for (const title of [
+    'Lunar 2 Eternal Blue Complete PS1 CIB',
+    "Lunar 2 Eternal Blue Complete Collector's Edition PS1 + Official Strategy Guide",
+    "Lunar 2 Eternal Blue Complete Collector's Edition PS1 + Lunar Silver Star Story",
+    "Lunar 2 Eternal Blue Complete Collector's Edition Sega Saturn",
+    "Lunar 2 Eternal Blue Complete Collector's Edition PS1 PAL",
+    "Lunar 2 Eternal Blue Complete Collector's Edition PS1 Pendant Only",
+    "Lunar 2 Eternal Blue Complete Collector's Edition PS1 Disc1 Only",
+  ]) assert.ok(invoke('floorListingMismatch',title,p) || invoke('floorOdd',{title},'cib',null,p),title);
+});
 test('Luigi audit excludes game-themed skins and Mario Maker bundle before outlier pricing', () => {
   const p={id:'65419','product-name':"Luigi's Mansion 3",'console-name':'Nintendo Switch','release-date':'2019-10-31','loose-price':2924,'gamestop-price':3499};
   const bundle='Luigi’s Mansion 3 & Super Mario Maker 2 - Nintendo Switch Cartridge Only';
