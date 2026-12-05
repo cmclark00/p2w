@@ -1046,12 +1046,13 @@ Guide (the Google Sheet tab).
      checking is incomplete, **Older matching sales · reference only** keeps
      those rows available with amber dates without letting them set the automatic
      price. Open that group to review the history.
-     For slow sellers, an old eBay page that only says Ended or cannot be read
-     does not erase the PriceCharting history. Beyond eBay's normal 90-day
-     completed-search window, retained historical dates show in **amber**, with
-     **Historical · not verified** and a review warning. The helper skips automatic
-     checks of these archives; staff can still open/check them manually. Known
-     accepted offers, wrong items and price outliers remain excluded.
+     Historical listings receive automatic original-page checks too. A page that
+     says **Ended** without confirmed sold evidence is excluded, regardless of
+     age; the tool continues checking the next eligible sales. For slow sellers,
+     unreadable old PriceCharting history may remain in **amber**, with
+     **Historical · not verified** and a review warning. Unreadable pages are not
+     repeatedly reopened. Staff can still check them manually. Accepted offers,
+     wrong items and price outliers remain excluded.
      Untested sales within six months remain eligible under the existing rules;
      the amber date does not introduce a new 90-day cutoff for pricing.
      Sales explicitly located outside North America are excluded. Canadian

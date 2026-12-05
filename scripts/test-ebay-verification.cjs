@@ -113,28 +113,50 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   };
   const archive=cur(product,[{...sale(3000,'111111111111'),date:'2023-05-23'}]);
   archive.ebayChecks={results:{'111111111111':{state:'unknown',skipped:true}}};
-  assert.equal((await targeted(archive,['sold'])).length,0,'Historical references never open automatic archive tabs');
+  assert.equal((await targeted(archive,['sold'])).length,0,'Already unreadable historical references do not loop');
   assert.equal(result(archive).b.basis,3000);assert.equal(result(archive).b.ebayReview,true);
   const standardArchive=cur({...product,id:'variant','cib-price':2000,'product-name':'Example Game [Deluxe Edition]'},[]);
   standardArchive.standardGame=archive;
-  assert.equal((await targeted(standardArchive,['sold'])).length,0,'Standard-game historical driver also skips tabs');
+  assert.equal((await targeted(standardArchive,['sold'])).length,0,'Already checked standard-game archive also avoids repeated tabs');
   assert.equal(result(standardArchive).b.ebayReview,true);
-  // A higher archive reference must not hide lower, checkable evidence. It
-  // remains historical in real pricing; only the planner temporarily skips it.
+  // Historical candidates get the same original-page checks as recent ones.
+  // Ended archives stay excluded and checks advance to the next eligible sale.
   const historyThenRecent=old([3000,2900,2800,2700,2600]);
   historyThenRecent.sales.cib[0].date=new Date(Date.now()-120*864e5).toISOString().slice(0,10);
   historyThenRecent.sales.cib[1].date=historyThenRecent.sales.cib[0].date;
   const historyCalls=await targeted(historyThenRecent,['ended','sold','sold']);
-  assert.deepEqual(historyCalls,historyThenRecent.sales.cib.slice(2).map(s=>s.url),'Skip both archives, check next highest then its pair');
-  assert.equal(historyThenRecent.ebayChecks.results['111111111111'],undefined,'Planning must not write fake archive exclusions');
-  assert.equal(historyThenRecent.ebayChecks.results['111111111112'],undefined);
-  assert.equal(invoke('floorSales',historyThenRecent)[0].verification.state,'historical');
-  assert.equal(result(historyThenRecent).b.basis,3000,'Historical eligibility and pricing rules stay intact');
-  assert.equal(result(historyThenRecent).b.ebayReview,true);
+  assert.deepEqual(historyCalls,historyThenRecent.sales.cib.slice(0,3).map(s=>s.url),'Check highest archive, then next pair');
+  assert.equal(historyThenRecent.ebayChecks.results['111111111111'].state,'ended');
+  assert.equal(historyThenRecent.ebayChecks.results['111111111112'].state,'sold');
+  assert.equal(invoke('floorSales',historyThenRecent)[0].odd,true,'Ended archive cannot return as historical evidence');
+  assert.equal(result(historyThenRecent).b.basis,2900);
+  assert.equal(result(historyThenRecent).b.ebayReview,undefined);
   assert.equal((await targeted(historyThenRecent,['sold'])).length,0,'Renders stop at the verified next eligible sale');
   const historicalOnly=cur(product,[{...sale(3000,'111111111111'),date:new Date(Date.now()-120*864e5).toISOString().slice(0,10)},
     {...sale(2900,'222222222222'),date:new Date(Date.now()-121*864e5).toISOString().slice(0,10)}]);
-  assert.equal((await targeted(historicalOnly,['sold'])).length,0,'All archives exhaust cleanly without tabs or loops');
+  assert.equal((await targeted(historicalOnly,['ended','ended'])).length,2,'All ended archives are checked and excluded');
+  assert.ok(invoke('floorSales',historicalOnly).every(s=>s.odd));
+  assert.equal((await targeted(historicalOnly,['sold'])).length,0,'Ended archives do not reopen on rerender');
+  // Halo Reach reproduction: five older high-price ENDED pages must not beat
+  // the lower confirmed sale, and the existing premium still runs afterward.
+  const halo=old([39999,39995,35000,32500,32000,30999]);
+  halo.product={'product-name':'Halo: Reach [Legendary Edition]','console-name':'Xbox 360','cib-price':25650};
+  halo.sales.cib.forEach((row,i)=>{
+    row.title='Halo Reach Legendary Edition Xbox 360 Complete In Box';
+    row.date=new Date(Date.now()-(i===5?30:120)*864e5).toISOString().slice(0,10);
+  });
+  const expectedHalo=result({...halo,sales:{cib:[halo.sales.cib[5]]}}).r.price;
+  assert.equal((await targeted(halo,['ended','ended','ended','ended','ended','sold'])).length,6);
+  assert.equal(result(halo).b.basis,30999);
+  assert.equal(result(halo).r.price,expectedHalo,'Premiums and rounding use the surviving verified sale');
+  assert.ok(invoke('floorSales',halo).slice(0,5).every(s=>s.odd && s.verification.state==='ended'));
+  // An optional manual check must obey the same rule, even for a sparse archive.
+  const manualArchive=cur(product,[{...sale(3000,'111111111111'),date:new Date(Date.now()-120*864e5).toISOString().slice(0,10)}]);
+  await check(manualArchive,0,{available:async()=>true,check:async()=>verified('111111111111',3000,'Example Game PS4 CIB','ended')});
+  assert.equal(invoke('floorSales',manualArchive)[0].odd,true);
+  const waitingArchive=cur(product,[{...sale(3000,'111111111111'),date:new Date(Date.now()-120*864e5).toISOString().slice(0,10)}]);
+  waitingArchive.ebayChecks={results:{'111111111111':{state:'pending'}}};
+  assert.equal(invoke('floorEbayCandidates',waitingArchive,2).length,0,'Pending archive never schedules twice');
   const standardHistory=cur({...product,id:'variant','cib-price':2000,'product-name':'Example Game [Deluxe Edition]'},[]);
   standardHistory.standardGame=old([3000,2900,2800]);
   standardHistory.standardGame.sales.cib[0].date=new Date(Date.now()-120*864e5).toISOString().slice(0,10);
@@ -146,10 +168,9 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
       return verified(invoke('floorSaleKey',row),row.price,row.title);
     }
   });
-  assert.deepEqual(standardHistoryCalls,[standardHistory.standardGame.sales.cib[1].url]);
-  assert.equal(standardHistory.standardGame.ebayChecks.results['111111111112'].state,'sold');
-  assert.equal(standardHistory.standardGame.ebayChecks.results['111111111111'],undefined);
-  assert.equal(result(standardHistory).b.ebayReview,true);
+  assert.deepEqual(standardHistoryCalls,[standardHistory.standardGame.sales.cib[0].url]);
+  assert.equal(standardHistory.standardGame.ebayChecks.results['111111111111'].state,'sold');
+  assert.equal(result(standardHistory).b.ebayReview,undefined);
   const atari=cur({'product-name':'Atari 5200 System','console-name':'Atari 5200',genre:'Systems','loose-price':6896},[]);
   atari.condition='loose';atari.pick=0;
   atari.sales={loose:[{...sale(17000,'111111111111','Atari 5200 4 Port Console'),date:new Date(Date.now()-120*864e5).toISOString().slice(0,10)}]};
@@ -161,7 +182,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   await invoke('runFloorTargetedEbay',atari,()=>{},()=>false,{targetedAvailable:async()=>true,checkTargeted:async url=>{
     atariCalls.push(url);return directAtari;
   }});
-  assert.deepEqual(atariCalls,[directAtari.url],'Selected historical row also permits checking the next direct-search sale');
+  assert.deepEqual(atariCalls,[atari.sales.loose[0].url,directAtari.url],'Check selected historical row and continue when unreadable');
   assert.equal(atari.ebayChecks.results[directAtari.id].state,'sold');
   assert.equal(atari.pick,0,'Do not change staff selection');
   assert.equal(result(atari).b.basis,17000,'Checking more evidence does not remove the selected historical reference');

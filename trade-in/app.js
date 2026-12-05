@@ -5423,12 +5423,13 @@ function floorEbayCandidates(cur, limit, early = false) {
     const key = floorSaleKey(driver.sale);
     if (keys.has(key)) break;
     keys.add(key);
-    // Historical evidence stays eligible in the real result, but is not a
-    // verified stopping point. Mask it only in this planning copy and continue
-    // down the prices without opening an unavailable archive page. Mark the
-    // hypothetical rejection definitive so the history exception cannot restore it.
+    // Plan past each candidate without mutating real evidence. Historical dates
+    // do not prove the original page is unavailable: check it once as well.
+    const checked = driver.holder.ebayChecks.results[key];
     driver.holder.ebayChecks.results[key] = { state: 'ended', confirmedUnsold: true };
-    if (driver.sale.verification?.state === 'historical') continue;
+    // Unreadable archives can remain historical references under the slow-sale
+    // policy, but must not be retried on every render or block later candidates.
+    if (driver.sale.verification?.state === 'historical' && checked?.state === 'unknown') continue;
     candidates.push({ ...driver, holder: driver.holder === shadow ? cur : cur.standardGame, key });
   }
   return candidates;
@@ -5556,12 +5557,11 @@ function floorSales(cur = floorCur) {
     // Search cards discover candidates; the original item's check wins. In
     // particular a SOLD search card cannot erase an ENDED or unreadable result.
     let verification = !invalid ? checked || s.searchVerification : null;
-    // An old generic Ended/unreadable archive is not proof it failed to sell.
-    // Keep this provisional candidate separate from verified Sold evidence;
-    // restoring an excluded check requires a completed, sparse search below.
-    // Untested rows within six months keep their existing eligibility.
+    // Age cannot override an observed Ended result. Only untested/unreadable
+    // history can remain a provisional reference; pending checks retain their
+    // state so concurrent renders cannot schedule the same listing twice.
     const historicalCandidate = !invalid && !s.directEbay && floorOutsideEbayWindow(s)
-      && !verification?.confirmedUnsold && (!verification || ['unknown', 'ended', 'pending'].includes(verification.state));
+      && !verification?.confirmedUnsold && (!verification || verification.state === 'unknown');
     if (historicalCandidate) verification = { state: 'historical', previousState: verification?.state, previouslyExcluded: floorEbayExcluded(verification) };
     return { ...s, ...(checked?.sellerCountry ? { sellerCountry: checked.sellerCountry, locationSource: checked.locationSource } : {}),
       i, mismatch, verification, historicalCandidate,
@@ -6552,7 +6552,7 @@ function floorOwnBasis(cur = floorCur) {
   const oldExcluded = sales.filter(s => s.ageInfo && !s.ageInfo.retained);
   if (oldRetained.length) checks.push(`${oldRetained.length} older sale${oldRetained.length === 1 ? '' : 's'} retained as slow-selling evidence: fewer than ${FLOOR_RECENT_SALE_MIN} valid matching sales found within six months. Review the age before labeling`);
   const historical = sales.filter(s => s.historicalInfo?.retained);
-  if (historical.length) checks.push(`${historical.length} historical PriceCharting sale${historical.length === 1 ? '' : 's'} retained. Beyond eBay's 90-day completed-search window, generic Ended/unreadable pages do not disprove a sale. Restoring excluded checks or sales older than six months requires the slow-seller exception. Amber dates mark unverified historical evidence; automatic archive tabs are skipped. Identity, condition, location, accepted-offer and price-outlier exclusions still apply`);
+  if (historical.length) checks.push(`${historical.length} historical PriceCharting sale${historical.length === 1 ? '' : 's'} retained as unverified evidence. Automatic checks open eligible historical listings too; an Ended result is excluded at any age. Unreadable archives are checked once and remain subject to the slow-seller exception. Amber dates mark unverified history. Identity, condition, location, accepted-offer and price-outlier exclusions still apply`);
   if (oldExcluded.length) checks.push(`${oldExcluded.length} sales older than six months excluded${oldExcluded.some(s => s.ageInfo.pending) ? '; recent-sales search incomplete, so slow-selling status is not established' : ''}`);
   if (sales.some(s => s.exclusion === 'Seller outside North America')) checks.push('Sales explicitly located outside North America are excluded. Canadian and other North American sales still include shipping; shipping cost alone never establishes location');
   if (sale?.directEbay && floorSaleLocation(sale) === 'unknown') checks.push('Selected direct eBay sale has no confirmed seller country; review its location. Shipping cost alone does not prove overseas origin');

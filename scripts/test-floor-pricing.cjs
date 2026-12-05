@@ -1269,13 +1269,14 @@ test('slow sellers retain unavailable old PC sales without claiming verified sal
       ebayChecks:{results:{'200000000001':{state:'unknown',skipped:true},'200000000002':{state:'ended'},'200000000003':{state:'ended'}}},
       directEbay:{result:{state:'ready',sales:[],more:false}}});
     const snapshot=JSON.stringify(example), rows=invoke('floorSales',example);
-    assert.ok(rows.every(s=>!s.odd && s.historicalInfo.retained && s.verification.state==='historical'));
+    assert.ok(!rows[0].odd && rows[0].historicalInfo.retained && rows[0].verification.state==='historical');
+    assert.ok(rows.slice(1).every(s=>s.odd && s.verification.state==='ended' && !s.historicalCandidate),'Ended pages stay excluded even for sparse old history');
     const result=invoke('floorResult',example);
     assert.equal(result.r.price,5500); assert.equal(result.b.ebayReview,true);
     const html=invoke('floorSaleTable',rows,result.b);
     assert.ok(html.includes('floor-sale-date-old'));assert.ok(html.includes('Historical · not verified'));
     assert.ok(!html.includes('Sold price verified'));assert.equal(JSON.stringify(example),snapshot);
-    for(const state of ['offer','price','mismatch','location']) {
+    for(const state of ['ended','offer','price','mismatch','location']) {
       const checks={results:{...example.ebayChecks.results,'200000000001':{state}}};
       assert.ok(invoke('floorSales',{...example,ebayChecks:checks})[0].odd,state);
     }

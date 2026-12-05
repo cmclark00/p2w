@@ -884,14 +884,14 @@ The site's **only server-side code**. Everything else is static.
     or the completed-search requirement for the slow-selling exception.
     Counting follows identity, condition, origin and verification checks; duplicates
     do not count twice. For sparse completed lookups, PriceCharting rows beyond
-    eBay's 90-day completed-search window remain eligible historical evidence even
-    if a generic archived Ended page or unreadable check had excluded them. These
+    eBay's 90-day completed-search window can remain eligible historical evidence
+    if an unreadable check had excluded them. An observed Ended result stays excluded at any age. These
     are not verified Sold results: amber dates/text and Needs review persist.
     Untested rows within six months retain their existing eligibility, with the
     same historical label beyond 90 days; this does not add a 90-day exclusion.
     Known offer/price/identity/location exclusions, invalid dates and the 3x market
-    guard still apply. No automatic original-item tabs for historical drivers;
-    the planner skips them without changing real evidence and continues checking
+    guard still apply. Automatic original-item checks include historical drivers;
+    the planner checks each once and continues past ended/unreadable results to
     the next eligible sales highest-first, including standard-game references.
     Historical evidence is never a verified stopping point. Manual checks remain
     available. Confirmed Sold rows keep their verified status.
@@ -1220,8 +1220,9 @@ The site's **only server-side code**. Everything else is static.
     Recent ended/offer/mismatch/price discrepancies exclude that sale. Unreadable
     checked listings retain state unknown, with skipped:true excluding them from
     the automatic baseline and a Needs review flag. Missing links behave the same.
-    Older generic ended/unreadable PC archives follow the slow-seller exception
-    above and skip automatic checks; they are never relabeled verified Sold.
+    Historical candidates receive original-item checks too. An Ended result is
+    excluded without the slow-seller exception. Unreadable PC archives can follow
+    that exception but are not retried on renders or relabeled verified Sold.
     Helper 1.1.11 preserves confirmedUnsold on explicit "ended by the seller"
     banners in condensed and expanded originals. That evidence never receives
     the historical exception. It does not infer unsold from a generic archive badge.
