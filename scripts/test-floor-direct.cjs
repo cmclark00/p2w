@@ -10,7 +10,7 @@ const ctx = vm.createContext({ console, Date, URL, URLSearchParams, setTimeout, 
 });
 vm.runInContext(fs.readFileSync('trade-in/app.js','utf8').replace(/\binit\(\);\s*$/, ''),ctx);
 const run = s => vm.runInContext(s,ctx);
-const product = id => ({id,'product-name':'Example Game '+id,'console-name':'PSP','cib-price':1999,'gamestop-price':0});
+const product = id => ({id,'product-name':'Example Game '+id,'console-name':'PSP','cib-price':2999,'gamestop-price':0});
 (async()=>{
   const first=pending(), second=pending(), calls=[];
   ctx.a=product('1');ctx.b=product('2');
