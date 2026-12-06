@@ -4175,6 +4175,12 @@ async function floorScanUpc(upc) {
 // preserving title/condition checks and a separate standard-game baseline.
 const floorVariantName = (product) => String(product?.['product-name'] || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
 const NINTENDO_SELECTS_EDITION = /\bnintendo selects\b/i;
+const FLOOR_BUDGET_REPRINT_LABEL = String.raw`(?:(?:greatest|playstation|platinum) hits|player['’]?s choice|nintendo selects)`;
+function floorBudgetReprint(product) {
+  const labels = String(product?.['product-name'] || '').match(/\[[^\]]*\]|\([^)]*\)/g) || [];
+  return labels.length > 0 && labels.every(label => new RegExp(`^${FLOOR_BUDGET_REPRINT_LABEL}$`, 'i').test(label.slice(1, -1).trim()))
+    && !EDITION_RES.some(re => re.test(floorVariantName(product)));
+}
 const floorGamePlatform = (product) => norm(product?.['console-name']).replace(/^(?:pal|jp|asian english|asian|korean) /, '');
 // Physical Xbox 360 discs reissued in Xbox One / Xbox 360 packaging. This is
 // deliberately NOT the full backwards-compatibility list. See the sourced
@@ -4236,6 +4242,9 @@ const floorMarketSearchPlatform = product => floorXbox360Reissue(product)
   : product['console-name'];
 function floorStandardGame(product) {
   if (floorToyFamily(product) || floorIsHardware(product) || rhythmKind(product['product-name']) === 'bundle') return null;
+  // Budget reprints use their own version at every price, including full
+  // research. Never inherit a standard-release floor or Amazon fallback.
+  if (floorBudgetReprint(product)) return null;
   // PS1/PS2 black-label and reprint editions have independent markets. Do not
   // borrow a standard edition's sales, Amazon fallback or minimum price.
   if (/^(?:playstation(?: [12])?|ps[12]|psx)$/.test(floorGamePlatform(product))) return null;
@@ -5837,8 +5846,13 @@ function floorNumberedGameBundle(title, product) {
   if (!words.length) return false;
   const series = words.map(w => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('\\W+(?:(?:a|an|the|of|for|and)\\W+)*');
   const number = '(?:[1-9]\\d?|XVI|XV|XIV|XIII|XII|XI|IX|VIII|VII|VI|IV|V|III|II|I|X)';
-  const pair = new RegExp(`\\b${series}\\s+(${number})\\s*(?:&|\\+|/|,|\\band\\b)\\s*(?:${series}\\s+)?(${number})\\b`, 'i').exec(String(title || ''));
-  return !!pair && floorTitleWords(pair[1]).join(' ') !== floorTitleWords(pair[2]).join(' ');
+  // Sellers repeat Roman/Arabic numerals and put a reprint label before the
+  // separator: "Grand Theft Auto IV 4 Platinum Hits & V 5". Only equivalent
+  // repeated numerals are metadata; preserve unrelated numbers and editions.
+  const pair = new RegExp(`\\b${series}\\s+(${number})(?:\\s+(${number}))?(?:\\s+${FLOOR_BUDGET_REPRINT_LABEL})?\\s*(?:&|\\+|/|,|\\band\\b)\\s*(?:${series}\\s+)?(${number})(?:\\s+(${number}))?\\b`, 'i').exec(String(title || ''));
+  const numeric = value => floorTitleWords(value).join(' ');
+  return !!pair && (!pair[2] || numeric(pair[1]) === numeric(pair[2]))
+    && (!pair[4] || numeric(pair[3]) === numeric(pair[4])) && numeric(pair[1]) !== numeric(pair[3]);
 }
 
 // The separate PS1 collector package has identifiable factory pack-ins.

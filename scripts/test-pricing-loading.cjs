@@ -17,6 +17,30 @@ function engine(request) {
   return { ctx, element, run: js => vm.runInContext(js, ctx) };
 }
 (async () => {
+  const reprintCalls=[];
+  const reprint=engine((route,params)=>{
+    reprintCalls.push({route,params});
+    assert.equal(route,'pc/sales','Budget reprints do not start standard-edition or marketplace lookups');
+    assert.equal(params.id,'123456');
+    return {sales:{loose:[],new:[],cib:[{title:'Grand Theft Auto IV Platinum Hits Xbox 360 CIB',price:1999}]}};
+  });
+  reprint.run(`tokenSet=true;amazonSet=true;closeFloorResults=()=>{};
+    pickFloorGame({id:'123456','product-name':'Grand Theft Auto IV [Platinum Hits]','console-name':'Xbox 360','cib-price':1040});`);
+  await tick();
+  assert.equal(reprintCalls.length,1);
+  assert.equal(reprint.run('floorResult(floorCur).r.price'),2000);
+  assert.equal(reprint.run('floorCur.salesRequested'),undefined);
+  assert.equal(reprint.run('floorCur.amazon'),undefined);
+  assert.match(reprint.element('#floorPricer').innerHTML,/data-floor-act="research"/);
+  reprint.run(`salesStarts=0;amazonStarts=0;loadFloorSales=()=>{salesStarts++;floorCur.salesLoading=true;};
+    loadFloorAmazon=()=>{amazonStarts++;floorCur.amazon={loading:true};};
+    floorCur.product['gamestop-price']=0;floorCur.product.upc='123456789012';
+    onFloorPricerClick({target:{closest:s=>s==='[data-floor-act]'?{dataset:{floorAct:'research'}}:null}});`);
+  assert.equal(reprint.run('floorQuickPricing(floorCur)'),false);
+  assert.equal(reprint.run('salesStarts'),1);
+  assert.equal(reprint.run('amazonStarts'),1);
+  assert.equal(reprint.run('floorStandardGame(floorCur.product)'),null);
+  console.log('PASS budget reprint quick research stays on its own version and manual research remains available');
   const quickPending = deferred(), quickCalls = [];
   const quickData = { sales: {
     loose: [{ ...sale, title: 'Example Game PS4 Disc Only', price: 1499 }],

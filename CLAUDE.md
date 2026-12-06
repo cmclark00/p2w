@@ -580,6 +580,10 @@ The site's **only server-side code**. Everything else is static.
     separate from full-research state so late responses cannot overwrite it.
     Exactly $15, missing values, hardware, toys-to-life, rhythm titles, standard
     edition floors and specific premium/MSRP rules retain full research.
+    Budget reprints (Platinum Hits, PlayStation/Greatest Hits, Player's Choice,
+    Nintendo Selects) use their own selected-condition average for this cutoff.
+    They never borrow a standard-release floor or Amazon fallback, even during
+    full research; specific premiums still require and apply normal research.
     **Research this item** in the pinned price bar starts the normal research
     once and keeps it enabled for that item across condition changes. Quick New
     pricing requires a quick CIB comparison and retains the CIB price floor.
@@ -600,8 +604,8 @@ The site's **only server-side code**. Everything else is static.
     become that floor. Specific premiums/deductions and rounding apply once
     afterward; typed overrides still work. Standard evidence appears in its
     own expandable section. Toys-to-life/hardware keep their existing rules.
-    Nintendo Selects copies use their own edition's market evidence. The
-    pricer skips the separate standard-release lookups for these copies.
+    Budget reprints use their own edition's market evidence. The pricer skips
+    separate standard-release lookups for these copies at every price.
     PS1 and PS2 editions (including PAL/import entries) also use only their
     own edition's evidence, with no standard-game floor or standard Amazon
     fallback. Sibling-page recovery still requires the selected edition.

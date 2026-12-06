@@ -882,6 +882,8 @@ Guide (the Google Sheet tab).
    in saved review notes, and their rechecks use updated PriceCharting sales.
    The $15 research cutoff still uses the condition's average; the resulting
    quick price can be higher than $15.
+   Budget reprints also qualify using their own version's average. Specific
+   premiums still take priority and keep their normal research.
    The game name, system, **Loose / CIB / New** buttons, **Shelf price**, and
    **Add to list** share a pinned bar (compact stacked rows on phones).
    **Manual missing** stays pinned with the condition buttons for CIB games.
@@ -1024,8 +1026,10 @@ Guide (the Google Sheet tab).
      This includes named collections such as **WWII Valor Collection**; choose
      that version only when pricing the collection itself. Ordinary compilation
      games and seller wording such as “from my personal collection” still qualify.
-     **Nintendo Selects** copies use their own edition's market evidence and
-     can price below the standard release.
+     **Platinum Hits, PlayStation Hits, Greatest Hits, Player's Choice and
+     Nintendo Selects** use their own edition's sales and Amazon matches at
+     every price. They can price below the standard release and never borrow
+     its minimum or Amazon fallback.
      **PS1 and PS2 editions** also price independently: black-label and reprint
      copies do not borrow a standard-game minimum or standard Amazon fallback.
      For **Link to the Past on GBA**, **Four Swords** is part of the same cartridge

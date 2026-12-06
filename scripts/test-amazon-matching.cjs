@@ -94,6 +94,21 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
     const changed=engine(async route=>route==='amazon/catalog'?{candidates:[game]}:offer({...skin,asin:game.asin},1798));
     assert.equal((await changed.fetch(p,'loose')).found,false,'Offer metadata is revalidated');
   });
+  await test('budget reprints do not borrow standard Amazon matches at any price', async () => {
+    for(const [name,system] of [['Grand Theft Auto IV [Platinum Hits]','Xbox 360'],['Example Game [PlayStation Hits]','Playstation 4']]) {
+      const own=candidate('B000000001',`${name} ${system}`,[system]);
+      const other=candidate('B000000002',`${name.replace(/\s*\[.*\]/,'')} ${system}`,[system]);
+      const offers=[];
+      const e=engine(async (route,params)=>{
+        if(route==='amazon/catalog') return {candidates:[other,own]};
+        offers.push(params.asin);return offer(own,2498);
+      });
+      const result=await e.fetch({...product,'product-name':name,'console-name':system,'cib-price':2000,upc:''},'cib');
+      assert.equal(result.standard,undefined);
+      assert.equal(result.asin,own.asin,JSON.stringify(result));
+      assert.ok(offers.length>0 && offers.every(id=>id===own.asin));
+    }
+  });
   await test('PS1 and PS2 variants do not search Amazon for a standard-edition fallback', async () => {
     for (const system of ['Playstation','Playstation 2','PAL Playstation 2']) {
       const calls=[];

@@ -2074,6 +2074,57 @@ test('subtitled sequel bundles cannot drive pricing or stop direct eBay search',
   assert.equal(invoke('floorNumberedGameBundle', titles[0], { ...product, 'product-name': 'Dark Souls Trilogy' }), false);
 });
 
+test('GTA IV reprints reject IV and V bundles despite duplicate numerals and intervening labels', () => {
+  const p={'product-name':'Grand Theft Auto IV [Platinum Hits]','console-name':'Xbox 360','cib-price':1040};
+  const bundles=[
+    'Grand Theft Auto IV 4 Platinum Hits & V 5 Xbox 360 Complete With Manual and Map',
+    'Grand Theft Auto IV Platinum Hits & V Xbox 360 CIB',
+    'Grand Theft Auto IV 4 & V 5 Xbox 360 Platinum Hits',
+    'Grand Theft Auto V 5 and IV 4 Platinum Hits Xbox 360',
+    'Grand Theft Auto IV Platinum Hits + Grand Theft Auto V Xbox 360',
+  ];
+  for(const title of bundles) {
+    assert.match(invoke('floorListingMismatch',title,p),/Multiple-game/);
+    assert.match(invoke('floorSaleListingMismatch',{title,source:'direct-ebay'},p),/Multiple-game/);
+    assert.ok(invoke('floorAmazonMismatch',cur(p,{amazon:{found:true,title,offers:[{price:2393}]}})),title);
+    const sale={title,price:2393,url:'https://www.ebay.com/itm/123456789077'};
+    assert.equal(invoke('floorEbayResult',sale,p,{id:'123456789077',title,price:2393,state:'sold'},'cib').state,'mismatch');
+  }
+  const single='Grand Theft Auto IV 4 Platinum Hits Xbox 360 Complete With Manual and Map';
+  assert.equal(invoke('floorListingMismatch',single,p),null);
+  assert.equal(invoke('floorNumberedGameBundle',single+' discs 1 & 2',p),false);
+  assert.equal(invoke('floorNumberedGameBundle','Grand Theft Auto IV 4 Platinum Hits & IV 4 Xbox 360',p),false);
+  const rows=[{title:bundles[0],price:2393},{title:single,price:1999}];
+  assert.equal(invoke('floorQuickBasis',cur(p,{quickSales:{sales:{cib:rows}}})).basis,1999);
+  assert.equal(invoke('floorResult',cur(p,{sales:{cib:rows}})).b.basis,1999);
+});
+
+test('budget reprints use their own version for quick and full pricing while specific premiums survive', () => {
+  const p={'product-name':'Grand Theft Auto IV [Platinum Hits]','console-name':'Xbox 360','cib-price':1040};
+  for(const label of ['Platinum Hits','PlayStation Hits','Greatest Hits',"Player's Choice",'Nintendo Selects']) {
+    const product={...p,'product-name':`Example Adventure [${label}]`};
+    assert.equal(invoke('floorStandardGame',product),null,label);
+    assert.equal(invoke('floorQuickPricing',cur(product,{quickPricingEnabled:true})),true,label);
+    assert.equal(invoke('floorQuickPricing',cur({...product,'cib-price':1500},{quickPricingEnabled:true})),false);
+  }
+  for(const name of ['Example Adventure [Collector\'s Edition]', 'Example Adventure [Platinum Hits] [Deluxe Edition]',
+    'Example Adventure Complete Edition [Platinum Hits]'])
+    assert.equal(invoke('floorQuickPricing',cur({...p,'product-name':name},{quickPricingEnabled:true})),false,name);
+  const title='Grand Theft Auto IV Platinum Hits Xbox 360 Complete';
+  const c=cur(p,{quickPricingEnabled:true,quickSales:{sales:{cib:[{title,price:2498}]}},sales:{cib:[{title,price:2498}]},
+    standardGame:{product:{...p,'product-name':'Grand Theft Auto IV'},sales:{cib:[{title:'Grand Theft Auto IV Xbox 360 CIB',price:4122}]}},
+    amazon:{found:false,standard:{found:true,title:'Grand Theft Auto IV Xbox 360',offers:[{price:4999,sub:'very_good'}]}}});
+  assert.equal(invoke('floorResult',c).r.price,2500);
+  assert.equal(invoke('floorResult',{...c,researchRequested:true}).b.basis,2498,'Full research ignores stale standard-game results too');
+  assert.ok(invoke('floorListingMismatch','Grand Theft Auto IV Xbox 360 CIB',p),'Other-version sales remain excluded');
+  const old=json('settings.floorPremiums');
+  try {
+    run('settings.floorPremiums=[{phrase:"Grand Theft Auto IV",pct:50}]');
+    assert.equal(invoke('floorQuickPricing',c),false,'Specific premium still triggers normal research');
+    assert.equal(invoke('floorResult',c).r.price,3500,'50% premium and existing rounding still apply to own-edition baseline');
+  } finally { run(`settings.floorPremiums=${JSON.stringify(old)}`); }
+});
+
 test('numbered sequel pairs are bundles for single games on both eBay and Amazon', () => {
   const product = { ...item, 'product-name': 'Kingdom Hearts', 'console-name': 'Playstation 2' };
   for (const title of ['Kingdom Hearts 1 & 2 (I & II) PS2 - Sony PlayStation 2, 2005 Greatest Hits CIB',
