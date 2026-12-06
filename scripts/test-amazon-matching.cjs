@@ -23,6 +23,27 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Thunder Force V accepts the PS1 Perfect System subtitle across catalog, offers and cache', async () => {
+    const p={...product,id:'12909','product-name':'Thunder Force V','console-name':'Playstation','cib-price':12000};
+    const match=candidate('B000000005','Thunder Force V: Perfect System',['PlayStation']);
+    const e=engine(async route=>route==='amazon/catalog'?{candidates:[match]}:
+      {...offer(match,13290),offers:[{price:13290,sub:'good'}]});
+    const result=await e.fetch(p,'cib');
+    assert.equal(result.found,true); assert.equal(result.asin,match.asin);
+    assert.equal(result.offers[0].price,13290,'Good fallback remains eligible when higher grades are absent');
+    e.ctx.sample={product:p,condition:'cib',amazon:result};
+    assert.equal(e.run('floorAmazonMismatch(sample)'),null);
+    assert.equal(e.run('floorAmazonLowest(sample)'),13290);
+    for (const wrong of [
+      candidate('B000000006','Thunder Force VI',['PlayStation']),
+      candidate('B000000007','Thunder Force V Perfect System JP Japan',['PlayStation']),
+      candidate('B000000008','Thunder Force V Perfect System Sega Saturn',['Sega Saturn']),
+      candidate('B000000009','Thunder Force V Perfect System & Thunder Force IV',['PlayStation'])
+    ]) {
+      e.ctx.wrong=wrong;e.ctx.target=p;
+      assert.ok(e.run('floorAmazonCandidateMismatch(wrong,target,"cib",true)'),wrong.title);
+    }
+  });
   await test('Luigi game pricing rejects console skins in catalog, offers and cached references', async () => {
     const p={...product,id:'65419','product-name':"Luigi's Mansion 3",'console-name':'Nintendo Switch','loose-price':2924};
     const skin={...candidate('B07ZSF4WB2',"Luigi's Mansion 3 Game Skin for Nintendo Switch Lite Console",['Nintendo Switch']),barcodes:[p.upc]};

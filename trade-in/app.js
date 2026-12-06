@@ -4020,6 +4020,7 @@ function floorGameFaultMismatch(title, product) {
   if (name) text = text.replace(` ${name} `, ' ');
   text = text.replace(/\b(?:no|without) (?:skipping|freezing|playback issues|read errors|disc rot)(?: (?:and |or )?(?:skipping|freezing|playback issues|read errors|disc rot))*\b/g, ' ')
     .replace(/\b(?:does not|doesnt|doesn t) (?:skip|freeze)\b/g, ' ');
+  if (/\b(?:untested|not tested)\b/.test(text.replace(/\bnot untested\b/g, ' '))) return 'Untested game condition — review';
   return /\b(?:partially works|works partially|partially working|only partially works|not (?:fully )?working|non working|does not (?:work|play|load|read)|doesn t (?:work|play|load|read)|doesnt (?:work|play|load|read)|won t (?:work|play|load|read)|wont (?:work|play|load|read)|unplayable|for parts|parts only|skips|skipping|freezes|freezing|read errors|disc rot)\b/.test(text)
     ? 'Faulty / partially working condition' : null;
 }
@@ -5835,6 +5836,13 @@ function floorLunarCollectorProduct(product) {
 function floorKnownGameTitle(title, product) {
   // Possessive punctuation and "Ed." are spelling differences, not editions.
   title = String(title || '').replace(/\bcollector(?:['’]?s)?\s+(?:edition|ed\.?)(?=\s|[\]).,:-]|$)/gi, "Collector's Edition");
+  // Perfect System is the PS1 release's subtitle, omitted by the US PC entry.
+  // Keep Saturn, region, sequel and bundle evidence for the normal checks.
+  if (/^(?:playstation|playstation 1|ps1|psx)$/.test(floorGamePlatform(product))
+    && /^thunder force 5(?: perfect system)?$/.test(floorTitleWords(floorVariantName(product)).join(' '))) {
+    title = title.replace(/\b(thunder\s+force\s+(?:V|5))\s*[:\-]?\s*perfect\s+system\b/gi, '$1')
+      .replace(/\bworking designs\b/gi, ' ');
+  }
   if (floorLunarCollectorProduct(product) && /\blunar\s*(?:2|ii)\s*:?\s*eternal blue\b/i.test(title)) {
     title = title.replace(/\bcollector['’]?s\s+box\b/gi, "Collector's Edition Box")
       .replace(/\bworking designs\b/gi, ' ');

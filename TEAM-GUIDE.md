@@ -1198,7 +1198,10 @@ Guide (the Google Sheet tab).
      This applies to both PriceCharting sales and direct eBay results.
      "Black label" is a printing description, not proof of packaging. Check the
      photos when the title is ambiguous. Explicit partially-working, skipping,
-     unreadable or parts-only games are also excluded from working-copy pricing.
+     unreadable, untested/not-tested or parts-only games are also excluded from working-copy pricing.
+     PS1 **Thunder Force V** and **Thunder Force V: Perfect System** are matched
+     as the same release. The subtitle does not exclude Amazon or sold listings;
+     region, platform, bundle and condition checks still apply.
      Regular eligible Used or New offers take priority over Renewed for all
      pre-owned items. Specific premiums, deductions and the high-value exception remain.
      **Amazon conditions for Loose games:** use the **lowest matching offer

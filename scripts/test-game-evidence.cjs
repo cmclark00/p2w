@@ -14,6 +14,35 @@ function engine(request) {
   return { ctx, run: js => vm.runInContext(js, ctx), fetch: () => vm.runInContext('fetchFloorProductSales(variant, request)', ctx) };
 }
 (async () => {
+  const thunder=engine(async()=>{throw Error('unexpected request');});
+  thunder.ctx.target={'product-name':'Thunder Force V','console-name':'Playstation','cib-price':12000};
+  for (const title of [
+    'Thunder Force V: Perfect System (Sony PlayStation 1, 1998) Complete!',
+    'Thunder Force V Perfect System PS1 Complete CIB Working Designs Shooter Game',
+    'Thunder Force V: Perfect System Complete CIB PlayStation 1 PS1 ABSOLUTE MINT!!!',
+    'Working Designs Thunder Force V: Perfect System (PS1) 1998 NTSC-U/C 1 Player',
+    'Thunder Force 5 Perfect System PS1 CIB',
+    'Thunder Force V (Sony PlayStation 1 PS1, 1998)'
+  ]) {
+    thunder.ctx.title=title;
+    assert.equal(thunder.run('floorListingMismatch(title,target)'),null,title);
+  }
+  for (const title of [
+    'Thunder Force V Perfect System Sega Saturn',
+    'Thunder Force V Perfect System PS1 Japan Import',
+    'Thunder Force IV PS1',
+    'Thunder Force V Perfect System & Thunder Force IV PS1',
+    'Thunder Force V Perfect System PS1 with Strategy Guide',
+    'Thunder Force V (Sony PlayStation 1 PS1, 1998) GAME ONLY UNTESTED',
+    'Thunder Force V Perfect System PS1 CIB Complete -untested'
+  ]) {
+    thunder.ctx.title=title;
+    assert.ok(thunder.run('floorListingMismatch(title,target)'),title);
+  }
+  assert.equal(thunder.run('floorGameFaultMismatch("Thunder Force V PS1 CIB tested working, not untested",target)'),null);
+  assert.equal(thunder.run('floorKnownGameTitle("Thunder Force V Perfect System",{...target,"console-name":"Sega Saturn"})'),'Thunder Force V Perfect System');
+  thunder.run(`sample={product:target,condition:'cib',sales:{cib:[]},directEbay:{result:{state:'ready',sales:[{id:'123456789099',title:'Thunder Force V (Sony PlayStation 1 PS1, 1998) GAME ONLY UNTESTED',price:3999,shipping:599,conditionText:'Pre-Owned',state:'sold',date:new Date().toISOString().slice(0,10)}]}}}`);
+  assert.ok(thunder.run('floorSales(sample)[0].odd'),'A used-condition override cannot admit an untested game');
   for (const system of ['Playstation','Playstation 1','Playstation 2','PS1','PS2','PSX','PAL Playstation','JP Playstation 2']) {
     const independent = engine(async () => { throw Error('unexpected request'); });
     independent.ctx.copy = {...variant,'console-name':system};

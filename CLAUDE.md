@@ -1094,7 +1094,7 @@ The site's **only server-side code**. Everything else is static.
     contained original case/artwork. Ambiguous rows cannot regain eligibility
     through the historical-sale exception. Black-label disc-only copies remain
     eligible. `floorGameFaultMismatch` also rejects explicit partially-working,
-    unreadable, skipping/freezing and parts-only game titles in the shared matcher
+    unreadable, skipping/freezing, untested/not-tested and parts-only game titles in the shared matcher
     (including Amazon and original eBay item checks). Cosmetic wear, bare READ,
     negated faults and words belonging to the selected game name are not faults.
 
@@ -1517,8 +1517,11 @@ The site's **only server-side code**. Everything else is static.
     responses and cached references. Named-game bundles also treat "Super" as
     meaningful title text, excluding Luigi's Mansion 3 + Super Mario Maker 2
     without changing specific premiums or generic outlier thresholds.
-    Every lookup
-    compares known UPCs plus exact-title/platform and base-title/platform
+    PS1 Thunder Force V also accepts its full Perfect System subtitle
+    and Working Designs publisher credit across Amazon and sold evidence. This
+    alias keeps platform, region, bundle, condition and premium rules intact.
+    Regression coverage: `test-amazon-matching.cjs`, `test-game-evidence.cjs`.
+    Every lookup compares known UPCs plus exact-title/platform and base-title/platform
     searches, even when the barcode already has an offer. Search candidates
     require positive platform evidence in the title or attributes. Catalog
     platform aliases recognize PlayStation VR/PSVR/PS VR as PS4 and their VR2
