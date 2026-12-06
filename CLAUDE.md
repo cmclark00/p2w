@@ -1054,6 +1054,11 @@ The site's **only server-side code**. Everything else is static.
     cannot become phantom sequels.
     Brawl on Wii also recognizes explicit `T - Teen` ESRB metadata without
     relaxing other-game, bundle, platform, region or condition checks.
+    Standard Mario Kart Wii rejects extra wheels and Wii Remote/controller
+    bundles across catalog sales, direct search and original-item/Amazon matching.
+    A single original wheel and explicit absent/required accessories are not
+    extra-bundle evidence. Sold verification never overrides these exclusions;
+    specific premiums and shelf rounding remain downstream.
     The Crusader of Centy audit also recognizes Atlus publisher credits and
     whole Ultra Rare / Official Authentic / Rated KA Kids to Adults phrases.
     Explicit Game Only is loose evidence on known cartridge systems, after

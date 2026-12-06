@@ -2877,6 +2877,43 @@ test('original Elite pricing excludes Series 2 and compatibility cables without 
   assert.equal(invoke('floorResult',c).r.price,invoke('floorResult',clean).r.price);
   assert.equal(invoke('floorResult',c).r.price,6000);
 });
+test('Mario Kart Wii rejects extra wheels and remotes even when the sale price is verified', () => {
+  const p={'product-name':'Mario Kart Wii','console-name':'Wii','cib-price':3345,'gamestop-price':3999};
+  const bundles=[
+    'Mario Kart Wii with 2x Wii Wheels and One Wii Remote - Nintendo Wii',
+    'Mario Kart Wii (Nintendo Wii, 2008) CIB Complete w/ Manual & Inserts 2 Wheel NP',
+    'Mario Kart Wii Complete with Manual CIB With 4 OEM Wheels TESTED & WORKING',
+    'Mario Kart Wii CIB with Two Nintendo Wii Wheels',
+    'Mario Kart Wii CIB Wii Wheel x2',
+    'Mario Kart Wii CIB with One Wii Remote',
+    'Mario Kart Wii CIB with Wiimote and Nunchuck',
+    'Mario Kart Wii CIB Wii-Remote Included',
+  ];
+  const date=new Date().toISOString().slice(0,10);
+  for (const title of bundles) {
+    assert.match(invoke('floorListingMismatch',title,p),/Bundled extra/);
+    assert.match(invoke('floorSaleListingMismatch',{title,source:'direct-ebay'},p),/Bundled extra/);
+    assert.ok(invoke('floorAmazonMismatch',cur(p,{amazon:{found:true,title,offers:[{price:7999,sub:'very_good'}]}})),title);
+    const sale={title,url:'https://www.ebay.com/itm/123456789030',price:7999};
+    assert.equal(invoke('floorEbayResult',sale,p,{id:'123456789030',title,price:7999,state:'sold'},'cib').state,'mismatch');
+  }
+  const ordinary='Mario Kart Wii Nintendo Wii Complete CIB Pristine Disc Authentic Tested Works';
+  for (const title of [ordinary,'Mario Kart Wii CIB with Original Wii Wheel',
+    'Mario Kart Wii CIB No Wii Wheel','Mario Kart Wii CIB Wii Remote not included',
+    'Mario Kart Wii CIB without Wii Remote','Mario Kart Wii CIB Requires Wii Remote'])
+    assert.equal(invoke('floorListingMismatch',title,p),null,title);
+  const sales=[...bundles.map((title,i)=>({title,price:7999-i*64,date})),{title:ordinary,price:4495,date}];
+  const c=cur(p,{sales:{cib:sales},amazon:{found:true,title:'Mario Kart Wii',offers:[{price:4394,sub:'very_good'}]}});
+  assert.equal(invoke('floorSales',c).filter(s=>!s.odd&&!s.outlier).length,1);
+  assert.equal(invoke('floorResult',c).r.price,4500,'Screenshot evidence rounds to $45 after removing bundles');
+  const direct=cur(p,{sales:{cib:[sales.at(-1)]},directEbay:{result:{state:'ready',sales:bundles.slice(0,3).map((title,i)=>({
+    id:String(123456789030+i),title,price:7000,shipping:999,state:'sold',date,conditionText:'Pre-Owned',sellerCountry:'United States'
+  }))}}});
+  assert.equal(invoke('floorResult',direct).r.price,4500,'Sold search evidence cannot restore an accessory bundle');
+  direct.ebayChecks={results:Object.fromEntries(direct.directEbay.result.sales.map(s=>[s.id,{state:'sold',price:s.price}]))};
+  assert.equal(invoke('floorResult',direct).r.price,4500,'Previously verified cached bundles must also be excluded');
+});
+
 test('stock controllers exclude multiple units and TMR/Hall upgrades across pricing sources', () => {
   const p = {'product-name':'DualSense Wireless Controller [Chroma Teal]','console-name':'Playstation 5',genre:'Accessories','loose-price':4595};
   const rejected = [

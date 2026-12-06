@@ -6365,10 +6365,29 @@ function floorGameAccessoryMismatch(title, product) {
     /\bscreen protectors?\b/, /\b(?:carrying|carry|travel|protective|silicone) cases?\b/];
   return accessories.some(re => re.test(text) && !re.test(name)) ? 'Accessory, not the game' : null;
 }
+function floorMarioKartWiiBundleMismatch(title, product) {
+  if (floorGamePlatform(product) !== 'wii' || norm(product?.['product-name']) !== 'mario kart wii') return null;
+  // One original wheel is ordinary release packaging; extra wheels and playable
+  // controllers add value that must not price the standard game. Inspect the
+  // original title, before generic title matching discards seller wording.
+  const accessory = String.raw`(?:(?:OEM|original|official|Nintendo|Wii|steering|racing|white|black)[ -]+)*(?:wheels?|remotes?|controllers?|wii[ -]?motes?|nunchu(?:c)?ks?)`;
+  const text = String(title || '')
+    .replace(new RegExp(`\\b(?:no|without|requires?)\\s+${accessory}\\b`, 'gi'), ' ')
+    .replace(new RegExp(`\\b${accessory}\\s+(?:not included|sold separately)\\b`, 'gi'), ' ');
+  const count = String.raw`(?:[2-9]|\d{2,}|two|three|four|five|six|seven|eight|nine|ten)`;
+  const wheel = String.raw`(?:(?:OEM|original|official|Nintendo|Wii|steering|racing|white|black)\s+)*wheels?`;
+  if (new RegExp(`\\b${count}\\s*[x×]?\\s*${wheel}\\b|\\b${wheel}\\s*[x×]\\s*${count}\\b|\\bwheels\\b`, 'i').test(text)
+    || /\b(?:remotes?|wii[ -]?motes?|controllers?|nunchu(?:c)?ks?)\b/i.test(text)) {
+    return 'Bundled extra wheels or controller';
+  }
+  return null;
+}
 function floorComputeListingMismatch(title, product, sourceConsole = '') {
   if (!String(title || '').trim()) return 'Missing listing title; match needs review';
   const accessory = floorGameAccessoryMismatch(title, product);
   if (accessory) return accessory;
+  const kartBundle = floorMarioKartWiiBundleMismatch(title, product);
+  if (kartBundle) return kartBundle;
   const fault = floorGameFaultMismatch(title, product);
   if (fault) return fault;
   title = floorListingMetadataTitle(floorKnownGameTitle(title, product), product);
