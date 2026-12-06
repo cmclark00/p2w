@@ -1031,6 +1031,15 @@ The site's **only server-side code**. Everything else is static.
     selected product's details table, since the product API can return only one.
     Additional identifiers refresh Amazon matching once; sibling/ad barcodes
     cannot supply identity. Identifier searches use the appropriate UPC/EAN/GTIN type.
+    Amazon also retains marketplace-scoped product descriptions, bullet points and
+    video-game region attributes through catalog and offer responses. Explicit
+    NTSC-J/Japanese-format and other release-region labels reject mismatched copies
+    even when the title omits them; seller location, manufacturing country and
+    supported-language lists do not establish region. Mario Party 9 ASIN B00554EV56
+    is confirmed Japanese from its description and cover (2026-12-05), including
+    revalidation of older saved responses. It remains eligible for JP Wii inventory.
+    Catalog/offer cache namespaces advance to v5/v6 to refresh this evidence.
+    Matching changes do not alter premiums or shelf-price calculations.
     Generic PAL accepts PAL, PEGI/USK and UK/European release labels and European packaging languages;
     explicitly named language variants still require their own language. Seller
     geography remains separate: PAL/import games may use matching copies from

@@ -6439,8 +6439,27 @@ function floorComputeListingMismatch(title, product, sourceConsole = '') {
 // verified product identities, not price overrides. B01823MODW's live cover and
 // EAN 0662248900100 identify the US Greatest Hits reprint (checked 2026-11-21).
 const FLOOR_AMAZON_VERIFIED_EDITIONS = { B01823MODW: 'Greatest Hits' };
+// B00554EV56: Mario Party 9's product description explicitly says Japanese
+// Format (NTSC-J), with Japanese/CERO cover art (checked 2026-12-05).
+// Retain this evidence when revalidating older saved responses lacking details.
+const FLOOR_AMAZON_VERIFIED_REGIONS = { B00554EV56: 'NTSC-J' };
+function floorAmazonRegionTitle(amazon) {
+  const details = (amazon.regionDetails || []).join(' ');
+  // Extract explicit release/format labels only, not plot locations, seller
+  // geography, manufacturing country, or a game's supported language list.
+  const labels = details.match(/\bNTSC[- ]?(?:J|U(?:\/C)?)\b|\b(?:Japanese|Japan|European|PAL|UK|USA|US|Asian)\s+(?:format|version|edition|release|import)\b/gi) || [];
+  const verified = FLOOR_AMAZON_VERIFIED_REGIONS[amazon.asin];
+  if (verified) labels.push(verified);
+  return [amazon.title, ...labels.map(label => /^(?:Japanese|Japan)\s/i.test(label) ? 'NTSC-J'
+    : /^(?:US|USA)\s/i.test(label) ? 'NTSC-U' : label)].join(' ');
+}
 function floorAmazonMismatch(cur) {
   if (!cur.amazon?.found) return null;
+  const catalogRegionMismatch = floorRegionMismatch(floorAmazonRegionTitle(cur.amazon), cur.product,
+    // Exact barcode handling below supplies omitted region evidence. Here only
+    // reject explicit conflicts; an absent region label is not a new requirement.
+    cur.product?.['console-name']);
+  if (catalogRegionMismatch) return catalogRegionMismatch;
   // A Generic/unbranded game cartridge is not evidence of an original release.
   // Do not apply this to legitimate third-party hardware or toys.
   if (!floorIsHardware(cur.product) && !floorToyFamily(cur.product)
@@ -6456,7 +6475,7 @@ function floorAmazonMismatch(cur) {
   const regionEvidence = sameBarcode && floorAmazonPlatformConfirmed(cur.amazon, cur.product) ? cur.product['console-name'] : '';
   const edition = FLOOR_AMAZON_VERIFIED_EDITIONS[cur.amazon.asin];
   const matchingTitle = edition ? `${cur.amazon.title} [${edition}]` : cur.amazon.title;
-  const mismatch = floorListingMismatch(matchingTitle, cur.product, regionEvidence);
+  const mismatch = floorListingMismatch(matchingTitle, cur.product, `${regionEvidence} ${floorAmazonRegionTitle(cur.amazon)}`);
   if (mismatch) return mismatch;
   if (cur.amazon.platforms?.length && !floorAmazonPlatformConfirmed({ title: '', platforms: cur.amazon.platforms }, cur.product)) return 'Different or unconfirmed Amazon catalog platform';
   const rhythm = rhythmKind(cur.product?.['product-name']);

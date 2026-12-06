@@ -23,6 +23,37 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Mario Party 9 Japanese catalog and saved offers cannot price the US game', async () => {
+    const p={'product-name':'Mario Party 9','console-name':'Wii',upc:'045496902810','cib-price':4531};
+    const jp={...candidate('B00554EV56','Mario Party 9',['Nintendo Wii']),barcodes:[p.upc]};
+    const us=candidate('B000000002','Mario Party 9',['Nintendo Wii']);
+    const reads=[];
+    const e=engine(async(route,params)=>{
+      if(route==='amazon/catalog') return {candidates:[jp,us]};
+      reads.push(params.asin);return offer(us,5999);
+    });
+    assert.equal((await e.fetch(p,'cib')).asin,us.asin);
+    assert.ok(reads.length && reads.every(asin=>asin===us.asin));
+    e.ctx.sample={product:p,condition:'cib',amazon:offer(jp,3275)};
+    assert.match(e.run('floorAmazonMismatch(sample)'),/region|Japanese/i);
+    assert.equal(e.run('floorAmazonLowest(sample)'),null);
+    e.ctx.jp=jp;e.ctx.importProduct={...p,'console-name':'JP Wii'};
+    assert.equal(e.run('floorAmazonCandidateMismatch(jp,importProduct,"cib",true)'),null);
+    const changed=engine(async route=>route==='amazon/catalog'?{candidates:[us]}:offer({...us,regionDetails:['Mario Party 9 Japanese Format (NTSC-J). Box,package,']},3275));
+    assert.equal((await changed.fetch(p,'cib')).found,false,'Offer response region is revalidated');
+  });
+  await test('Amazon description region labels reject imports without treating story or manufacture as region', async () => {
+    const e=engine(async()=>({candidates:[]}));
+    e.ctx.p={'product-name':'Mario Party 9','console-name':'Wii'};
+    for(const details of ['Japanese Format (NTSC-J)','Japanese version','PAL version','UK edition','Asian release']) {
+      e.ctx.c={...candidate('B000000003','Mario Party 9',['Nintendo Wii']),regionDetails:[details]};
+      assert.match(e.run('floorAmazonCandidateMismatch(c,p,"cib",true)'),/region|language/i,details);
+    }
+    for(const details of ['Made in Japan','Adventure through Japan','Languages: English, Japanese','USA version']) {
+      e.ctx.c={...candidate('B000000003','Mario Party 9',['Nintendo Wii']),regionDetails:[details]};
+      assert.equal(e.run('floorAmazonCandidateMismatch(c,p,"cib",true)'),null,details);
+    }
+  });
   await test('Thunder Force V accepts the PS1 Perfect System subtitle across catalog, offers and cache', async () => {
     const p={...product,id:'12909','product-name':'Thunder Force V','console-name':'Playstation','cib-price':12000};
     const match=candidate('B000000005','Thunder Force V: Perfect System',['PlayStation']);

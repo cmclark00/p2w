@@ -567,7 +567,17 @@ function amazon_candidate(array $item): array {
       $values[] = cut_text(trim($summary['manufacturer']), 160);
     if ($values) { $publishers = array_values(array_unique($values)); $publisherSource = 'amazon-' . $field; break; }
   }
+  // Keep product-region evidence that is often absent from the short title.
+  // Never use seller location, manufacturing country or barcode prefixes as region.
+  $regionDetails = [];
+  foreach (['product_description', 'bullet_point', 'video_game_region'] as $field) {
+    foreach ((array)($item['attributes'][$field] ?? []) as $a) {
+      if (isset($a['marketplace_id']) && $a['marketplace_id'] !== AMZ_MARKETPLACE) continue;
+      if (is_string($a['value'] ?? null)) $regionDetails[] = cut_text(strip_tags($a['value']), 4000);
+    }
+  }
   return ['asin' => $asin, 'title' => cut_text((string)($summary['itemName'] ?? ''), 512),
+    'regionDetails' => array_values(array_unique($regionDetails)),
     'barcodes' => array_values(array_unique($barcodes)),
     'publishers' => $publishers, 'publisherSource' => $publisherSource,
     'platforms' => array_values(array_unique($platforms)), 'url' => 'https://www.amazon.com/dp/' . rawurlencode($asin)];
@@ -576,7 +586,7 @@ function amazon_candidate(array $item): array {
 function amazon_cache_file(array $keys, string $kind, array $query): string {
   $dir = data_path('cache');
   if (!is_dir($dir)) @mkdir($dir, 0700);
-  return $dir . '/amz-' . ($kind === 'offers' ? 'v5' : 'v4') . '-' . $kind . '-' . sha1(json_encode([$query, AMZ_MARKETPLACE, !empty($keys['sandbox']), $keys['refreshToken']])) . '.json';
+  return $dir . '/amz-' . ($kind === 'offers' ? 'v6' : 'v5') . '-' . $kind . '-' . sha1(json_encode([$query, AMZ_MARKETPLACE, !empty($keys['sandbox']), $keys['refreshToken']])) . '.json';
 }
 
 function amazon_cached(string $file): ?array {
@@ -666,6 +676,7 @@ function amazon_offer_output(array $item, string $condition, array $payload): ar
   return ['status' => 'success', 'found' => true, 'condition' => $condition, 'asin' => $item['asin'],
     'title' => $item['title'], 'platforms' => $item['platforms'], 'barcodes' => $item['barcodes'] ?? [], 'url' => 'https://www.amazon.com/dp/' . rawurlencode($item['asin']),
     'publishers' => $item['publishers'] ?? [], 'publisherSource' => $item['publisherSource'] ?? null,
+    'regionDetails' => $item['regionDetails'] ?? [],
     'count' => (int)($payload['Summary']['TotalOfferCount'] ?? count($offers)), 'lowest' => $offers[0]['price'] ?? null, 'offers' => $offers,
     'msrp' => $msrp, 'msrpSource' => $msrp !== null ? 'amazon-list-price' : null];
 }

@@ -50,6 +50,14 @@ try {
         ['marketplaceId'=>AMZ_MARKETPLACE,'identifiers'=>[['identifierType'=>'GTIN','identifier'=>'05055277023776']]],
         ['marketplaceId'=>'OTHER','identifiers'=>[['identifierType'=>'EAN','identifier'=>'3333333333333']]]];
     $barcodeCandidate = amazon_candidate($barcodeItem);
+    $regionItem = $item;
+    $regionItem['attributes']['product_description'] = [
+        ['value'=>'<p>Japanese Format (NTSC-J)</p>','marketplace_id'=>AMZ_MARKETPLACE],
+        ['value'=>'PAL version','marketplace_id'=>'OTHER']];
+    $regionItem['attributes']['country_of_origin'] = [['value'=>'Japan']];
+    $regionCandidate = amazon_candidate($regionItem);
+    check($regionCandidate['regionDetails'] === ['Japanese Format (NTSC-J)'], 'Preserve US catalog description without other marketplace or manufacturing-country contamination');
+    check(amazon_offer_output($regionCandidate, 'New', [])['regionDetails'] === $regionCandidate['regionDetails'], 'Offers retain region evidence for revalidation');
     check($barcodeCandidate['barcodes'] === ['5055277023776','05055277023776'], 'Keep valid marketplace product identifiers only');
     check(amazon_offer_output($barcodeCandidate, 'New', [])['barcodes'] === $barcodeCandidate['barcodes'], 'Offers preserve exact catalog identifiers');
     check($catalog['candidates'][0]['publishers'] === ['Capcom'] && $catalog['candidates'][0]['publisherSource'] === 'amazon-manufacturer', 'Keep game manufacturer, not Nintendo platform brand');
