@@ -2896,6 +2896,51 @@ test('stock controllers exclude multiple units and TMR/Hall upgrades across pric
   assert.equal(invoke('floorResult',c).b.basis,4999,'The valid single controller sets the baseline');
 });
 
+test('WaveBird quantities and lots cannot price a single controller across sources', () => {
+  const p = {id:'3644','product-name':'Wavebird Wireless Controller','console-name':'Gamecube',genre:'Accessories','loose-price':6499};
+  // Actual titles from the 2026-12-06 sold search, including the $135.97 PC row.
+  const bundles = [
+    '2 OEM Nintendo GameCube WaveBird Wireless Controller Platinum Silver w/ Receiver',
+    '(2) Nintendo GameCube WaveBird Wireless Controllers & Receivers Tested Gray #2',
+    'NICE Nintendo Gamecube Wavebird x2 Platinum Wireless Controller & Receivers',
+    'NICE Nintendo Gamecube Wavebird x2 Gray Platinum Wireless Controller & Receivers',
+    '2x OEM Wavebird Wireless Controllers with dongles/receivers Nintendo GameCube',
+    '2x Official Nintendo GameCube WaveBird Wireless Controllers + 2 Receivers OEM',
+    'Two (2) Nintendo Gamecube Wavebird Gray Wireless Controller w/ Receiver Lot',
+    'Three (3) Nintendo Gamecube Wavebird Gray Wireless Controller w/ Receiver Lot',
+    '*4x* GameCube WaveBird Controllers OEM DOL-005 w/ 4 receivers Tested, Good Stick',
+    'Nintendo WaveBird Wireless GameCube Controllers Lot 2 w/ 2 Receivers Gray',
+    'Nintendo WaveBird Wireless GameCube Controllers Lot 3 w Receivers Adapter',
+    'Nintendo GameCube WaveBird Wireless Controller Lot Gray Silver w/ Receivers OEM',
+    'Wavebird Wireless Controller Platinum Silver Receiver Tested GameCube Lot Set',
+    'Nintendo Wavebird GameCube Controller + 5 Receivers Fully Tested'
+  ];
+  for(const product of [p,{...p,'product-name':'Platinum Wavebird Wireless Controller'}]) {
+    for(const title of bundles) {
+      assert.ok(invoke('floorControllerMismatch',title,product),title);
+      assert.ok(invoke('floorListingMismatch',title,product),title);
+      assert.ok(invoke('floorSaleListingMismatch',{title,source:'direct-ebay'},product),title);
+      assert.ok(invoke('floorAmazonMismatch',cur(product,{amazon:{found:true,title,offers:[{price:13597,sub:'good'}]}})),title);
+    }
+  }
+  const singles = [
+    'OEM Gray Nintendo GameCube WaveBird Wireless Controller & Receiver Tested Works',
+    'Nintendo GameCube WaveBird Wireless Controller with Receiver DOL-004 OEM Gray',
+    'Nintendo Gamecube Wavebird Wireless Controller Platinum DOL-004 WITH Receiver',
+    'Nintendo Wavebird Wireless Controller 2.4GHz',
+    'Nintendo Wavebird Controller and Receiver 2 Piece Set',
+    'Nintendo Wavebird Controller with Receiver Wireless 2002 Gray Tested'
+  ];
+  for(const title of singles) assert.equal(invoke('floorControllerMismatch',title,p),null,title);
+  assert.doesNotMatch(invoke('floorControllerMismatch','Nintendo Wavebird Wireless Controller with 2 AA Batteries',p) || '',/Multiple|bundle|lot/i,'Battery counts are not controller quantities; existing component checks still apply');
+  assert.equal(invoke('floorListingMismatch',singles[0],p),null);
+  const date=new Date().toISOString().slice(0,10);
+  const c=cur(p,{condition:'loose',sales:{loose:[...bundles.map(title=>({title,price:13597,date})),{title:singles[0],price:8999,date}]}});
+  assert.equal(invoke('floorSales',c).filter(s=>!s.odd&&!s.outlier).length,1);
+  assert.equal(invoke('floorResult',c).b.basis,8999);
+  assert.equal(invoke('floorResult',c).r.price,9000);
+});
+
 test('Wireless N adapter aliases preserve model and accessory identity across sales sources', () => {
   const p = {'product-name':'Xbox 360 Wireless Network Adapter ABG & N','console-name':'Xbox 360','loose-price':2297};
   const valid = ['Authentic OEM Xbox 360 Wireless N Network Adapter Dual Antenna Wifi Nice Shape!',

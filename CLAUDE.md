@@ -1644,6 +1644,13 @@ The site's **only server-side code**. Everything else is static.
     "Two Sony ... Controller") and TMR/Hall-effect stick upgrades across sources.
     Selected products explicitly naming those factory features remain distinct;
     ordinary included cables/cases and generation numbers are not bundle counts.
+    WaveBird/GameCube quantity matching covers intervening model/color words,
+    x2/2x, Two (2), and controller Lot 2/3 formats. Controller lots with unspecified
+    contents are excluded for review; WaveBird listings with multiple receivers
+    are extra-item bundles. A single controller with its normal receiver remains
+    eligible; model numbers, 2.4GHz and two-piece controller/receiver sets are not
+    controller quantities. These checks apply before PC/direct-eBay/Amazon pricing
+    for both standard and platinum products, without changing specific premiums.
     Xbox 360 Wireless Network Adapter ABG & N uses model-aware aliases across
     all sources: A/B/G & N, Wireless N, model 1398 and dual-antenna wording.
     Network/networking and adapter/adaptor spellings are equivalent for this

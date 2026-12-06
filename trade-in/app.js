@@ -6237,11 +6237,15 @@ function floorControllerMismatch(title, product) {
   // A stock controller must not inherit the price of a pair or an upgraded
   // controller. Quantity can precede a brand/model and a singular "Controller".
   const multipleControllers = value => {
-    const counts = /\b(?:two|three|four|five|six|[2-9]|[1-9]\d+)\s*(?:x\s+|\s+)(?:(?:sony|microsoft|nintendo|official|oem|original|genuine|ps[1-5]|xbox|one|dualsense|dualshock|wireless|wired|elite|pro|black|white|red|blue)\s+){0,8}controllers?\b/g;
+    const counts = /\b(?:x\s*)?(?:two|three|four|five|six|[2-9]|[1-9]\d+)(?:\s*x)?\s+(?:(?:sony|microsoft|nintendo|official|oem|original|genuine|ps[1-5]|xbox|one|gamecube|game cube|gcn|wavebird|wave bird|dualsense|dualshock|wireless|wired|elite|pro|black|white|red|blue|gray|grey|platinum|silver)\s+){0,8}controllers?\b/g;
     return Array.from(value.matchAll(counts)).some(m => !/\b(?:series|gen|generation|model|playstation|xbox)\s*$/.test(value.slice(0, m.index)))
-      || /\b(?:pair of (?:\w+ ){0,5}controllers?|controllers? (?:pair|duo)|controllers? x\s*[2-9]|(?:qty|quantity)\s*[2-9]|[2-9] (?:pack|pcs) (?:of )?controllers?)\b/.test(value);
+      || /\b(?:pair of (?:\w+ ){0,5}controllers?|controllers? (?:pair|duo)|controllers? x\s*[2-9]|(?:qty|quantity)\s*[2-9]|[2-9] (?:pack|pcs) (?:of )?controllers?|controllers? (?:lot|set) (?:of )?[2-9])\b/.test(value);
   };
   if (multipleControllers(text) && !multipleControllers(name)) return 'Multiple-controller bundle';
+  if (/\blot\b/.test(text) && !/\blot\b/.test(name)) return 'Controller lot — multiple items or contents unconfirmed';
+  // A WaveBird normally comes with one receiver, not a stack of spare receivers.
+  if (/\bwave ?bird\b/.test(name) && /\b(?:two|three|four|five|six|[2-9])\s+(?:oem\s+)?(?:receivers?|dongles?|adapters?)\b/.test(text))
+    return 'Bundled extra receivers';
   const stickUpgrades = [/\btmr\b/, /\bhall\s*effect\b/];
   if (stickUpgrades.some(re => re.test(text) && !re.test(name))) return 'Upgraded TMR or Hall-effect controller, not the selected stock model';
   if (/\b(?:controller (?:is )?not included|no controller included|without (?:the )?controller)\b/.test(text)) return 'Controller not included';
