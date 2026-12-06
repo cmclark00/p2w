@@ -1076,6 +1076,12 @@ The site's **only server-side code**. Everything else is static.
     regions, verification, outliers and all pricing premiums remain checked.
     Regression coverage: `scripts/test-floor-pricing.cjs`.
 
+    The explicit `(Pendant, Map, Book, Sndtk)` contents list also identifies this
+    collector package. "All parts" is descriptive wording, not another game,
+    but alone does not establish the collector edition. Hard/hardcover/softcover
+    strategy-guide bundles stay excluded; the factory hardcover manual remains
+    allowed. Original-sale checks still reject hidden accepted-offer prices.
+
   - **Loose game packaging:** `floorLoosePackagingMismatch` excludes boxed/CIB
     sales and included cases/manuals from loose game evidence before outlier ranking,
     with the visible reason "Box/manual included — not loose". Explicit absence

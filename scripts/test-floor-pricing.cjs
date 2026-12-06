@@ -36,6 +36,9 @@ test('Lunar collector audit recognizes spelling and factory contents but keeps i
     'Lunar 2 Eternal Blue Complete PS1 CIB Complete in Box 2000 with Pendant',
     'Lunar 2 Eternal Blue Complete CIB w pendant, map, book figurines soundtrack MINT',
     'Lunar 2 Eternal Blue Complete CIB w/pendant, map, book, figurines, soundtrack',
+    'Lunar 2: Eternal Blue Complete (PS1) ☆100% Complete☆ (Pendant, Map, Book, Sndtk)',
+    "Lunar 2 Eternal Blue Complete Collector's Edition PS1 & ALL PARTS Excellent Cond.",
+    'Lunar 2 Eternal Blue Complete PS1 with Pendant and Hardcover Manual',
   ];
   for (const title of accepted) {
     assert.equal(invoke('floorListingMismatch',title,p),null,title);
@@ -51,6 +54,9 @@ test('Lunar collector audit recognizes spelling and factory contents but keeps i
   assert.equal(result.r.price,30000,'Recovered comparable evidence sets the price; incomplete higher sales cannot');
   for (const title of [
     'Lunar 2 Eternal Blue Complete PS1 CIB',
+    'Lunar 2: Eternal Blue Complete PlayStation 1, 2000 & ALL PARTS Excellent Cond.',
+    'Lunar 2 Eternal Blue Complete (PS1) w/ Pendant - CIB With Hard Strategy Guide',
+    'Lunar 2 Eternal Blue Complete PS1 with Pendant + Hardcover Strategy Guide',
     "Lunar 2 Eternal Blue Complete Collector's Edition PS1 + Official Strategy Guide",
     "Lunar 2 Eternal Blue Complete Collector's Edition PS1 + Lunar Silver Star Story",
     "Lunar 2 Eternal Blue Complete Collector's Edition Sega Saturn",

@@ -5773,6 +5773,9 @@ function floorEditionContentsTitle(title, product) {
   return contentsTitle;
 }
 function floorExtraMismatch(title, name) {
+  // A separately bundled guide remains extra even when a seller inserts its
+  // binding type ("With Hard Strategy Guide") before the normal item name.
+  title = String(title || '').replace(/\b(?:hard(?:[ -]?(?:cover|back))?|soft[ -]?(?:cover|back))\s+(?=(?:strategy|walkthrough)\s+guides?\b)/gi, '');
   return FLOOR_EXTRA_ITEMS.some((item) => {
     const bundled = new RegExp(`(?:\\bwith\\b|\\bw/|\\+|\\bplus\\b|\\bincludes?\\b|\\band\\b|&)\\s*(?:(?:a|an|the|official|original|bonus|extra|exclusive|collectible|limited|art|mini)\\s+)*(?:${item})\\b`, 'i');
     const selected = new RegExp(`\\b(?:${item})\\b`, 'i').test(name);
@@ -5845,11 +5848,15 @@ function floorKnownGameTitle(title, product) {
   }
   if (floorLunarCollectorProduct(product) && /\blunar\s*(?:2|ii)\s*:?\s*eternal blue\b/i.test(title)) {
     title = title.replace(/\bcollector['’]?s\s+box\b/gi, "Collector's Edition Box")
-      .replace(/\bworking designs\b/gi, ' ');
+      .replace(/\bworking designs\b/gi, ' ')
+      .replace(/\b100\s*%\s*complete\b/gi, 'Complete')
+      .replace(/\bhard[ -]?(?:cover|bound)\s+manual\b/gi, 'manual')
+      .replace(/\ball parts\b/gi, ' ');
     // The pendant identifies the collector package even when the seller omits
     // its marketing label. A bare CIB title alone remains insufficient.
     if (!/\bcollector's edition\b/i.test(title)
-      && /\b(?:with\s+|w\/\s*|w\s+|includes?\s+)(?:lucia\s+)?pendant\b|\bpendant\s+included\b/i.test(title)) title += " Collector's Edition";
+      && (/\b(?:with\s+|w\/\s*|w\s+|includes?\s+)(?:lucia\s+)?pendant\b|\bpendant\s+included\b/i.test(title)
+        || /\(\s*(?:lucia\s+)?pendant\s*,\s*map\s*,\s*(?:book|manual)\s*,\s*(?:sndtk|soundtrack|ost)\s*\)/i.test(title))) title += " Collector's Edition";
   }
   // Publisher credits and a repeated FF-number abbreviation do not change the
   // game's identity. Retain other FF numbers so a sequel/bundle still fails.
