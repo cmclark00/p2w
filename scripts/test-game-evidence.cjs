@@ -43,6 +43,7 @@ function engine(request) {
   assert.equal(thunder.run('floorKnownGameTitle("Thunder Force V Perfect System",{...target,"console-name":"Sega Saturn"})'),'Thunder Force V Perfect System');
   thunder.run(`sample={product:target,condition:'cib',sales:{cib:[]},directEbay:{result:{state:'ready',sales:[{id:'123456789099',title:'Thunder Force V (Sony PlayStation 1 PS1, 1998) GAME ONLY UNTESTED',price:3999,shipping:599,conditionText:'Pre-Owned',state:'sold',date:new Date().toISOString().slice(0,10)}]}}}`);
   assert.ok(thunder.run('floorSales(sample)[0].odd'),'A used-condition override cannot admit an untested game');
+  assert.equal(thunder.run('floorSaleGroup(floorSales(sample)[0])'),'condition','Untested evidence belongs under condition exclusions');
   for (const system of ['Playstation','Playstation 1','Playstation 2','PS1','PS2','PSX','PAL Playstation','JP Playstation 2']) {
     const independent = engine(async () => { throw Error('unexpected request'); });
     independent.ctx.copy = {...variant,'console-name':system};

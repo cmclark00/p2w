@@ -4020,7 +4020,7 @@ function floorGameFaultMismatch(title, product) {
   if (name) text = text.replace(` ${name} `, ' ');
   text = text.replace(/\b(?:no|without) (?:skipping|freezing|playback issues|read errors|disc rot)(?: (?:and |or )?(?:skipping|freezing|playback issues|read errors|disc rot))*\b/g, ' ')
     .replace(/\b(?:does not|doesnt|doesn t) (?:skip|freeze)\b/g, ' ');
-  if (/\b(?:untested|not tested)\b/.test(text.replace(/\bnot untested\b/g, ' '))) return 'Untested game condition — review';
+  if (/\b(?:untested|not tested)\b/.test(text.replace(/\bnot untested\b/g, ' '))) return 'Untested condition — review';
   return /\b(?:partially works|works partially|partially working|only partially works|not (?:fully )?working|non working|does not (?:work|play|load|read)|doesn t (?:work|play|load|read)|doesnt (?:work|play|load|read)|won t (?:work|play|load|read)|wont (?:work|play|load|read)|unplayable|for parts|parts only|skips|skipping|freezes|freezing|read errors|disc rot)\b/.test(text)
     ? 'Faulty / partially working condition' : null;
 }
