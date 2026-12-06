@@ -6084,6 +6084,18 @@ function floorAmazonPlatformConfirmed(candidate, product) {
 // Matching depends on identity, not price or verification state. Background
 // checks render the same titles repeatedly; retain bounded, immutable answers.
 const floorListingMatchCache = new Map();
+// Original eBay photos inspected 2026-12-05: both listings show the collector
+// outer box, pendant, map and standees despite omitting the edition in the title.
+// This confirms contents only, never the price or sold status. Bind the evidence
+// to both the item ID and audited title so unrelated/revised listings cannot use it.
+const FLOOR_LUNAR_CONTENTS_AUDIT = {
+  '960102474559': 'Lunar 2: Eternal Blue Complete CiB (PlayStation 1, 2000)',
+  '158302226948': 'Lunar 2: Eternal Blue Complete (Sony PlayStation 2000) Complete In Box Tested',
+};
+function floorLunarContentsReviewed(sale, product, title = sale.title) {
+  const audited = FLOOR_LUNAR_CONTENTS_AUDIT[floorSaleKey(sale)];
+  return floorLunarCollectorProduct(product) && !!audited && norm(title) === norm(audited);
+}
 // Catalog region is supporting evidence only for a recorded PriceCharting row.
 // Direct search/Amazon/retailer titles must establish their own region.
 function floorSaleListingMismatch(sale, product, title = sale.title) {
@@ -6099,7 +6111,7 @@ function floorSaleListingMismatch(sale, product, title = sale.title) {
   }
   const source = sale.sourcePcConsole
     || (sale.sourcePcId && String(sale.sourcePcId) === String(product?.id) ? product['console-name'] : '');
-  return floorListingMismatch(title, product, source);
+  return floorListingMismatch(floorLunarContentsReviewed(sale, product, title) ? `${title} Collector's Edition` : title, product, source);
 }
 function floorListingMismatch(title, product, sourceConsole = '') {
   const key = JSON.stringify([title, product?.['product-name'], product?.['console-name'], product?.genre, floorIsHardware(product || {}), sourceConsole]);
@@ -6380,7 +6392,8 @@ function floorComputeListingMismatch(title, product, sourceConsole = '') {
   // "Steelbook" confirms [Steelbook Edition]; retain every actual qualifier.
   const listedEditionWords = floorTitleWords(title);
   if (selectedEdition.some((edition) => floorTitleWords(edition).filter(word => word !== 'edition')
-    .some((word) => !listedEditionWords.includes(word)))) return 'Different named edition';
+    .some((word) => !listedEditionWords.includes(word)))) return floorLunarCollectorProduct(product)
+      ? 'Collector edition contents unconfirmed — review original listing' : 'Different named edition';
   if (EDITION_RES.some((re) => re.test(name) && !re.test(title)
     && !(re.test('Limited Edition') && floorConsoleProduct(product) && floorMajoraConsoleTitle(name) && floorMajoraConsoleTitle(title)))) return 'Listing does not confirm the selected edition';
   if (/\b(?:bonus|demo) disc\b/i.test(packInTitle) && !/\b(?:bonus|demo) disc\b/i.test(name)) return 'Bonus/demo disc variant';

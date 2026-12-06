@@ -65,6 +65,28 @@ test('Lunar collector audit recognizes spelling and factory contents but keeps i
     "Lunar 2 Eternal Blue Complete Collector's Edition PS1 Disc1 Only",
   ]) assert.ok(invoke('floorListingMismatch',title,p) || invoke('floorOdd',{title},'cib',null,p),title);
 });
+test('Lunar photo audits recover exact collector listings without bypassing sold or condition checks', () => {
+  const p = {id:'45141','product-name':"Lunar 2 Eternal Blue Complete [Collector's Edition]",'console-name':'Playstation','cib-price':19948};
+  const rows = [
+    {title:'Lunar 2: Eternal Blue Complete CiB (PlayStation 1, 2000)',url:'https://www.ebay.com/itm/960102474559?nordt=true',price:24999},
+    {title:'Lunar 2: Eternal Blue Complete (Sony PlayStation 2000) Complete In Box Tested',url:'https://www.ebay.com/itm/158302226948',price:20000},
+  ];
+  for (const sale of rows) {
+    const id = sale.url.match(/itm\/(\d+)/)[1];
+    assert.equal(invoke('floorSaleListingMismatch',sale,p),null);
+    assert.match(invoke('floorListingMismatch',sale.title,p),/contents unconfirmed/,'Unaudited titles still require contents evidence');
+    assert.ok(invoke('floorSaleListingMismatch',{...sale,url:'https://www.ebay.com/itm/111111111111'},p),'Another listing cannot inherit a photo review');
+    assert.ok(invoke('floorSaleListingMismatch',sale,p,`${sale.title} No Pendant`),'Changed titles cannot inherit a photo review');
+    assert.ok(invoke('floorSaleListingMismatch',sale,{...p,'console-name':'Sega Saturn'}),'Audit cannot cross platforms');
+    for (const state of ['ended','offer']) {
+      const evidence = invoke('floorEbayResult',sale,p,{id,title:sale.title,state,price:sale.price,confirmedUnsold:true},'cib');
+      assert.equal(evidence.state,state,'Contents evidence does not promote ended/offer to sold');
+      const filtered = invoke('floorSales',{product:p,condition:'cib',sales:{cib:[sale]},ebayChecks:{results:{[id]:evidence}}});
+      assert.equal(filtered[0].odd,true,'Known non-price evidence remains excluded');
+    }
+  }
+});
+
 test('Vanguard publisher credit preserves matching while guides and unrelated products stay excluded', () => {
   const p = {'product-name':'Vanguard Bandits','console-name':'Playstation','cib-price':24092};
   for (const title of [

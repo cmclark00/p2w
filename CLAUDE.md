@@ -1082,6 +1082,13 @@ The site's **only server-side code**. Everything else is static.
     strategy-guide bundles stay excluded; the factory hardcover manual remains
     allowed. Original-sale checks still reject hidden accepted-offer prices.
 
+    Original photos audited Dec. 5 confirm the collector contents for eBay items
+    `960102474559` and `158302226948`. `floorLunarContentsReviewed()` binds this
+    evidence to each exact item ID and normalized title; it supplies edition
+    evidence only. Sold/accepted-offer, price, condition, region and age checks
+    still run. Other bare titles say contents are unconfirmed, rather than
+    claiming the listing is definitively a different edition.
+
   - **Vanguard Bandits PS1:** the Working Designs publisher credit is normalized
     before title matching. This does not bypass ended/hidden-offer checks, the
     six-month window, guide-bundle exclusions, or the existing price premiums.
