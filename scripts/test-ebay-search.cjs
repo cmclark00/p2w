@@ -149,7 +149,7 @@ assert.equal(rows(delivered).find(s=>s.id===sold.id).shipping,null,'Unknown ship
 assert.equal(rows(delivered).find(s=>s.id===sold.id).price,1070,'Never invent shipping');
 assert.equal(invoke(ctx, 'floorEbaySearchQuery', wwe), 'WWE 2K20 PS4');
 assert.equal(new URL(invoke(ctx, 'floorLinks', wwe, 'cib').ebay).searchParams.get('_nkw'), 'WWE 2K20 PS4', 'Manual link has no complete/CIB query restriction');
-assert.equal(invoke(ctx, 'floorEbaySearchQuery', product), 'The Order 1886 Steelbook PS4', 'Keep edition identity');
+assert.equal(invoke(ctx, 'floorEbaySearchQuery', product), 'Order 1886 PS4', 'Discover omitted edition labels; result matching still enforces the selected edition');
 for (const title of ['WWE 2K20 PS4 Disc Only', 'WWE 2K20 PS4', 'WWE 2K20 PS4 No Case']) {
   const c={...base(),product:wwe,sales:{cib:[]},directEbay:{result:ready([{...sold,title,conditionText:'Pre-Owned',price:1070,shipping:1173}])}};
   assert.equal(result(c).b.basis,2243,title);assert.equal(rows(c)[0].odd,false);

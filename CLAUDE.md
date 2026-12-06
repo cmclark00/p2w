@@ -1161,8 +1161,14 @@ The site's **only server-side code**. Everything else is static.
     Owner clarification Oct. 27: matching used games, including explicit loose/disc-only
     or unspecified packaging, may support a higher CIB price. The reverse remains
     disallowed; sealed, broken, empty-case, bundle and identity exclusions remain.
-    Both search links and helper queries use short platform names (e.g. PS4), with
-    title/edition identity but no complete/CIB/loose adjectives added to the query.
+    Both search links and helper queries use short platform names (e.g. PS4),
+    omit bracketed catalog edition labels and leading "The", and shorten a
+    colon/dash-separated subtitle when the main title retains at least two
+    meaningful words. Short franchise prefixes such as Halo: Reach stay intact.
+    Original Xbox Scarface searches "Scarface Xbox" and recognizes that common
+    shortened title. No complete/CIB/loose adjectives are added. These are
+    discovery changes only: every result still passes the full selected product's
+    identity/platform/edition/condition/bundle checks and existing price rules.
     Merge by original eBay ID before existing matching/outlier/premium/rounding logic;
     direct cards that drive pricing receive original-item checks, highest first.
     If all candidates fail, resume the next search page without repeating earlier

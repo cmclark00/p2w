@@ -4888,13 +4888,25 @@ function floorEbaySearchQuery(product) {
   // Sellers identify this package by its pendant/box rather than the catalog's
   // Collector's label. Search broadly, then require that evidence in matching.
   if (floorLunarCollectorProduct(product)) return 'Lunar 2 Eternal Blue PS1';
-  // Seller titles commonly use PS4/GBA/etc. Keep edition identity, but no
-  // packaging adjectives: these are evaluated on results, not demanded in search.
+  // Discovery can omit catalog edition labels and subtitles; matching still
+  // uses the full selected product and all normal evidence checks.
   const system = String(product['console-name'] || '').replace(/playstation\s*([1-5])/i, 'PS$1')
     .replace(/^playstation$/i, 'PS1').replace(/playstation vita/i, 'PS Vita')
     .replace(/game\s*boy advance/i, 'GBA').replace(/super nintendo/i, 'SNES')
     .replace(/nintendo entertainment system/i, 'NES');
-  return `${product['product-name'] || ''} ${system}`.replace(/[\[\]():]/g, ' ')
+  let title = product['product-name'] || '';
+  if (!floorIsHardware(product) && !floorToyFamily(product)) {
+    title = floorVariantName(product);
+    if (floorScarfaceXboxProduct(product)) title = 'Scarface';
+    else {
+      // A multiword or numbered main title remains a useful query. Preserve
+      // short franchise-only prefixes such as "Halo: Reach" or "F1: 2026".
+      const main = title.split(/:\s*|\s+[–—]\s+/)[0].trim();
+      if (main !== title && floorTitleWords(main).length >= 2) title = main;
+    }
+    title = title.replace(/^the\s+/i, '');
+  }
+  return `${title} ${system}`.replace(/[\[\]():]/g, ' ')
     .replace(/\bedition\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 180);
 }
 function floorEbayUsedCondition(value) {
@@ -5834,11 +5846,18 @@ function floorLunarCollectorProduct(product) {
   return /^(?:playstation|ps1)$/.test(floorGamePlatform(product))
     && /^lunar 2 eternal blue complete collector(?: s|s)? edition$/.test(norm(product?.['product-name']));
 }
+function floorScarfaceXboxProduct(product) {
+  return floorGamePlatform(product) === 'xbox'
+    && /^scarface(?: the world is yours)?$/.test(norm(floorVariantName(product)));
+}
 // Normalize known release names while retaining other games, extra items,
 // condition words and conflicting edition qualifiers for the filters.
 function floorKnownGameTitle(title, product) {
   // Possessive punctuation and "Ed." are spelling differences, not editions.
   title = String(title || '').replace(/\bcollector(?:['’]?s)?\s+(?:edition|ed\.?)(?=\s|[\]).,:-]|$)/gi, "Collector's Edition");
+  // The original Xbox release is commonly sold simply as "Scarface". Normalize
+  // its full name on both sides, retaining sequel/subtitle conflicts and extras.
+  if (floorScarfaceXboxProduct(product)) title = title.replace(/\bscarface\s*:?\s*the world is yours\b/gi, 'Scarface');
   // Working Designs is this PS1 game's publisher, not another title prefix.
   if (/^(?:playstation|playstation 1|ps1|psx)$/.test(floorGamePlatform(product))
     && norm(floorVariantName(product)) === 'vanguard bandits') {

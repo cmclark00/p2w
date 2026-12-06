@@ -87,6 +87,24 @@ test('Lunar photo audits recover exact collector listings without bypassing sold
   }
 });
 
+test('short eBay discovery queries retain full matching and recognize the original Xbox Scarface name', () => {
+  const p={'product-name':'Scarface the World is Yours','console-name':'Xbox','cib-price':3500};
+  assert.equal(invoke('floorEbaySearchQuery',p),'Scarface Xbox');
+  for (const title of ['Scarface Xbox CIB','Scarface - Microsoft Xbox - Complete Tested','Scarface: The World Is Yours Xbox CIB'])
+    assert.equal(invoke('floorListingMismatch',title,p),null,title);
+  for (const title of ['Scarface Money Power Respect PSP','Scarface Xbox 360','Scarface Xbox + Halo 2',
+    'Scarface Xbox with Strategy Guide','Scarface Xbox PAL','Scarface 2 Xbox'])
+    assert.ok(invoke('floorListingMismatch',title,p),title);
+  assert.equal(invoke('floorEbaySearchQuery',{'product-name':'The Evil Within [Fighting Chance Pack]','console-name':'Xbox One'}),'Evil Within Xbox One');
+  const metal={'product-name':'Metal Gear Solid 3: Snake Eater','console-name':'Playstation 2'};
+  assert.equal(invoke('floorEbaySearchQuery',metal),'Metal Gear Solid 3 PS2');
+  assert.ok(invoke('floorListingMismatch','Metal Gear Solid 2 PS2',metal));
+  const skyrim={'product-name':'Elder Scrolls V: Skyrim [Special Edition]','console-name':'Playstation 4'};
+  assert.equal(invoke('floorEbaySearchQuery',skyrim),'Elder Scrolls V PS4');
+  assert.ok(invoke('floorListingMismatch','Elder Scrolls V Skyrim Special Edition Steelbook PS4',skyrim));
+  assert.equal(invoke('floorEbaySearchQuery',{'product-name':'Halo: Reach','console-name':'Xbox 360'}),'Halo Reach Xbox 360');
+});
+
 test('Vanguard publisher credit preserves matching while guides and unrelated products stay excluded', () => {
   const p = {'product-name':'Vanguard Bandits','console-name':'Playstation','cib-price':24092};
   for (const title of [
