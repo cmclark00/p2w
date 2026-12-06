@@ -105,6 +105,31 @@ test('short eBay discovery queries retain full matching and recognize the origin
   assert.equal(invoke('floorEbaySearchQuery',{'product-name':'Halo: Reach','console-name':'Xbox 360'}),'Halo Reach Xbox 360');
 });
 
+test('Deadpool Xbox 360 publisher and rating metadata do not exclude matching copies', () => {
+  const p={'product-name':'Deadpool','console-name':'Xbox 360','cib-price':4450};
+  const accepted=[
+    'Deadpool Xbox 360 Marvel Activision Complete w/ Insert (box damage) game mint',
+    'CIB Activision Deadpool M Rated Xbox 360 NTSC-U/C Action & Adventure',
+    'Deadpool (M) - Microsoft Xbox 360 Tested Works CIB Clean Disc',
+    'Marvel Deadpool Microsoft Xbox 360 CIB Complete w/Manual 2013 Activision',
+    'Deadpool Xbox 360 Activision 2013 M Rated NTSC-U/C Complete w/ Case Manual',
+    'CIB Activision Deadpool M Rated Xbox 360 Action & Adventure (Tested and Working)',
+    'Activision Deadpool Xbox 360 2013 NTSC-U/C M (Mature) Manual Included',
+  ];
+  for (const title of accepted) {
+    assert.equal(invoke('floorListingMismatch',title,p),null,title);
+    assert.equal(invoke('floorOdd',{title},'cib',null,p),false,title);
+  }
+  for (const title of ['Marvel Deadpool Xbox One Activision','Activision Deadpool PS3',
+    'Marvel Deadpool Xbox 360 PAL','Deadpool 2 Xbox 360 Activision',
+    'Marvel Deadpool Xbox 360 + Wolverine','Deadpool Xbox 360 with Strategy Guide',
+    'Deadpool Xbox 360 Marvel Activision Untested','Deadpool Xbox 360 Marvel Case Only',
+    'Deadpool Xbox 360 Marvel Factory Sealed'])
+    assert.ok(invoke('floorListingMismatch',title,p) || invoke('floorOdd',{title},'cib',null,p),title);
+  const sales=accepted.map((title,i)=>({title,price:4501-i*100}));
+  assert.equal(invoke('floorSales',{product:p,condition:'cib',sales:{cib:sales}}).filter(s=>!s.odd).length,7);
+});
+
 test('Vanguard publisher credit preserves matching while guides and unrelated products stay excluded', () => {
   const p = {'product-name':'Vanguard Bandits','console-name':'Playstation','cib-price':24092};
   for (const title of [

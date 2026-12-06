@@ -1093,6 +1093,12 @@ The site's **only server-side code**. Everything else is static.
     before title matching. This does not bypass ended/hidden-offer checks, the
     six-month window, guide-bundle exclusions, or the existing price premiums.
 
+  - **Deadpool Xbox 360:** Marvel/Activision credits, explicit M-rated metadata
+    and the "Action & Adventure" genre phrase are normalized for title matching.
+    The Dec. 5 audit found seven PC CIB rows incorrectly rejected on these words;
+    an eighth, explicitly untested row remains excluded. Platform/region, bundles,
+    packaging and sold-evidence checks and pricing premiums remain unchanged.
+
   - **Loose game packaging:** `floorLoosePackagingMismatch` excludes boxed/CIB
     sales and included cases/manuals from loose game evidence before outlier ranking,
     with the visible reason "Box/manual included — not loose". Explicit absence

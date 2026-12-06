@@ -5858,6 +5858,13 @@ function floorKnownGameTitle(title, product) {
   // The original Xbox release is commonly sold simply as "Scarface". Normalize
   // its full name on both sides, retaining sequel/subtitle conflicts and extras.
   if (floorScarfaceXboxProduct(product)) title = title.replace(/\bscarface\s*:?\s*the world is yours\b/gi, 'Scarface');
+  // Deadpool's publisher/brand credits and explicit ESRB rating are metadata,
+  // not a sequel or subtitle. Keep all other title, platform and bundle words.
+  if (floorGamePlatform(product) === 'xbox 360' && norm(floorVariantName(product)) === 'deadpool') {
+    title = title.replace(/\b(?:marvel|activision)\b/gi, ' ')
+      .replace(/\(\s*M\s*\)|\bM\s*\(\s*Mature\s*\)|\b(?:M\s+Rated|Rated\s+M)(?:\s+Mature)?\b/gi, ' ')
+      .replace(/\bAction\s*(?:&|and)\s*Adventure\b/gi, ' ');
+  }
   // Working Designs is this PS1 game's publisher, not another title prefix.
   if (/^(?:playstation|playstation 1|ps1|psx)$/.test(floorGamePlatform(product))
     && norm(floorVariantName(product)) === 'vanguard bandits') {
