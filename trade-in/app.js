@@ -5858,6 +5858,10 @@ function floorKnownGameTitle(title, product) {
   // The original Xbox release is commonly sold simply as "Scarface". Normalize
   // its full name on both sides, retaining sequel/subtitle conflicts and extras.
   if (floorScarfaceXboxProduct(product)) title = title.replace(/\bscarface\s*:?\s*the world is yours\b/gi, 'Scarface');
+  // Brawl sellers include its explicit ESRB rating, not a different subtitle.
+  if (floorGamePlatform(product) === 'wii' && norm(floorVariantName(product)) === 'super smash bros brawl') {
+    title = title.replace(/\bT\s*[-–—]\s*Teen\b/gi, ' ');
+  }
   // Deadpool's publisher/brand credits and explicit ESRB rating are metadata,
   // not a sequel or subtitle. Keep all other title, platform and bundle words.
   if (floorGamePlatform(product) === 'xbox 360' && norm(floorVariantName(product)) === 'deadpool') {

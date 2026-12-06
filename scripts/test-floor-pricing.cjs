@@ -105,6 +105,17 @@ test('short eBay discovery queries retain full matching and recognize the origin
   assert.equal(invoke('floorEbaySearchQuery',{'product-name':'Halo: Reach','console-name':'Xbox 360'}),'Halo Reach Xbox 360');
 });
 
+test('Brawl ESRB metadata retains the game while conflicting listings stay excluded', () => {
+  const p={'product-name':'Super Smash Bros. Brawl','console-name':'Wii','cib-price':1964};
+  const title='Super Smash Bros. Brawl Nintendo Wii T - Teen CIB Manual Included, Tested';
+  assert.equal(invoke('floorListingMismatch',title,p),null);
+  assert.equal(invoke('floorOdd',{title},'cib',null,p),false);
+  for (const bad of [title+' PAL',title+' + Mario Kart',title+' with Strategy Guide',
+    'Super Smash Bros. Melee Gamecube T - Teen', 'Super Smash Bros Wii U T - Teen',
+    title+' Factory Sealed',title+' Case Only'])
+    assert.ok(invoke('floorListingMismatch',bad,p) || invoke('floorOdd',{title:bad},'cib',null,p),bad);
+});
+
 test('Deadpool Xbox 360 publisher and rating metadata do not exclude matching copies', () => {
   const p={'product-name':'Deadpool','console-name':'Xbox 360','cib-price':4450};
   const accepted=[

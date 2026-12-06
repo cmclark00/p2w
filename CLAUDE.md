@@ -1052,6 +1052,8 @@ The site's **only server-side code**. Everything else is static.
     whole Smart Delivery, library-discard, dispatch and genre/rating phrases,
     Xbox compatibility punctuation, and recognized publisher/distributor credits
     cannot become phantom sequels.
+    Brawl on Wii also recognizes explicit `T - Teen` ESRB metadata without
+    relaxing other-game, bundle, platform, region or condition checks.
     The Crusader of Centy audit also recognizes Atlus publisher credits and
     whole Ultra Rare / Official Authentic / Rated KA Kids to Adults phrases.
     Explicit Game Only is loose evidence on known cartridge systems, after
