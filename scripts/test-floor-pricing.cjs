@@ -65,6 +65,22 @@ test('Lunar collector audit recognizes spelling and factory contents but keeps i
     "Lunar 2 Eternal Blue Complete Collector's Edition PS1 Disc1 Only",
   ]) assert.ok(invoke('floorListingMismatch',title,p) || invoke('floorOdd',{title},'cib',null,p),title);
 });
+test('Vanguard publisher credit preserves matching while guides and unrelated products stay excluded', () => {
+  const p = {'product-name':'Vanguard Bandits','console-name':'Playstation','cib-price':24092};
+  for (const title of [
+    'Working Designs Vanguard Bandits PlayStation 1 Manual Included Role Playing',
+    'Working Designs Vanguard Bandits PS1 Manual Included Tactical RPG T NTSC 2000',
+    'Working Designs Vanguard Bandits Sony PlayStation 1 Manual NTSC-U/C',
+  ]) assert.equal(invoke('floorListingMismatch',title,p),null,title);
+  for (const title of [
+    'Working Designs Vanguard Bandits (Sony PlayStation 1) T Guide Manual',
+    'Working Designs Vanguard Bandits PS1 with Strategy Guide',
+    'Working Designs Vanguard Bandits PS1 + Lunar Silver Star Story',
+    'Working Designs Vanguard Bandits Sega Saturn',
+    'Working Designs Vanguard Bandits PS1 PAL',
+  ]) assert.ok(invoke('floorListingMismatch',title,p),title);
+});
+
 test('Luigi audit excludes game-themed skins and Mario Maker bundle before outlier pricing', () => {
   const p={id:'65419','product-name':"Luigi's Mansion 3",'console-name':'Nintendo Switch','release-date':'2019-10-31','loose-price':2924,'gamestop-price':3499};
   const bundle='Luigi’s Mansion 3 & Super Mario Maker 2 - Nintendo Switch Cartridge Only';

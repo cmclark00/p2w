@@ -1082,6 +1082,10 @@ The site's **only server-side code**. Everything else is static.
     strategy-guide bundles stay excluded; the factory hardcover manual remains
     allowed. Original-sale checks still reject hidden accepted-offer prices.
 
+  - **Vanguard Bandits PS1:** the Working Designs publisher credit is normalized
+    before title matching. This does not bypass ended/hidden-offer checks, the
+    six-month window, guide-bundle exclusions, or the existing price premiums.
+
   - **Loose game packaging:** `floorLoosePackagingMismatch` excludes boxed/CIB
     sales and included cases/manuals from loose game evidence before outlier ranking,
     with the visible reason "Box/manual included — not loose". Explicit absence

@@ -5839,6 +5839,11 @@ function floorLunarCollectorProduct(product) {
 function floorKnownGameTitle(title, product) {
   // Possessive punctuation and "Ed." are spelling differences, not editions.
   title = String(title || '').replace(/\bcollector(?:['’]?s)?\s+(?:edition|ed\.?)(?=\s|[\]).,:-]|$)/gi, "Collector's Edition");
+  // Working Designs is this PS1 game's publisher, not another title prefix.
+  if (/^(?:playstation|playstation 1|ps1|psx)$/.test(floorGamePlatform(product))
+    && norm(floorVariantName(product)) === 'vanguard bandits') {
+    title = title.replace(/\bworking designs\b/gi, ' ');
+  }
   // Perfect System is the PS1 release's subtitle, omitted by the US PC entry.
   // Keep Saturn, region, sequel and bundle evidence for the normal checks.
   if (/^(?:playstation|playstation 1|ps1|psx)$/.test(floorGamePlatform(product))
