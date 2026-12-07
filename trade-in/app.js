@@ -385,16 +385,55 @@ let tokenSet = false;
 // The shop's Amazon SP-API keys are saved on the server (Settings), and whether they're the sandbox app's.
 let amazonSet = false;
 let floorAiSet = false;
+let floorAiKeySaved = false;
+let floorAiSaving = false;
+let floorAiVersion = 0;
 
-async function configureFloorAi(disable) {
+function renderFloorAiSetting() {
+  const toggle = $('#floorAiToggle');
+  toggle.checked = floorAiSet;
+  toggle.disabled = floorAiSaving || !floorAiKeySaved;
+  $('#floorAiSave').disabled = floorAiSaving;
+  $('#floorAiStatus').textContent = !floorAiKeySaved ? 'Save a key to turn on AI pricing.'
+    : floorAiSet ? 'On · Key saved' : 'Off · Key saved';
+}
+
+async function configureFloorAi(body) {
+  if (floorAiSaving) return;
   const field = $('#floorAiKey'), status = $('#floorAiStatus');
+  floorAiSaving = true;
+  floorAiVersion++;
+  $('#floorAiToggle').disabled = $('#floorAiSave').disabled = true;
+  let error;
   try {
-    const result = await api('floor/ai-key', { method: 'PUT', body: disable ? { disable: true } : { key: field.value.trim() } });
-    field.value = '';
+    const result = await api('floor/ai-key', { method: 'PUT', body });
+    if ('key' in body) field.value = '';
     floorAiSet = result.enabled;
-    status.textContent = floorAiSet ? 'Enabled for floor pricing.' : 'AI pricing is off.';
+    floorAiKeySaved = result.keySaved;
     if (floorCur) renderFloorPricer();
-  } catch (err) { status.textContent = err.message; }
+  } catch (err) { error = err.message; }
+  finally {
+    floorAiSaving = false;
+    floorAiVersion++;
+    renderFloorAiSetting();
+    if (error) status.textContent = error;
+  }
+}
+
+// Open registers learn about a manager's change on their next scan, without
+// holding up the ordinary recommendation. The server gates every AI request.
+async function syncFloorAiOnScan(cur) {
+  if (!auth.enabled || floorAiSaving) return;
+  const version = floorAiVersion;
+  try {
+    const status = await api('status');
+    if (floorCur !== cur || version !== floorAiVersion || !status.role) return;
+    const changed = floorAiSet !== !!status.floorAiSet;
+    floorAiSet = !!status.floorAiSet;
+    floorAiKeySaved = !!status.floorAiKeySaved;
+    renderFloorAiSetting();
+    if (changed) renderFloorPricer();
+  } catch { /* Continue with the current store price when offline. */ }
 }
 let amazonSandbox = false;
 let hwDirty = false;
@@ -4323,6 +4362,7 @@ function pickFloorGame(product) {
   $('#floorScan').value = '';
   closeFloorResults();
   floorCur = { product, quickPricingEnabled: true, condition: floorToyFamily(product) ? 'loose' : 'cib', manualMissing: false, sales: null, salesError: null, pick: null, typed: null, showAll: false };
+  void syncFloorAiOnScan(floorCur);
   startFloorResearch();
   renderFloorPricer();
 }
@@ -8049,7 +8089,8 @@ function wireEvents() {
   }));
   $('#tokenSave').addEventListener('click', saveToken);
   $('#amzSave').addEventListener('click', saveAmazonKeys);
-  $('#floorAiSave').addEventListener('click', () => configureFloorAi(false));
+  $('#floorAiSave').addEventListener('click', () => configureFloorAi({ key: $('#floorAiKey').value.trim(), saveOnly: true }));
+  $('#floorAiToggle').addEventListener('change', event => configureFloorAi({ enabled: event.target.checked }));
   $('#floorAiKeyFile').addEventListener('change', async (event) => {
     const input = event.target, file = input.files[0];
     if (!file) return;
@@ -8061,14 +8102,13 @@ function wireEvents() {
       const match = contents.match(/^[ \t]*(?:export[ \t]+)?OPENAI_API_KEY[ \t]*=[ \t]*(['"]?)(sk-[A-Za-z0-9_-]{20,500})\1[ \t]*(?:#.*)?\r?$/m);
       if (!match) throw new Error();
       field.value = match[2];
-      status.textContent = 'Key loaded. Select Enable AI pricing to save it.';
+      status.textContent = 'Key loaded. Select Save key.';
     } catch {
       status.textContent = 'Could not read OPENAI_API_KEY from this file.';
     } finally {
       input.value = '';
     }
   });
-  $('#floorAiOff').addEventListener('click', () => configureFloorAi(true));
   $('#amzTest').addEventListener('click', testAmazonKeys);
   $('#amzClear').addEventListener('click', clearAmazonKeys);
   $('#tokenTest').addEventListener('click', testToken);
@@ -8383,7 +8423,9 @@ async function startApp(status) {
   tokenSet = !!status.tokenSet;
   floorAiSet = !!status.floorAiSet;
   $('#floorAiPanel').hidden = !(status.auth && status.role === 'manager' && 'floorAiSet' in status);
-  $('#floorAiStatus').textContent = floorAiSet ? 'Enabled for floor pricing.' : 'AI pricing is off.';
+  floorAiKeySaved = !!status.floorAiKeySaved;
+  $('#floorAiKeySettings').open = !floorAiKeySaved;
+  renderFloorAiSetting();
   amazonSet = !!status.amazonSet;
   amazonSandbox = !!status.amazonSandbox;
   const [saved, hw] = await Promise.all([api('settings'), api('hardware')]);

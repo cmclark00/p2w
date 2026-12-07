@@ -126,6 +126,11 @@ function config(): ?array {
   return $cfg;
 }
 
+function floor_ai_enabled(?array $cfg): bool {
+  // Existing installations with a key were already enabled before the toggle.
+  return !empty($cfg['floorAiKey']) && ($cfg['floorAiEnabled'] ?? true) === true;
+}
+
 function save_config(array $cfg): void {
   write_atomic('config.json', json_encode($cfg, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
 }
@@ -911,7 +916,8 @@ switch ("$method $route") {
       'role' => $role,
       'tokenSet' => $role !== null && (string)(config()['token'] ?? '') !== '',
       'amazonSet' => $role !== null && amazon_keys() !== null,
-      'floorAiSet' => $role !== null && !empty(config()['floorAiKey']),
+      'floorAiSet' => $role !== null && floor_ai_enabled(config()),
+      'floorAiKeySaved' => $role === 'manager' && !empty(config()['floorAiKey']),
       'amazonSandbox' => $role !== null && !empty(config()['amazon']['sandbox']),
     ]);
 
@@ -1249,19 +1255,28 @@ switch ("$method $route") {
     foreach ((array)glob(data_path('cache') . '/amz-*.json') as $f) @unlink($f);
     respond(200, ['amazonSet' => amazon_keys() !== null, 'amazonSandbox' => !empty($amz['sandbox'])]);
 
-  // Checks the keys by trading them for an access token (works for sandbox and production apps).
   case 'PUT floor/ai-key':
     require_role('manager');
     $in = json_body();
     $key = $in['key'] ?? null;
-    if (empty($in['disable']) && (!is_string($key) || !preg_match('/^sk-[A-Za-z0-9_-]{20,500}$/D', $key))) fail(400, 'Enter a valid project key.');
     $cfg = config();
-    $cfg['floorAiKey'] = !empty($in['disable']) ? '' : $key;
+    if (array_key_exists('enabled', $in)) {
+      if (!is_bool($in['enabled'])) fail(400, 'Choose on or off.');
+      if ($in['enabled'] && empty($cfg['floorAiKey'])) fail(400, 'Save a project key first.');
+      $cfg['floorAiEnabled'] = $in['enabled'];
+    } elseif (!empty($in['disable'])) {
+      $cfg['floorAiEnabled'] = false; // Older open manager tabs.
+    } else {
+      if (!is_string($key) || !preg_match('/^sk-[A-Za-z0-9_-]{20,500}$/D', $key)) fail(400, 'Enter a valid project key.');
+      $cfg['floorAiKey'] = $key;
+      $cfg['floorAiEnabled'] = !empty($in['saveOnly']) ? floor_ai_enabled(config()) : true;
+    }
     save_config($cfg);
-    respond(200, ['enabled' => $cfg['floorAiKey'] !== '']);
+    respond(200, ['enabled' => floor_ai_enabled($cfg), 'keySaved' => !empty($cfg['floorAiKey'])]);
 
   case 'POST floor/ai-price':
     require_role('staff');
+    if (!floor_ai_enabled(config())) fail(409, 'AI pricing is off.');
     require_once __DIR__ . '/floor-ai.php';
     floor_ai_price(json_body(), (string)(config()['floorAiKey'] ?? ''));
     break;

@@ -856,7 +856,9 @@ and explain why in the reason.
 **Floor Pricing tab:** prices games for the shelf using the Game Pricing
 Guide (the Google Sheet tab).
 
-Managers can enable **AI floor pricing** in Settings with an OpenAI project key.
+Managers can switch **Use AI pricing** on or off under **Settings → AI floor pricing**.
+Turning it off keeps the saved key. For first-time setup, open **OpenAI project key**,
+save the key, then turn the switch on.
 Use the organization linked to the shop's Pro credit benefit. OpenAI can use
 paid billing after free credits run out if the organization has paid billing.
 For games with market evidence, staff can add the automatic store price
