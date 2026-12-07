@@ -862,9 +862,10 @@ save the key, then turn the switch on.
 Use the organization linked to the shop's Pro credit benefit. OpenAI can use
 paid billing after free credits run out if the organization has paid billing.
 For games with market evidence, staff can add the automatic store price
-immediately. When **AI priced** appears, the AI has chosen a comparable and
-the calculator has applied the shop's premiums and rounding. Adding the
-item saves the displayed price. Review notes record the basis used.
+immediately. **AI checked listing titles** means AI checked leading sale titles
+and any matching Amazon listing it reviewed for the game. An AI exclusion shows
+the mismatch and quotes the words that triggered it. The usual store rules choose
+the price and apply premiums and rounding. Adding the item saves the displayed price.
 
 1. Type a **session name** (like "PS2 wall, Oct 1") and your name.
 2. Scan or search a game and click it. Pick **Loose / CIB / New**, and

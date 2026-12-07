@@ -31,11 +31,10 @@ let checks = 0;
   run("settings.floorPremiums = [{phrase:'Example RPG',pct:25}]");
   try {
     assert.equal(invoke('floorResult', cur).r.price, 2500, 'immediate average gets the specific premium and shelf rounding');
-    cur.aiDecisions = {'cib-early':{choice:{cents:2100,label:'PriceCharting condition average'}}};
-    assert.equal(invoke('floorResult', cur).b.from, 'ai');
-    assert.equal(invoke('floorResult', cur).r.price, 2500, 'AI uses the same math exactly once');
-    cur.aiDecisions['cib-early'].choice = {cents:10000,label:'expired listing'};
-    assert.notEqual(invoke('floorResult', cur).b.from, 'ai', 'removed evidence no longer sets price');
+    cur.salesLoading = false;
+    cur.sales.cib = [{title:'Example RPG PS1 CIB',price:3999}];
+    assert.equal(invoke('floorResult', cur).b.from, 'sale');
+    assert.equal(invoke('floorResult', cur).r.price, 5000, 'store sale receives the existing premium exactly once');
     assert.equal(invoke('floorResult', cur).b.waiting, false);
   } finally {
     context.oldPremiums = original;
@@ -3640,3 +3639,42 @@ if (exportPaths.length) {
   test('actual exports import, reconcile headers, and render the review queue', () => {});
 }
 console.log(`${checks} checks passed.`);
+
+async function testAiListingReview() {
+  const item = { product: {id:'123','product-name':'Twisted Metal 4','console-name':'Playstation','cib-price':2373},
+    condition:'cib', quickPricingEnabled:true, sales:{cib:[
+      {title:'Twisted Metal 4 PS1 CIB incl Sweet Tooth diecast',price:5270},
+      {title:'Twisted Metal 4 PS1 CIB',price:3999}]},
+    amazon:{found:true,title:'Twisted Metal 4 PS1',offers:[{price:4951,sub:'very_good'}]} };
+  context.aiItem = item;
+  const regular = run('floorResult(aiItem)');
+  const requests = [];
+  context.reviewApi = async (_, {body}) => {
+    requests.push(body);
+    assert.ok(body.listings.every(row => Object.keys(row).sort().join() === 'source,title'));
+    const index = body.listings.findIndex(row => row.title.includes('diecast'));
+    return {excluded:index < 0 ? [] : [{index,reason:'Extra bundle items',quote:'Sweet Tooth diecast'}]};
+  };
+  run('floorAiSet = true; const savedApi = api; api = reviewApi');
+  try {
+    assert.equal(run('floorResult(aiItem).r.price'), regular.r.price);
+    await run('runFloorAi(aiItem)');
+    assert.equal(run('floorSales(aiItem)[0].odd'), true);
+    assert.match(run('floorSales(aiItem)[0].mismatch'), /Sweet Tooth diecast/);
+    assert.equal(run('floorResult(aiItem).b.from'), 'amazon');
+    assert.equal(run('floorResult(aiItem).r.price'), 5000, 'matching Amazon still sets the store price after a rejection');
+    await run('runFloorAi(aiItem)');
+    assert.equal(requests.length, 1);
+    item.sales.cib[0].title = 'Twisted Metal 4 PlayStation CIB';
+    assert.equal(run('floorSales(aiItem)[0].odd'), false, 'replacement title cannot inherit the rejection');
+    item.product['cib-price'] = 1000;
+    item.quickSales = {sales:{cib:[{title:'Twisted Metal 4 PS1 CIB',price:1599}]}};
+    await run('runFloorAi(aiItem)');
+    assert.equal(run('floorResult(aiItem).b.from'), 'pcsale');
+    assert.equal(run('floorResult(aiItem).r.price'), 1500, 'clean quick sale still beats the condition average');
+  } finally {
+    run('api = savedApi; floorAiSet = false');
+  }
+  console.log('PASS AI reviews listings and the store rules set both researched and quick prices');
+}
+testAiListingReview().catch(error => { console.error(error); process.exitCode = 1; });
