@@ -4050,19 +4050,19 @@ function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging
     || (condition !== 'new' && sealed);
 }
 
-// eBay's item-condition filter for the sold-listings link: Loose and CIB are used copies (eBay's Used, Like
-// New, Very Good, Good and Acceptable grades: 3000, 2750, 4000, 5000, 6000), New is Brand New (1000).
-const EBAY_CONDITIONS = { loose: '3000|2750|4000|5000|6000', cib: '3000|2750|4000|5000|6000', new: '1000' };
+// Match the helper's broad discovery URL; condition/category filters can hide refurbished sales.
+// Eligibility is checked locally after discovery, not through eBay's search facets.
+function floorEbaySearchUrl(query) {
+  return 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=16&_ipg=120&_pgn=1';
+}
 // Links for double-checking a price on eBay, GameStop, Amazon, or PriceCharting.
 function floorLinks(p, condition) {
-  condition = floorCondition(p, condition);
   const name = baseTitle(p['product-name']) || p['product-name'];
   const sys = p['console-name'] || '';
   const q = (s) => encodeURIComponent(s.replace(/\s+/g, ' ').trim());
   return {
     // Short identity query, highest total first; do not require CIB/complete words.
-    ebay: `https://www.ebay.com/sch/i.html?_nkw=${q(floorEbaySearchQuery(p))}${floorIsHardware(p) ? '' : '&_sacat=139973'}&LH_Sold=1&LH_Complete=1&_sop=16`
-      + `&LH_ItemCondition=${encodeURIComponent(EBAY_CONDITIONS[condition] || EBAY_CONDITIONS.loose)}`,
+    ebay: floorEbaySearchUrl(floorEbaySearchQuery(p)),
     gamestop: `https://www.gamestop.com/search/?q=${q(name)}`,
     amazon: `https://www.amazon.com/s?k=${q(floorNetworkAdapterProduct(p) ? floorEbaySearchQuery(p) : `${name} ${sys}`)}`,
     pc: /^\d+$/.test(String(p.id)) ? pcUrl(p.id) : '',
@@ -5057,7 +5057,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     };
     // If either lookup failed, we cannot tell which snapshot is newer.
     const entry = cleanCache && reviewCache ? cache?.entry : null;
-    const url = 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=16&_ipg=120';
+    const url = floorEbaySearchUrl(query);
     if (!stopped() && !seed && !forceRankedSearch && Array.isArray(entry?.sales)
       && Number.isSafeInteger(entry.checkedAt) && entry.checkedAt > 0 && entry.checkedAt <= cache.now) {
       let sales = entry.sales;
@@ -7163,7 +7163,7 @@ function renderFloorPricer() {
       ${links.pc ? `<a href="${esc(links.pc)}" target="_blank" rel="noopener noreferrer" title="Open this product on PriceCharting (new tab)">` : '<span>'}PriceCharting ${esc(GAME_CONDITIONS[cur.condition])} <strong class="pricecharting-market-price">${money(Number(p[PC_FIELDS.market[cur.condition]]) || null)}</strong>${links.pc ? ' ↗</a>' : '</span>'}
       ${quick ? '<span class="muted">Marketplace research skipped · under $20</span>' : floorAmazonReferencesHtml(cur, b, true)}
       ${b.msrp ? `<a href="${esc(b.msrpUrl)}" target="_blank" rel="noopener noreferrer">MSRP <strong>${money(b.msrp)}</strong> · minus $5 ↗</a>` : ''}
-      <a href="${esc(links.ebay)}" target="_blank" rel="noopener noreferrer" title="Search eBay sold listings for this game and condition (new tab)">eBay sold ↗</a>
+      <a href="${esc(links.ebay)}" target="_blank" rel="noopener noreferrer" title="Open the helper's eBay sold search, including refurbished listings (new tab)">eBay sold ↗</a>
     </div>
     </div>
     <div class="floor-price-context">

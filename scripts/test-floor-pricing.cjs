@@ -3069,7 +3069,7 @@ test('Wireless N adapter aliases preserve model and accessory identity across sa
   }
   assert.equal(invoke('floorEbaySearchQuery',p),'Xbox 360 Wireless Network Adapter');
   assert.ok(!invoke('floorLinks',p,'loose').ebay.includes('_sacat=139973'),'Hardware must not be restricted to video game discs');
-  assert.ok(invoke('floorLinks',item,'cib').ebay.includes('_sacat=139973'),'Games keep the game category');
+  assert.ok(!invoke('floorLinks',item,'cib').ebay.includes('_sacat='),'Games use the same unrestricted category search as the helper');
   const result=invoke('floorResult',cur(p,{condition:'loose',sales:{loose:[{title:valid[0],price:2999,date:new Date().toISOString().slice(0,10)}]}}));
   assert.equal(result.b.basis,2999,'Recovered matching sales feed the unchanged hardware baseline');
 });

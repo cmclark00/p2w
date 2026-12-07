@@ -941,8 +941,11 @@ Guide (the Google Sheet tab).
    copy must still match its region (PAL with PAL, Japanese with Japanese).
    Standard US inventory still excludes sellers outside North America.
 
-   **eBay sold** opens a search for the current game
-   and condition; the Chrome helper also reads direct sold results.
+   **eBay sold** opens the same search as the Chrome helper: the current game's
+   short search title, sold/completed listings, highest price plus shipping first,
+   and 120 results per page. It includes all condition grades, including refurbished;
+   the tool applies the selected condition, edition and bundle checks after reading
+   results. The eBay page itself can therefore show listings the tool excludes.
    **Type a different price**, its price field, and **Use automatic price** stay
    pinned beside the shelf price while editing on wider screens (beneath it on
    phones). Desktop controls align horizontally in two rows, with condition and

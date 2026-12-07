@@ -1141,8 +1141,13 @@ The site's **only server-side code**. Everything else is static.
     (including Amazon and original eBay item checks). Cosmetic wear, bare READ,
     negated faults and words belonging to the selected game name are not faults.
 
-  - **Direct eBay discovery (helper 1.1.8):** live pricing automatically searches
-    sold+completed results for the selected edition and, when applicable, the standard
+  - **Direct eBay discovery (helper 1.1.8):** the staff **eBay sold** link and
+    cached-result **Open search** use the same
+    broad discovery URL as the helper: short identity query, sold+completed,
+    highest price+shipping, 120 results, first page. No category or item-condition
+    facet hides refurbished/open-box listings; local eligibility checks still apply.
+    Live pricing automatically searches sold+completed results for the selected
+    edition and, when applicable, the standard
     game. One inactive search-page tab at a time (120 requested results per page),
     sorted highest price+shipping. Continue while no eligible same-condition sold
     row exists; stop on the first page with a match after the normal identity,

@@ -149,6 +149,22 @@ assert.equal(rows(delivered).find(s=>s.id===sold.id).shipping,null,'Unknown ship
 assert.equal(rows(delivered).find(s=>s.id===sold.id).price,1070,'Never invent shipping');
 assert.equal(invoke(ctx, 'floorEbaySearchQuery', wwe), 'WWE 2K20 PS4');
 assert.equal(new URL(invoke(ctx, 'floorLinks', wwe, 'cib').ebay).searchParams.get('_nkw'), 'WWE 2K20 PS4', 'Manual link has no complete/CIB query restriction');
+// Compare against the actual helper URL builder so manual links cannot silently narrow discovery.
+const helperUrls = vm.createContext({ chrome: { runtime: { onMessage: { addListener() {} } }, tabs: { onRemoved: { addListener() {} } } } });
+vm.runInContext(fs.readFileSync('trade-in/browser-helper/ebay-search-background.js', 'utf8'), helperUrls);
+for (const p of [wwe, urbanProduct, product,
+  { 'product-name': 'WaveBird Wireless Controller', 'console-name': 'Gamecube' }]) {
+  const query = invoke(ctx, 'floorEbaySearchQuery', p);
+  const helperUrl = invoke(helperUrls, 'ebaySearchUrl', query);
+  assert.equal(invoke(ctx, 'floorEbaySearchUrl', query), helperUrl, 'Cached-result link matches live helper discovery');
+  for (const condition of ['loose', 'cib', 'new']) {
+    const link = invoke(ctx, 'floorLinks', p, condition).ebay;
+    assert.equal(link, helperUrl, `${p['product-name']} ${condition}: staff link matches helper filters, sort and page size`);
+    const params = new URL(link).searchParams;
+    assert.equal(params.has('LH_ItemCondition'), false, 'Do not hide refurbished/open-box grades before local eligibility checks');
+    assert.equal(params.has('_sacat'), false, 'No category restriction absent from helper discovery');
+  }
+}
 assert.equal(invoke(ctx, 'floorEbaySearchQuery', product), 'Order 1886 PS4', 'Discover omitted edition labels; result matching still enforces the selected edition');
 for (const title of ['WWE 2K20 PS4 Disc Only', 'WWE 2K20 PS4', 'WWE 2K20 PS4 No Case']) {
   const c={...base(),product:wwe,sales:{cib:[]},directEbay:{result:ready([{...sold,title,conditionText:'Pre-Owned',price:1070,shipping:1173}])}};
