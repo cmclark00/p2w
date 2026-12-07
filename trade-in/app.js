@@ -5333,7 +5333,8 @@ function floorEbayResult(sale, product, result, condition) {
   if (!result || result.id !== id || !['sold', 'multi-sold', 'ended', 'offer'].includes(result.state)) return { state: 'unknown' };
   if (result.state === 'multi-sold' && (!sale.directEbay || sale.searchVerification?.state !== 'search'
     || !Number.isSafeInteger(result.unitsSold) || result.unitsSold < 1)) return { state: 'unknown' };
-  if (!result.title || floorSaleListingMismatch(sale, product, result.title)) return { state: 'mismatch' };
+  const reviewedTitle = !!sale.aiTitleMatch && result.title === sale.title;
+  if (!result.title || floorSaleListingMismatch(sale, product, result.title, reviewedTitle)) return { state: 'mismatch' };
   if (!floorAllowsOverseasSellers(product) && floorSaleLocation(result) === 'outside-north-america') return { state: 'location', sellerCountry: result.sellerCountry, locationSource: result.locationSource };
   if (result.conditionText) {
     const brandNew = /^(Brand New|New)$/i.test(result.conditionText);
@@ -5410,7 +5411,7 @@ async function fetchFloorQuickSales(product) {
         sourcePcName: product['product-name'], sourcePcConsole: product['console-name'] }))])) };
   } catch (err) { return { error: err.message }; }
 }
-function floorQuickSales(cur) {
+function floorQuickSales(cur, previewMatches = false) {
   // Local checks only: no extra requests, archive checks or inherited research state.
   const sales = (cur.quickSales?.sales?.[cur.condition] || []).map((s, i) => ({
     title: s.title, url: s.url, date: s.date, price: Number(s.price), i,
@@ -5418,7 +5419,10 @@ function floorQuickSales(cur) {
   const market = Number(cur.product?.[PC_FIELDS.market[cur.condition]]);
   const limit = market > 0 ? market * FLOOR_SALE_PC_LIMIT_RATIO + FLOOR_PRICE_CUTOFF_BUFFER : Infinity;
   for (const sale of sales) {
-    sale.exclusion = floorListingMismatch(sale.title, cur.product)
+    const mismatch = floorListingMismatch(sale.title, cur.product);
+    sale.aiTitleMatch = floorAiTitleMatch(cur, sale, true, mismatch);
+    const reconsider = sale.aiTitleMatch || previewMatches && FLOOR_AI_AMBIGUOUS.has(mismatch);
+    sale.exclusion = (reconsider ? floorListingMismatch(sale.title, cur.product, '', true) : mismatch)
       || floorLooseConditionMismatch(sale.title, cur.condition, cur.product)
       || (HOME_CONSOLE_RE.test(sale.title) ? 'Console/hardware bundle, not the game' : null)
       || (floorOdd(sale, cur.condition, rhythmKind(cur.product?.['product-name']), cur.product) ? 'Non-comparable item or condition' : null);
@@ -5612,7 +5616,7 @@ function floorGameStopStock(cur) {
 }
 
 // The condition's sales, highest first, each with its index into that list.
-function floorSales(cur = floorCur) {
+function floorSales(cur = floorCur, previewMatches = false) {
   cur = floorConditionCur(cur);
   const name = cur.product?.['product-name'] || '';
   const rhythm = rhythmKind(name);
@@ -5621,7 +5625,10 @@ function floorSales(cur = floorCur) {
     rows.filter((s) => floorFigureSaleCondition(s, condition) === cur.condition)) : cur.sales?.[cur.condition] || [];
   const unique = floorMergedSales(cur, floorToyFamily(cur.product) ? [...new Map(pool.map((s) => [floorSaleKey(s), s])).values()] : pool);
   const sales = unique.map((s, i) => {
-    const mismatch = floorSaleListingMismatch(s, cur.product) || floorLooseConditionMismatch(s.title, cur.condition, cur.product)
+    const titleIssue = floorSaleListingMismatch(s, cur.product);
+    const aiTitleMatch = floorAiTitleMatch(cur, s, false, titleIssue);
+    const reconsider = aiTitleMatch || previewMatches && FLOOR_AI_AMBIGUOUS.has(titleIssue);
+    const mismatch = (reconsider ? floorSaleListingMismatch(s, cur.product, s.title, true) : titleIssue) || floorLooseConditionMismatch(s.title, cur.condition, cur.product)
       || (s.conditionUnknown ? 'Packaging/condition unconfirmed — review' : null) || floorAiMismatch(cur, s, false);
     const invalid = !!mismatch || floorOdd(s, cur.condition, rhythm, cur.product) || s.price > cap
       || (!floorConsoleProduct(cur.product) && HOME_CONSOLE_RE.test(s.title));
@@ -5639,7 +5646,7 @@ function floorSales(cur = floorCur) {
       && !verification?.confirmedUnsold && (!verification || verification.state === 'unknown');
     if (historicalCandidate) verification = { state: 'historical', previousState: verification?.state, previouslyExcluded: floorEbayExcluded(verification) };
     return { ...s, ...(checked?.sellerCountry ? { sellerCountry: checked.sellerCountry, locationSource: checked.locationSource } : {}),
-      i, mismatch, verification, historicalCandidate,
+      i, mismatch, aiTitleMatch, verification, historicalCandidate,
       unrelatedSuggestion: !!s.directEbay && mismatch === 'Listing does not confirm the selected game or product',
       odd: invalid || floorEbayExcluded(verification) };
   }).sort((a, b) => b.price - a.price);
@@ -6195,7 +6202,7 @@ function floorLunarContentsReviewed(sale, product, title = sale.title) {
 }
 // Catalog region is supporting evidence only for a recorded PriceCharting row.
 // Direct search/Amazon/retailer titles must establish their own region.
-function floorSaleListingMismatch(sale, product, title = sale.title) {
+function floorSaleListingMismatch(sale, product, title = sale.title, reviewedIdentity = false) {
   // A compatible disc is not proof of the selected retail packaging. Sold
   // evidence must name the selected Xbox generation, even on its own PC page.
   // Keep the verified Amazon catalog exception separate from seller titles.
@@ -6208,12 +6215,12 @@ function floorSaleListingMismatch(sale, product, title = sale.title) {
   }
   const source = sale.sourcePcConsole
     || (sale.sourcePcId && String(sale.sourcePcId) === String(product?.id) ? product['console-name'] : '');
-  return floorListingMismatch(floorLunarContentsReviewed(sale, product, title) ? `${title} Collector's Edition` : title, product, source);
+  return floorListingMismatch(floorLunarContentsReviewed(sale, product, title) ? `${title} Collector's Edition` : title, product, source, reviewedIdentity);
 }
-function floorListingMismatch(title, product, sourceConsole = '') {
-  const key = JSON.stringify([title, product?.['product-name'], product?.['console-name'], product?.genre, floorIsHardware(product || {}), sourceConsole]);
+function floorListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
+  const key = JSON.stringify([title, product?.['product-name'], product?.['console-name'], product?.genre, floorIsHardware(product || {}), sourceConsole, reviewedIdentity]);
   if (floorListingMatchCache.has(key)) return floorListingMatchCache.get(key);
-  const result = floorComputeListingMismatch(title, product, sourceConsole);
+  const result = floorComputeListingMismatch(title, product, sourceConsole, reviewedIdentity);
   floorListingMatchCache.set(key, result);
   if (floorListingMatchCache.size > 2000) floorListingMatchCache.delete(floorListingMatchCache.keys().next().value);
   return result;
@@ -6449,7 +6456,7 @@ function floorMarioKartWiiBundleMismatch(title, product) {
   }
   return null;
 }
-function floorComputeListingMismatch(title, product, sourceConsole = '') {
+function floorComputeListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
   if (!String(title || '').trim()) return 'Missing listing title; match needs review';
   const accessory = floorGameAccessoryMismatch(title, product);
   if (accessory) return accessory;
@@ -6482,7 +6489,7 @@ function floorComputeListingMismatch(title, product, sourceConsole = '') {
   if (floorConsoleExtraGame(title, product)) return 'Console with additional game or unconfirmed bundle contents';
   // Missing game identity should not be reported as a region problem (e.g. a
   // Farming Simulator 25 joystick while pricing Farming Simulator 22 PAL).
-  if (floorTitleIdentityMismatch(title, product) === 'Listing does not confirm the selected game or product') return 'Listing does not confirm the selected game or product';
+  if (!reviewedIdentity && floorTitleIdentityMismatch(title, product) === 'Listing does not confirm the selected game or product') return 'Listing does not confirm the selected game or product';
   const regionMismatch = floorRegionMismatch(title, product, sourceConsole);
   if (regionMismatch) return regionMismatch;
   const contentPackMismatch = floorNamedContentPackMismatch(title, product);
@@ -6511,10 +6518,10 @@ function floorComputeListingMismatch(title, product, sourceConsole = '') {
   // "Edition" is a catalog label, not distinguishing evidence. A seller's
   // "Steelbook" confirms [Steelbook Edition]; retain every actual qualifier.
   const listedEditionWords = floorTitleWords(title);
-  if (selectedEdition.some((edition) => floorTitleWords(edition).filter(word => word !== 'edition')
+  if ((!reviewedIdentity || floorLunarCollectorProduct(product)) && selectedEdition.some((edition) => floorTitleWords(edition).filter(word => word !== 'edition')
     .some((word) => !listedEditionWords.includes(word)))) return floorLunarCollectorProduct(product)
       ? 'Collector edition contents unconfirmed — review original listing' : 'Different named edition';
-  if (EDITION_RES.some((re) => re.test(name) && !re.test(title)
+  if (!reviewedIdentity && EDITION_RES.some((re) => re.test(name) && !re.test(title)
     && !(re.test('Limited Edition') && floorConsoleProduct(product) && floorMajoraConsoleTitle(name) && floorMajoraConsoleTitle(title)))) return 'Listing does not confirm the selected edition';
   if (/\b(?:bonus|demo) disc\b/i.test(packInTitle) && !/\b(?:bonus|demo) disc\b/i.test(name)) return 'Bonus/demo disc variant';
   const equipmentTitle = floorConsoleContentsTitle(packInTitle, product);
@@ -6526,7 +6533,8 @@ function floorComputeListingMismatch(title, product, sourceConsole = '') {
   const listedPlatforms = FLOOR_PLATFORMS.filter((re) => re.test(norm(title)));
   if (wantedPlatforms.length && listedPlatforms.length && !wantedPlatforms.some((re) => re.test(norm(title)))
     && !floorXboxReissuePlatformMatch({ title }, product)) return 'Different platform';
-  return floorTitleIdentityMismatch(packInTitle, product);
+  const identity = floorTitleIdentityMismatch(packInTitle, product);
+  return reviewedIdentity && FLOOR_AI_AMBIGUOUS.has(identity) ? null : identity;
 }
 
 // Catalog titles sometimes omit the edition printed on the cover. These are
@@ -6987,34 +6995,68 @@ function floorAiMismatch(cur, row, quick, amazon = false) {
   if (!cur.aiReviews || !floorAiGame(cur)) return null;
   return cur.aiReviews[floorAiScope(cur, quick)]?.excluded?.[floorAiListingKey(row, amazon)] || null;
 }
+const FLOOR_AI_AMBIGUOUS = new Set([
+  'Listing does not confirm the selected game or product', 'Different game or unconfirmed title words',
+  'Different game or unconfirmed title prefix', 'Different game, sequel, or unconfirmed title extension',
+  'Different named edition', 'Listing does not confirm the selected edition',
+]);
+function floorAiTitleMatch(cur, sale, quick, reason) {
+  if (!cur.aiReviews || !FLOOR_AI_AMBIGUOUS.has(reason) || !floorAiGame(cur)) return null;
+  const match = cur.aiReviews[floorAiScope(cur, quick)]?.restored?.[floorAiListingKey(sale)];
+  return match?.reason === reason ? match.quote : null;
+}
 function runFloorAi(cur) {
   if (!floorAiGame(cur)) return;
   const quick = floorQuickPricing(cur);
   if (quick ? !cur.quickSales || cur.quickSales.loading : !cur.sales && !cur.salesError) return;
   const reviews = cur.aiReviews ||= {};
-  const state = reviews[floorAiScope(cur, quick)] ||= { checked: new Set(), excluded: {}, calls: 0 };
+  const state = reviews[floorAiScope(cur, quick)] ||= { checked: new Set(), excluded: {}, restored: {}, calls: 0 };
   if (state.pending || state.failed || state.calls >= 2) return;
+  // Reserve the second pass for the completed marketplace search.
+  if (state.calls && (cur.fullLoading || cur.salesLoading || cur.directEbay?.loading || cur.amazon?.loading)) return;
   // Review the original leaders, so applying an exclusion doesn't start a chain of paid calls.
   const raw = { ...cur, aiReviews: null };
   const rows = quick ? floorQuickSales(raw) : floorSales(raw);
   const items = rows.filter(s => !s.odd && !s.outlier && s.title && !floorLunarContentsReviewed(s, cur.product))
     .slice(0, 14).map(s => ({ key: floorAiListingKey(s), source: 'Sale', title: s.title }));
+  const best = rows.find(s => !s.odd && !s.outlier && !state.excluded[floorAiListingKey(s)])?.price || 0;
+  const contenders = new Map(rows.filter(s => s.price >= best && s.odd && s.title?.length <= 240 && FLOOR_AI_AMBIGUOUS.has(s.mismatch || s.exclusion))
+    .map(s => [floorAiListingKey(s), s.mismatch || s.exclusion]));
+  if (contenders.size) {
+    // Run the complete eligibility pipeline hypothetically. An identity decision
+    // cannot cure an ended sale, a condition mismatch, a price outlier, etc.
+    const preview = quick ? floorQuickSales(raw, true) : floorSales(raw, true);
+    const candidates = preview.filter(s => !s.odd && !s.outlier && contenders.has(floorAiListingKey(s)));
+    // Prefer listings containing a distinctive game word over unrelated search suggestions.
+    const words = floorTitleWords(cur.product['product-name']).filter(w => w.length > 2);
+    const overlap = s => words.some(w => floorTitleWords(s.title).includes(w));
+    candidates.sort((a, b) => Number(overlap(b)) - Number(overlap(a)) || b.price - a.price);
+    for (const sale of candidates.slice(0, 12)) {
+      const key = floorAiListingKey(sale);
+      items.push({ key, source: 'Sale', title: sale.title, reconsider: contenders.get(key) });
+    }
+  }
   if (!quick && cur.amazon?.title && floorAmazonLowest(raw) && !FLOOR_AMAZON_VERIFIED_EDITIONS[cur.amazon.asin])
     items.push({ key: floorAiListingKey(cur.amazon, true), source: 'Amazon', title: cur.amazon.title });
   const fresh = items.filter(item => !state.checked.has(item.key));
   if (!fresh.length) return;
-  // Reserve the second pass for the completed marketplace search.
-  if (state.calls && (cur.fullLoading || cur.salesLoading || cur.directEbay?.loading || cur.amazon?.loading)) return;
-  const listings = fresh.map(({ source, title }) => ({ source, title: title.slice(0, 240) }));
+  const listings = fresh.map(({ source, title, reconsider }) => ({ source, title: title.slice(0, 240), ...(reconsider ? { reconsider } : {}) }));
   const evidence = { game: cur.product['product-name'], platform: cur.product['console-name'], condition: cur.condition, listings };
   state.calls++;
   state.pending = true;
   return api('floor/ai-price', { method: 'POST', body: evidence }).then(answer => {
     if (!Array.isArray(answer?.excluded)) throw new Error('Invalid listing review');
+    if (typeof answer.model === 'string') state.model = answer.model;
     for (const { index, reason, quote } of answer.excluded) {
-      if (Number.isInteger(index) && listings[index] && typeof quote === 'string' && quote.trim()
+      if (Number.isInteger(index) && listings[index] && !listings[index].reconsider && typeof quote === 'string' && quote.trim()
         && listings[index].title.includes(quote) && typeof reason === 'string')
         state.excluded[fresh[index].key] = `AI · ${reason} (${quote})`;
+    }
+    for (const { index, quote } of answer.restored || []) {
+      const item = fresh[index];
+      if (Number.isInteger(index) && item?.reconsider && typeof quote === 'string' && quote.trim()
+        && listings[index].title.includes(quote))
+        state.restored[item.key] = { reason: item.reconsider, quote };
     }
     fresh.forEach(item => state.checked.add(item.key));
   }).catch(() => { state.failed = true; }).finally(() => {
@@ -7028,7 +7070,8 @@ function floorAiBasis(cur, b) {
   const quick = floorQuickPricing(cur), state = cur.aiReviews?.[floorAiScope(cur, quick)];
   const checks = [...b.checks];
   if (state?.failed) checks.push('AI listing check unavailable. Store pricing rules applied.');
-  if (state?.checked.size) checks.push(`AI checked ${state.checked.size} listing titles for mismatches. Store pricing rules selected the price.`);
+  if (state?.checked.size) checks.push(`${state.model || 'AI'} checked ${state.checked.size} listing titles. Store pricing rules selected the price.`);
+  if (b.sale?.aiTitleMatch) checks.push(`AI recovered a comparable originally excluded by title: "${b.sale.title}". Matching evidence: "${b.sale.aiTitleMatch}".`);
   if (b.need && !b.waiting) return { ...b, need: null, checks: [...checks, b.need] };
   // Keep the register usable while sources load. Use the ordinary rules on available
   // evidence first. The condition average is only a provisional last resort.

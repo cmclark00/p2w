@@ -3651,9 +3651,11 @@ async function testAiListingReview() {
   const requests = [];
   context.reviewApi = async (_, {body}) => {
     requests.push(body);
-    assert.ok(body.listings.every(row => Object.keys(row).sort().join() === 'source,title'));
+    assert.ok(body.listings.every(row => Object.keys(row).every(k => ['source','title','reconsider'].includes(k))));
     const index = body.listings.findIndex(row => row.title.includes('diecast'));
-    return {excluded:index < 0 ? [] : [{index,reason:'Extra bundle items',quote:'Sweet Tooth diecast'}]};
+    const restored = body.listings.flatMap((row, i) => row.reconsider && row.title.includes('TM4')
+      ? [{index:i, quote:'TM4'}] : []);
+    return {excluded:index < 0 ? [] : [{index,reason:'Extra bundle items',quote:'Sweet Tooth diecast'}], restored};
   };
   run('floorAiSet = true; const savedApi = api; api = reviewApi');
   try {
@@ -3665,13 +3667,31 @@ async function testAiListingReview() {
     assert.equal(run('floorResult(aiItem).r.price'), 5000, 'matching Amazon still sets the store price after a rejection');
     await run('runFloorAi(aiItem)');
     assert.equal(requests.length, 1);
+    const restored = {title:'TM4 PS1 CIB',price:6995,url:'https://www.ebay.com/itm/123456789001'};
+    item.sales.cib.push(restored, {title:'TM4 Sega Saturn CIB',price:7000}, {title:'TM4 PS1 PAL CIB',price:7001},
+      {title:'TM4 PS1 CIB',price:19999});
+    await run('runFloorAi(aiItem)');
+    assert.deepEqual(Array.from(requests[1].listings, r => r.title), ['TM4 PS1 CIB'], 'only recoverable price-relevant exclusions consume review slots');
+    assert.equal(run('floorResult(aiItem).r.price'), 7000);
+    assert.match(run('floorResult(aiItem).b.checks.join(" ")'), /AI recovered.*TM4/);
+    const page = {id:'123456789001', title:restored.title, state:'sold', price:6995};
+    const recoveredSale = run('floorResult(aiItem).b.sale');
+    assert.equal(invoke('floorEbayResult',recoveredSale,item.product,page,'cib').state, 'sold');
+    assert.equal(invoke('floorEbayResult',recoveredSale,item.product,{...page,title:'Different Game'},'cib').state, 'mismatch');
+    assert.equal(invoke('floorEbayResult',recoveredSale,item.product,{...page,price:5995},'cib').state, 'price');
+    item.ebayChecks = {results:{'123456789001':{state:'ended',confirmedUnsold:true}}};
+    assert.equal(run('floorResult(aiItem).r.price'), 5000, 'ended status still wins over an AI title match');
+    delete item.ebayChecks;
+    restored.title = 'TM4 Xbox CIB';
+    assert.equal(run('floorResult(aiItem).r.price'), 5000, 'title changes invalidate recovery');
     item.sales.cib[0].title = 'Twisted Metal 4 PlayStation CIB';
-    assert.equal(run('floorSales(aiItem)[0].odd'), false, 'replacement title cannot inherit the rejection');
+    assert.equal(run('floorSales(aiItem).find(s => s.price === 5270).odd'), false, 'replacement title cannot inherit the rejection');
     item.product['cib-price'] = 1000;
-    item.quickSales = {sales:{cib:[{title:'Twisted Metal 4 PS1 CIB',price:1599}]}};
+    item.quickSales = {sales:{cib:[{title:'Twisted Metal 4 PS1 CIB',price:1599}, {title:'TM4 PS1 CIB',price:2199}]}};
+    assert.equal(run('floorResult(aiItem).r.price'), 1500, 'staff can add the ordinary quick price during review');
     await run('runFloorAi(aiItem)');
     assert.equal(run('floorResult(aiItem).b.from'), 'pcsale');
-    assert.equal(run('floorResult(aiItem).r.price'), 1500, 'clean quick sale still beats the condition average');
+    assert.equal(run('floorResult(aiItem).r.price'), 2000, 'restored quick sale uses ordinary store rounding');
   } finally {
     run('api = savedApi; floorAiSet = false');
   }

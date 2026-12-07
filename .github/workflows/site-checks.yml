@@ -68,7 +68,9 @@ jobs:
       - name: Test shared eBay sales cache
         run: php scripts/test-ebay-sales-cache.php
       - name: Test shared recent research
-        run: php scripts/test-floor-recent.php
+        run: |
+          php scripts/test-floor-recent.php
+          php scripts/test-floor-ai.php
       - name: Check checkout recovery and inventory mappings (offline)
         run: php scripts/test-shop-checkout.php
       - name: Check preview routes and staff access (offline)
