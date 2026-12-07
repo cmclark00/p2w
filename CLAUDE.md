@@ -822,13 +822,20 @@ The site's **only server-side code**. Everything else is static.
     game's `manufacturer` attributes/summary, as `publishers` / `publisherSource`.
     Brand/title/platform words are never publisher evidence. `floorSwitchPublisher()`
     rechecks title/platform/edition, excludes Renewed, and requires consistent
-    Nintendo company metadata; unknown/conflicting publishers require review.
+    Nintendo company metadata; unknown/conflicting publishers use normal automatic
+    pricing with an owner-review note, not a staff prompt.
     A confirmed other publisher retains the normal engine (even when release
     metadata is missing). Manufacturer is a catalog proxy when publisher is absent,
     not independently verified Nintendo-store metadata. Luigi's Mansion 2 HD
     (2024-06-27) qualifies under the general three-year rule, with no title exception.
     Missing/invalid/future dates, missing/conflicting MSRP, incomplete Amazon or
-    sandbox data require review, never an invented amount. Renewed and mismatched
+    sandbox data fall back to normal automatic market pricing, never an invented MSRP.
+    `floorSwitchMsrpStatus()` retains the diagnostic; `floorSwitchMsrpBasis()` only
+    returns confirmed/pending fixed-price results so normal eBay research resumes
+    on metadata failure. The nonblocking **Automatic price · MSRP review later**
+    badge and saved review notes retain the reason for owner review. Staff need
+    not confirm MSRP or type a price; normal premiums/checks apply to the fallback.
+    Renewed and mismatched
     editions/platforms cannot supply MSRP. This basis bypasses market floors,
     premiums and manual deductions, then uses normal shelf rounding: nearest $5
     through $80, existing higher-price tiers above that; $59.99 minus $5 becomes $55.

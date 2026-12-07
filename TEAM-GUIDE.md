@@ -1270,9 +1270,11 @@ Guide (the Google Sheet tab).
      For example, $59.99 MSRP minus $5 rounds to **$55.00**. This basis overrides market
      prices, premiums and missing-manual deductions. The MSRP link
      appears next to the market references. If the publisher, release date or matching
-     manufacturer's MSRP cannot be confirmed (or listings disagree), confirm
-     them and enter MSRP minus $5; the tool rounds it normally. Do not substitute an Amazon seller's asking
-     price for MSRP. Third-party games, older games and New copies retain their existing rules.
+     manufacturer's MSRP cannot be confirmed (or listings disagree), the tool
+     automatically uses normal market pricing and flags **MSRP review later**.
+     Staff can add the automatic price without entering MSRP; the reason stays
+     in the saved review notes for the owner. Third-party games, older games and
+     New copies retain their existing rules.
      Nintendo characters or console branding alone do not establish the publisher.
      Luigi’s Mansion 2 HD qualifies under this three-year window.
    - **For other games, specific rules take priority:** configured premiums and discounts

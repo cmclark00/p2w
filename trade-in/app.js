@@ -6630,9 +6630,13 @@ function floorAmazonLowest(cur, showPartial = false) {
 function floorUnverifiedBasis(cur = floorCur) {
   const switchGs = floorSwitchGsBasis(cur);
   if (switchGs) return switchGs;
-  const msrp = floorSwitchMsrpBasis(cur);
-  if (msrp) return msrp;
+  const msrp = floorSwitchMsrpStatus(cur);
+  if (msrp && !msrp.need) return msrp;
   const own = floorOwnBasis(cur);
+  if (msrp?.need) {
+    own.msrpReview = true;
+    own.checks.push(`MSRP fallback: ${msrp.need} Normal automatic pricing used; owner review later. Staff do not need to enter an MSRP or price.`);
+  }
   if (cur.typed != null || own.waiting || !floorStandardGame(cur.product)) return own;
   const standard = cur.standardGame || { product: floorStandardGame(cur.product), sales: {}, salesError: 'Standard catalog entry not available' };
   const baseCur = { ...standard, condition: cur.condition, pick: null, typed: null, manualMissing: false, directEbay: cur.directEbay?.standard,
@@ -6643,7 +6647,7 @@ function floorUnverifiedBasis(cur = floorCur) {
   for (const note of base.checks.filter(n => /unavailable|incomplete|failed|fallback|out of stock|within \$2 below/i.test(n))) checks.push(`Standard game: ${note}`);
   const standardReference = { ...base, cur: baseCur };
   if (base.basis > 0 && (own.basis == null || base.basis > own.basis)) {
-    return { ...base, from: 'standard', referenceMin: base.basis, checks, standardReference, variantBasis: own.basis };
+    return { ...base, from: 'standard', referenceMin: base.basis, checks, standardReference, variantBasis: own.basis, ...(own.msrpReview ? { msrpReview: true } : {}) };
   }
   return { ...own, checks, standardReference };
 }
@@ -6793,11 +6797,11 @@ function floorRecentSwitch(cur, now = Date.now()) {
   const release = p['release-date'];
   if (!/^\d{4}-\d{2}-\d{2}$/.test(release || '') || !Number.isFinite(Date.parse(release))
     || new Date(release).toISOString().slice(0, 10) !== release)
-    return { need: 'Confirm this Switch game’s release date and MSRP before pricing. Nintendo-published pre-owned games from the past 3 years use MSRP minus $5, then normal shelf rounding.' };
+    return { need: 'Release date is missing or invalid; the recent Nintendo MSRP rule could not be confirmed.' };
   const today = new Date(now).toISOString().slice(0, 10), date = new Date(today);
   const year = date.getUTCFullYear() - 3, month = date.getUTCMonth();
   const cutoff = new Date(Date.UTC(year, month, Math.min(date.getUTCDate(), new Date(Date.UTC(year, month + 1, 0)).getUTCDate()))).toISOString().slice(0, 10);
-  if (release > today) return { need: 'This release date is in the future. Confirm the release and MSRP before pricing a pre-owned copy.' };
+  if (release > today) return { need: 'Release date is in the future; the recent Nintendo MSRP rule could not be confirmed.' };
   return release >= cutoff ? { release } : null;
 }
 function floorSwitchPublisher(cur) {
@@ -6841,6 +6845,11 @@ function floorSwitchGsBasis(cur) {
   return { basis: gs - discount, from: 'switchgs', gamestopPrice: gs, switchPublisher: publisher, switchDiscount: discount, checks };
 }
 function floorSwitchMsrpBasis(cur) {
+  const status = floorSwitchMsrpStatus(cur);
+  return status?.need ? null : status;
+}
+// Uncertain catalog metadata is a review note, never a manual-entry gate.
+function floorSwitchMsrpStatus(cur) {
   if (cur.typed != null) return null; // Deliberate staff overrides remain explicit.
   const recent = floorRecentSwitch(cur);
   if (!recent) return null;
@@ -6852,11 +6861,11 @@ function floorSwitchMsrpBasis(cur) {
   if (recent.need) return { ...pending, need: recent.need };
   if (a?.loading || amazonSet && !a) return { ...pending, waiting: true };
   if (!a || a.error || a.incomplete || amazonSandbox) return { ...pending,
-    need: 'Publisher/MSRP check unavailable. Complete the Amazon check or confirm the publisher and price manually. Nintendo-published games from the past 3 years use MSRP minus $5, then normal shelf rounding.' };
+    need: 'Publisher/MSRP check unavailable.' };
   const publisher = floorSwitchPublisher(cur);
   if (publisher === 'other') return null;
   if (publisher !== 'nintendo') return { ...pending,
-    need: 'Confirm the publisher. Nintendo-published games from the past 3 years use MSRP minus $5, then normal shelf rounding; third-party games use normal pricing. Publisher details are missing or conflicting.' };
+    need: 'Publisher details are missing or conflicting.' };
   checks.push('Nintendo confirmed by publisher/manufacturer metadata on matching Amazon game listings; console branding and character names are not publisher evidence.');
   const candidates = (a.msrpCandidates || []).filter(c => /^[A-Z0-9]{10}$/.test(c.asin || '')
     && c.msrpSource === 'amazon-list-price' && Number.isSafeInteger(c.msrp) && c.msrp > 500
@@ -6864,8 +6873,8 @@ function floorSwitchMsrpBasis(cur) {
     && !floorAmazonCandidateMismatch({ ...c, newReference: true }, cur.product, cur.condition, true));
   const prices = [...new Set(candidates.map(c => c.msrp))];
   if (prices.length !== 1) return { ...pending, need: prices.length
-    ? 'Matching listings disagree on MSRP. Confirm the correct MSRP and enter MSRP minus $5; normal shelf rounding applies.'
-    : 'No verified MSRP returned for this edition. Confirm MSRP and enter MSRP minus $5; normal shelf rounding applies. Seller asking prices are not MSRP.' };
+    ? 'Matching listings disagree on MSRP.'
+    : 'No verified MSRP returned for this edition; seller asking prices are not MSRP.' };
   const msrp = prices[0], source = candidates[0];
   checks.push(`MSRP ${money(msrp)} from Amazon’s manufacturer ListPrice for ${source.asin}; release ${recent.release}.`);
   return { basis: msrp - 500, from: 'msrp', msrp, msrpUrl: `https://www.amazon.com/dp/${source.asin}`, checks };
@@ -6922,7 +6931,7 @@ function floorConditionResult(cur) {
   }
   const typed = b.from === 'typed';
   if (b.from === 'switchgs' || b.from === 'msrp'
-    || typed && (floorSwitchGsBasis({ ...cur, typed: null }) || floorSwitchMsrpBasis({ ...cur, typed: null }))) {
+    || typed && (floorSwitchGsBasis({ ...cur, typed: null }) || floorSwitchMsrpStatus({ ...cur, typed: null }))) {
     const basis = b.basis;
     const price = basis > 0 ? Math.max(FLOOR_STEP, basis <= 8000 ? floorLowRound(basis) : floorShelfRound(basis)) : null;
     const r = price != null ? { price, full: price, premiumBasis: basis, beforeShelfRound: basis, min: FLOOR_STEP, ded: 0 } : null;
@@ -7169,6 +7178,7 @@ function renderFloorPricer() {
         ${b.need ? `<p class="floor-need">${esc(b.need)}</p>` : ''}
         ${b.cibReview ? '<p class="muted small-print">CIB comparison needs review · see review notes.</p>' : ''}
         <div class="floor-review-summary">
+          ${b.msrpReview ? '<span class="badge info">Automatic price · MSRP review later</span>' : ''}
           ${b.ebayReview ? `<span class="badge warn">Price needs review · ${b.multiSoldReview ? 'eBay multi-quantity price' : b.searchReview ? esc(floorSearchReviewWarnings(cur).map(w => w.label).join(' · ')) : 'eBay sale unverified'}</span>` : ''}
           ${b.renewedReference ? '<span class="badge info">Renewed reference</span>' : ''}
           ${b.renewedReferenceOnly ? '<span class="badge info">Renewed above 2× PriceCharting + $2 · reference only</span>' : ''}
@@ -7227,7 +7237,7 @@ function renderFloorPricer() {
         <details class="floor-details"><summary>Pricing rules</summary><p class="muted small-print">${b.expensiveGameBasis ? "High-value game: highest eligible PriceCharting sale, with the GameStop minimum. Amazon is reference-only. Specific adjustments and final rounding still apply" : toy ? 'Toys to life: with a verified Amazon offer, use the highest of the highest eligible eBay sale, lowest matching Amazon offer, and GameStop. Without one, Skylanders/Infinity below $15 on PriceCharting use its market average; $15 and up use the highest eligible sale. Recognized special Skylanders keep a $20 minimum regardless of the average. Review unrecognized variants using the pricing group. Amiibo: $5 steps. Other figures: $2 steps below $15, then $5 steps. Nearest step, ties up.' : esc(tier.rule)}</p>
           ${!toy ? `<ul>
             <li>Loose Switch / Switch 2 games when matching GameStop pre-owned stock is confirmed: GameStop for Nintendo-published games, or $5 less for other publishers, then normal shelf rounding. No extra premiums or deductions. Unknown publisher needs review. Out-of-stock, unknown stock or missing GameStop prices use normal pricing.</li>
-            <li>Otherwise, Nintendo-published pre-owned Switch / Switch 2 games released within 3 years: MSRP minus $5, then normal shelf rounding, with no further premiums or deductions. Missing or conflicting publisher/MSRP details need review.</li>
+            <li>Otherwise, Nintendo-published pre-owned Switch / Switch 2 games released within 3 years: MSRP minus $5, then normal shelf rounding, with no further premiums or deductions. Missing or conflicting release, publisher or MSRP details use normal automatic pricing, flagged for owner review later.</li>
             <li>Ordinary games with a PriceCharting average below $20 use the highest matching sale after local identity, condition and outlier checks, without sale verification. All rows remain visible with exclusion reasons. The average is a fallback when no eligible price is available. Research this item runs full checks. Missing values, $20 and above, hardware, toys-to-life, edition baselines and specific pricing rules retain full research.</li>
             <li>Researched baseline for other games: highest eligible eBay sale, lowest Amazon offer, or GameStop.</li>
             <li>Games with a valid sale and either sold or lowest Amazon above $502 ($500 + $2 buffer): use sold evidence and the GameStop minimum; Amazon is reference-only.</li>

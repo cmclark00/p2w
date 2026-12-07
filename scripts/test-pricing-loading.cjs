@@ -219,6 +219,17 @@ function engine(request) {
   assert.match(switchLoad.element('#floorPricer').innerHTML,/data-floor-act="add">/);
   assert.equal(switchLoad.run('floorCur.directEbay'),undefined,'No automatic eBay tab work for fixed MSRP');
   console.log('PASS Switch release-date enrichment, rounded MSRP UI and no unrelated sale checks');
+  switchLoad.run(`floorCur.amazon.msrpCandidates.push({...floorCur.amazon.msrpCandidates[0],asin:'B000000002',msrp:6999});
+    floorCur.gamestopStock={state:'out'};floorCur.fullLoading=false;floorCur.salesLoading=false;
+    floorCur.product['cib-price']=3555;floorCur.sales={cib:[{title:'Example Adventure Nintendo Switch Complete',price:4500}]};
+    runFloorEbaySearch=async()=>{};runFloorTargetedEbay=async()=>{};renderFloorPricer();`);
+  assert.ok(switchLoad.run('floorResult(floorCur).r.price')>0,'Conflicting MSRP still produces an automatic shelf price');
+  assert.equal(switchLoad.run('floorResult(floorCur).b.need'),undefined);
+  assert.match(switchLoad.element('#floorPricer').innerHTML,/Automatic price · MSRP review later/);
+  assert.match(switchLoad.element('#floorPricer').innerHTML,/data-floor-act="add">/,'MSRP conflict does not disable Add');
+  assert.match(switchLoad.element('#floorPricer').innerHTML,/class="floor-typed" hidden/,'No forced manual-price field');
+  assert.match(switchLoad.run('floorBasisInfo(floorResult(floorCur).b).reviewNotes.join(" ")'),/MSRP fallback.*owner review later/,'Saved pricing provenance retains the owner review note');
+  console.log('PASS conflicting MSRP falls back automatically, allows Add and saves a review note without staff input');
   switchLoad.run(`floorCur={product:{id:'12','product-name':'Example Adventure','console-name':'Nintendo Switch',
       'release-date':'2017-03-03','gamestop-price':3499,'loose-price':999,upc:'123456789012'},
     condition:'loose',quickPricingEnabled:true,sales:{loose:[]},gamestopStock:{state:'loading'}};

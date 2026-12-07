@@ -1009,7 +1009,9 @@ test('recent pre-owned Switch games round MSRP minus $5 without additional prici
   }
   assert.equal(invoke('floorResult',{...base,typed:5499}).r.price,5500,'Explicit staff price uses normal shelf rounding');
   const conflict={...base,amazon:{...base.amazon,msrpCandidates:[candidate,{...candidate,asin:'B000000002',msrp:6999}]}};
-  assert.equal(invoke('floorResult',conflict).r,null,'Conflicting MSRP still requires a confirmed value');
+  assert.ok(invoke('floorResult',conflict).r.price>0,'Conflicting MSRP uses an automatic market price');
+  assert.equal(invoke('floorResult',conflict).b.msrpReview,true);
+  assert.equal(invoke('floorResult',conflict).b.need,undefined);
   assert.equal(invoke('floorResult',{...conflict,typed:5499}).r.price,5500,'Manual resolution of an MSRP conflict rounds normally');
   for (const amazon of [null,{found:false},{error:'offline'},{...base.amazon,incomplete:true},{...base.amazon,loading:true},
     {found:true,lowest:5999,msrp:5999},
@@ -1019,13 +1021,15 @@ test('recent pre-owned Switch games round MSRP minus $5 without additional prici
     {found:true,msrpCandidates:[{...candidate,title:'Pokemon New Adventure PlayStation 5',platforms:['PlayStation 5']}]},
     {found:true,msrpCandidates:[candidate,{...candidate,asin:'B000000002',msrp:6999}]},
     {found:true,msrpCandidates:[{...candidate,msrpSource:'seller-price'}]}]) {
-    const r=invoke('floorResult',{...base,amazon:amazon ? {publisherCandidates:[publisher],...amazon} : amazon});assert.equal(r.r,null,JSON.stringify(amazon));assert.ok(r.b.need||r.b.waiting);
+    const r=invoke('floorResult',{...base,amazon:amazon ? {publisherCandidates:[publisher],...amazon} : amazon});
+    if (amazon?.loading) { assert.equal(r.r,null); assert.ok(r.b.waiting); }
+    else { assert.ok(r.r?.price>0,JSON.stringify(amazon)); assert.equal(r.b.need,undefined); assert.equal(r.b.msrpReview,true); assert.notEqual(r.b.from,'msrp'); }
   }
   assert.equal(invoke('floorResult',{...base,amazon:{...base.amazon,msrpCandidates:[candidate,{...candidate,asin:'B000000002'}]}}).r.price,5500);
   assert.equal(invoke('floorEstimate',{...base,amazon:{loading:true}}),null);
-  assert.equal(invoke('floorResult',{...base,amazon:{found:false,standard:base.amazon}}).r,null,'Standard edition MSRP cannot replace edition MSRP');
-  assert.equal(invoke('floorResult',{...base,product:{...product,'release-date':''}}).r,null);
-  run('amazonSandbox=true');assert.equal(invoke('floorResult',base).r,null);run('amazonSandbox=false');
+  assert.equal(invoke('floorResult',{...base,amazon:{found:false,standard:base.amazon}}).b.msrpReview,true,'Standard edition MSRP cannot replace edition MSRP; market fallback is automatic');
+  assert.equal(invoke('floorResult',{...base,product:{...product,'release-date':''}}).b.msrpReview,true);
+  run('amazonSandbox=true');assert.equal(invoke('floorResult',base).b.msrpReview,true);run('amazonSandbox=false');
   assert.equal(invoke('floorRecentSwitch',{...base,condition:'new'}),null);
   assert.equal(invoke('floorRecentSwitch',{...base,product:{...product,'release-date':'2010-01-01'}}),null);
   assert.equal(invoke('floorRecentSwitch',{...base,product:{...product,'product-name':'Nintendo Switch Console',genre:'Systems'}}),null);
@@ -1038,9 +1042,9 @@ test('recent pre-owned Switch games round MSRP minus $5 without additional prici
     assert.equal(invoke('floorResult',cur(luigi,{amazon:{found:true,publisherCandidates:[luigiPublisher],msrpCandidates:[luigiMsrp]}})).r.price,5500,'Luigi qualifies without a title-specific exception');
   } finally { Date.now=realNow; }
   for(const publishers of [[],['Unknown'],['Nintendo Switch'],['Nintendo','Ubisoft']]) {
-    assert.equal(invoke('floorResult',{...base,amazon:{...base.amazon,publisherCandidates:[{...publisher,publishers}]}}).r,null,'Unknown/conflicting publisher requires review');
+    assert.equal(invoke('floorResult',{...base,amazon:{...base.amazon,publisherCandidates:[{...publisher,publishers}]}}).b.msrpReview,true,'Unknown/conflicting publisher uses automatic market pricing with later review');
   }
-  assert.equal(invoke('floorResult',{...base,amazon:{...base.amazon,publisherCandidates:[{...publisher,publisherSource:'brand'}]}}).r,null,'Brand is not publisher evidence');
+  assert.equal(invoke('floorResult',{...base,amazon:{...base.amazon,publisherCandidates:[{...publisher,publisherSource:'brand'}]}}).b.msrpReview,true,'Brand is not publisher evidence');
   const thirdParty={...base,amazon:{...base.amazon,publisherCandidates:[{...publisher,publishers:['Ubisoft']}]}};
   assert.notEqual(invoke('floorResult',thirdParty).b.from,'msrp','Third parties retain market pricing');
   assert.notEqual(invoke('floorResult',{...thirdParty,product:{...product,'release-date':''}}).b.from,'msrp','Third-party market pricing does not require release metadata');
