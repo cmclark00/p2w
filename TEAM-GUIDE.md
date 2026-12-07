@@ -856,6 +856,14 @@ and explain why in the reason.
 **Floor Pricing tab:** prices games for the shelf using the Game Pricing
 Guide (the Google Sheet tab).
 
+Managers can enable **AI floor pricing** in Settings with an OpenAI project key.
+Use the organization linked to the shop's Pro credit benefit. OpenAI can use
+paid billing after free credits run out if the organization has paid billing.
+For games with market evidence, staff can add the automatic store price
+immediately. When **AI priced** appears, the AI has chosen a comparable and
+the calculator has applied the shop's premiums and rounding. Adding the
+item saves the displayed price. Review notes record the basis used.
+
 1. Type a **session name** (like "PS2 wall, Oct 1") and your name.
 2. Scan or search a game and click it. Pick **Loose / CIB / New**, and
    tick **Manual missing** for a CIB game without its manual.

@@ -911,6 +911,7 @@ switch ("$method $route") {
       'role' => $role,
       'tokenSet' => $role !== null && (string)(config()['token'] ?? '') !== '',
       'amazonSet' => $role !== null && amazon_keys() !== null,
+      'floorAiSet' => $role !== null && !empty(config()['floorAiKey']),
       'amazonSandbox' => $role !== null && !empty(config()['amazon']['sandbox']),
     ]);
 
@@ -1249,6 +1250,22 @@ switch ("$method $route") {
     respond(200, ['amazonSet' => amazon_keys() !== null, 'amazonSandbox' => !empty($amz['sandbox'])]);
 
   // Checks the keys by trading them for an access token (works for sandbox and production apps).
+  case 'PUT floor/ai-key':
+    require_role('manager');
+    $in = json_body();
+    $key = $in['key'] ?? null;
+    if (empty($in['disable']) && (!is_string($key) || !preg_match('/^sk-[A-Za-z0-9_-]{20,500}$/D', $key))) fail(400, 'Enter a valid project key.');
+    $cfg = config();
+    $cfg['floorAiKey'] = !empty($in['disable']) ? '' : $key;
+    save_config($cfg);
+    respond(200, ['enabled' => $cfg['floorAiKey'] !== '']);
+
+  case 'POST floor/ai-price':
+    require_role('staff');
+    require_once __DIR__ . '/floor-ai.php';
+    floor_ai_price(json_body(), (string)(config()['floorAiKey'] ?? ''));
+    break;
+
   case 'GET amazon/test':
     require_role('manager');
     $keys = amazon_keys();

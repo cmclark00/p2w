@@ -23,6 +23,25 @@ const run = (js) => vm.runInContext(js, context);
 const json = (js) => JSON.parse(JSON.stringify(run(js)));
 const invoke = (name, ...args) => run(`${name}(...${JSON.stringify(args)})`);
 let checks = 0;
+{
+  const cur = { product: {id:'123','product-name':'Example RPG','console-name':'Playstation','cib-price':2100},
+    quickPricingEnabled:true, condition:'cib', salesLoading:true, sales:{cib:[]} };
+  run('floorAiSet = true');
+  const original = run('settings.floorPremiums');
+  run("settings.floorPremiums = [{phrase:'Example RPG',pct:25}]");
+  try {
+    assert.equal(invoke('floorResult', cur).r.price, 2500, 'immediate average gets the specific premium and shelf rounding');
+    cur.aiDecisions = {'cib-early':{choice:{cents:2100,label:'PriceCharting condition average'}}};
+    assert.equal(invoke('floorResult', cur).b.from, 'ai');
+    assert.equal(invoke('floorResult', cur).r.price, 2500, 'AI uses the same math exactly once');
+    cur.aiDecisions['cib-early'].choice = {cents:10000,label:'expired listing'};
+    assert.notEqual(invoke('floorResult', cur).b.from, 'ai', 'removed evidence no longer sets price');
+    assert.equal(invoke('floorResult', cur).b.waiting, false);
+  } finally {
+    context.oldPremiums = original;
+    run('floorAiSet = false; settings.floorPremiums = oldPremiums');
+  }
+}
 function test(name, fn) { fn(); checks++; console.log(`PASS ${name}`); }
 test('Lunar collector audit recognizes spelling and factory contents but keeps incomplete and extra-item exclusions', () => {
   const p = {id:'45141','product-name':"Lunar 2 Eternal Blue Complete [Collector's Edition]",'console-name':'Playstation','cib-price':19948};

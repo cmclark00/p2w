@@ -384,6 +384,18 @@ let hardware = [];
 let tokenSet = false;
 // The shop's Amazon SP-API keys are saved on the server (Settings), and whether they're the sandbox app's.
 let amazonSet = false;
+let floorAiSet = false;
+
+async function configureFloorAi(disable) {
+  const field = $('#floorAiKey'), status = $('#floorAiStatus');
+  try {
+    const result = await api('floor/ai-key', { method: 'PUT', body: disable ? { disable: true } : { key: field.value.trim() } });
+    field.value = '';
+    floorAiSet = result.enabled;
+    status.textContent = floorAiSet ? 'Enabled for floor pricing.' : 'AI pricing is off.';
+    if (floorCur) renderFloorPricer();
+  } catch (err) { status.textContent = err.message; }
+}
 let amazonSandbox = false;
 let hwDirty = false;
 let currentView = 'trade';
@@ -6916,13 +6928,79 @@ function floorResult(cur) {
   return { ...result, b, r: { ...result.r, price: cib.r.price, cibFloor: cib.r.price, beforeCibFloor: result.r.price } };
 }
 
+function floorAiGame(cur) {
+  return floorAiSet && cur.quickPricingEnabled && cur.typed == null && cur.pick == null
+    && !floorToyFamily(cur.product) && !floorIsHardware(cur.product);
+}
+
+function floorAiOptions(cur, quick, b) {
+  const options = [];
+  const add = (cents, label) => {
+    if (Number.isSafeInteger(cents) && cents > 0 && cents <= 100000000) options.push({ cents, label });
+  };
+  add(Number(cur.product[PC_FIELDS.market[cur.condition]]), 'PriceCharting condition average');
+  if (b.basis > 0) add(b.basis, 'Store comparable: ' + (FROM_LABELS[b.from] || b.from));
+  if (!quick && !b.expensiveGameBasis && !floorRenewedReferenceOnly(cur) && !floorAmazonNewOnlyReference(cur)) {
+    const amazon = floorAmazonLowest(cur);
+    if (amazon <= FLOOR_EXPENSIVE_GAME + FLOOR_PRICE_CUTOFF_BUFFER) add(amazon, 'Matching Amazon offer with shipping');
+  }
+  if (!quick && cur.gamestopStock?.state === 'in') add(floorGsFor(cur), 'In-stock GameStop price');
+  const rows = quick ? floorQuickSales(cur) : floorSales(cur);
+  for (const row of rows.filter(s => !s.odd && !s.outlier && !floorEbayExcluded(s.verification)).slice(0, 14)) {
+    add(row.price, [row.title?.slice(0, 160), row.date, row.verification?.state || 'unverified history'].join(' | '));
+  }
+  return options;
+}
+
+function runFloorAi(cur) {
+  if (!floorAiGame(cur)) return;
+  const quick = floorQuickPricing(cur), b = floorBasis(cur);
+  if (['switchgs', 'msrp'].includes(b.from) && b.basis > 0) return;
+  if (quick ? !cur.quickSales || cur.quickSales.loading : !cur.sales && !cur.salesError) return;
+  const options = floorAiOptions(cur, quick, b);
+  if (!options.length) return;
+  const evidence = { game: cur.product['product-name'], platform: cur.product['console-name'], condition: cur.condition, options };
+  const decisions = cur.aiDecisions ||= {};
+  const stage = cur.condition + (quick ? '-quick' : b.waiting || b.ebayChecking ? '-early' : '-full');
+  // At most one paid decision per stage on this scan. A changed or disqualified
+  // row cannot win later simply because the model saw it earlier.
+  if (decisions[stage]) return;
+  const state = decisions[stage] = {};
+  return api('floor/ai-price', { method: 'POST', body: evidence }).then(answer => {
+    if (!Number.isInteger(answer?.index) || !options[answer.index]) throw new Error('Invalid selection');
+    state.choice = options[answer.index];
+  }).catch(() => { state.failed = true; }).finally(() => {
+    if (floorCur === cur && cur.condition === evidence.condition) renderFloorPricer();
+  });
+}
+
+function floorAiBasis(cur, b) {
+  if (!floorAiGame(cur) || ['msrp', 'switchgs'].includes(b.from) && b.basis > 0) return b;
+  const quick = floorQuickPricing(cur);
+  const stage = cur.condition + (quick ? '-quick' : b.waiting || b.ebayChecking ? '-early' : '-full');
+  const state = cur.aiDecisions?.[stage];
+  const options = floorAiOptions(cur, quick, b);
+  const choice = options.find(o => o.label === state?.choice?.label && o.cents === state.choice.cents);
+  // Dedicated bundle and edition rules may mandate a higher or lower basis.
+  const fixed = b.from === 'standard' || rhythmKind(cur.product['product-name']);
+  if (choice && !fixed) {
+    return { ...b, basis: Math.max(choice.cents, b.standardReference?.basis || 0), from: 'ai',
+      referenceMin: b.standardReference?.basis || null, sale: null, need: null, waiting: false, ebayChecking: false,
+      checks: [...b.checks, 'AI selected ' + money(choice.cents) + ' from ' + choice.label] };
+  }
+  const fallback = b.basis > 0 ? b.basis : options[0]?.cents;
+  if (!fallback) return { ...b, need: null, checks: [...b.checks, 'No price evidence available. Set aside for owner review.'] };
+  return { ...b, basis: fallback, from: b.basis > 0 ? b.from : 'pricecharting', need: null, waiting: false, ebayChecking: false,
+    aiFallback: !fixed, checks: [...b.checks, state?.failed ? 'AI unavailable. Automatic store price used.' : 'Automatic store price available immediately.'] };
+}
+
 function floorConditionResult(cur) {
   cur = floorConditionCur(cur);
   const p = cur.product;
   const toy = floorToyFamily(p), toyGroup = floorToyGroup(cur);
   const hw = !!toy || floorIsHardware(p);
   const shitbox = hw ? null : autoShitboxReason({ name: p['product-name'], genre: p.genre });
-  const b = floorBasis(cur);
+  const b = floorAiBasis(cur, floorBasis(cur));
   const playability = !hw && deadGameMatch(p['product-name'], p['console-name']);
   const handling = deadGamePolicy(playability);
   if (handling?.shelfHold) {
@@ -7089,6 +7167,7 @@ function renderFloorPricer() {
   const cur = floorCur = floorConditionCur(floorCur);
   const condition = cur.condition;
   const quick = floorQuickPricing(cur);
+  runFloorAi(cur);
   if (quick && !cur.quickSales) startFloorResearch(); // Stock checks may return a loose Switch game to quick mode.
   if (!quick && floorLooseSwitch(cur) && cur.gamestopStock?.state === 'in'
     && !cur.amazon && !cur.fullLoading && amazonSet) void loadFloorAmazon();
@@ -7178,6 +7257,7 @@ function renderFloorPricer() {
         ${b.need ? `<p class="floor-need">${esc(b.need)}</p>` : ''}
         ${b.cibReview ? '<p class="muted small-print">CIB comparison needs review · see review notes.</p>' : ''}
         <div class="floor-review-summary">
+          ${b.from === 'ai' ? '<span class="badge info">AI priced</span>' : b.aiFallback ? '<span class="badge info">Automatic store price</span>' : ''}
           ${b.msrpReview ? '<span class="badge info">Automatic price · MSRP review later</span>' : ''}
           ${b.ebayReview ? `<span class="badge warn">Price needs review · ${b.multiSoldReview ? 'eBay multi-quantity price' : b.searchReview ? esc(floorSearchReviewWarnings(cur).map(w => w.label).join(' · ')) : 'eBay sale unverified'}</span>` : ''}
           ${b.renewedReference ? '<span class="badge info">Renewed reference</span>' : ''}
@@ -7355,7 +7435,7 @@ function addFloorItem() {
   if (!r || b.waiting || b.ebayChecking) return;
   const manualMissing = !hw && cur.condition === 'cib' && !!cur.manualMissing;
   const same = floor.items.find((x) => x.pcId === String(p.id) && x.condition === cur.condition && !!x.manualMissing === manualMissing);
-  if (same && !confirm(`${p['product-name']} (${GAME_CONDITIONS[cur.condition]}${manualMissing ? ', no manual' : ''}) is already on this list at ${money(same.price)}. Add it again?`)) return;
+  if (same && !floorAiGame(cur) && !confirm(`${p['product-name']} (${GAME_CONDITIONS[cur.condition]}${manualMissing ? ', no manual' : ''}) is already on this list at ${money(same.price)}. Add it again?`)) return;
   floor.items.unshift({
     id: uid(), pcId: String(p.id), name: p['product-name'], platform: p['console-name'] || '', condition: cur.condition,
     manualMissing, toyGroup: cur.toyGroup || 'auto', ...floorBasisInfo(b), price: r.price, edited: false,
@@ -7424,7 +7504,7 @@ function onFloorPricerClick(e) {
   }
   if (act === 'ebay') { if (!floorCur.ebayChecks?.loading && !floorCur.targetedEbay?.running) loadFloorEbayCheck(floorCur, Number(e.target.closest('[data-ebay-sale]')?.dataset.ebaySale)); return; }
   if (act === 'type') {
-    floorCur.typed = floorBasis().basis;
+    floorCur.typed = floorResult(floorCur).b.basis;
     renderFloorPricer();
     const input = $('#floorPricer [data-floor-field="typed"]');
     input?.focus({ preventScroll: true });
@@ -7456,7 +7536,7 @@ function onFloorPricerChange(e) {
 
 /* ---------------------------------------------------------------- the list */
 
-const FROM_LABELS = { switchgs: 'Loose Switch · in-stock GameStop', msrp: 'MSRP minus $5', standard: 'Standard-game baseline', sale: 'eBay sale', pcsale: 'PriceCharting sale', toyaverage: 'PriceCharting market average', pricecharting: 'PriceCharting', retailsell: 'PriceCharting retail sell', gamestop: 'GameStop', amazon: 'Amazon', amazonMid: 'Toward Amazon', ebay: 'eBay', typed: 'Typed' };
+const FROM_LABELS = { ai: 'AI market basis', switchgs: 'Loose Switch · in-stock GameStop', msrp: 'MSRP minus $5', standard: 'Standard-game baseline', sale: 'eBay sale', pcsale: 'PriceCharting sale', toyaverage: 'PriceCharting market average', pricecharting: 'PriceCharting', retailsell: 'PriceCharting retail sell', gamestop: 'GameStop', amazon: 'Amazon', amazonMid: 'Toward Amazon', ebay: 'eBay', typed: 'Typed' };
 
 // A re-check's suggestion that differs from the list price (it.recheck = { price, basis, from, saleDate, at } or { error }).
 const recheckChanged = (it) => !!globalThis.P2WDeadGames && !deadGameHeld(it.name, it.platform)
@@ -7518,7 +7598,7 @@ async function recheckFloorPrices() {
     try {
       const product = await PC.byId(it.pcId);
       const condition = floorCondition(product, it.condition);
-      const cur = { product, condition, quickPricingEnabled: !!it.quickPricing,
+      const cur = { product, condition, quickPricingEnabled: floorAiSet || !!it.quickPricing,
         manualMissing: it.manualMissing, toyGroup: it.toyGroup, pick: null, typed: null };
       if (floorQuickPricing(cur)) {
         cur.quickSales = await fetchFloorQuickSales(product);
@@ -7527,6 +7607,7 @@ async function recheckFloorPrices() {
         if (amazonSet) cur.amazon = await fetchFloorAmazon(product, it.condition).catch((err) => ({ error: err.message }));
         cur.gamestopStock = await fetchFloorGameStopStock(product, cur.gamestopUrl);
       }
+      await runFloorAi(cur);
       const { b, r } = floorResult(cur);
       it.recheck = r ? { price: r.price, condition, ...floorBasisInfo(b), at: new Date().toISOString() } : { error: b.need || 'no sales to go by' };
     } catch (err) {
@@ -7788,7 +7869,7 @@ function wireFloor() {
     if (e.key === 'Enter' && e.target.matches('[data-floor-field="typed"]')) {
       e.preventDefault();
       e.target.dispatchEvent(new Event('change', { bubbles: true }));
-      if (floorBasis().basis != null) addFloorItem();
+      if (floorResult(floorCur).r) addFloorItem();
     }
   });
 
@@ -7968,6 +8049,8 @@ function wireEvents() {
   }));
   $('#tokenSave').addEventListener('click', saveToken);
   $('#amzSave').addEventListener('click', saveAmazonKeys);
+  $('#floorAiSave').addEventListener('click', () => configureFloorAi(false));
+  $('#floorAiOff').addEventListener('click', () => configureFloorAi(true));
   $('#amzTest').addEventListener('click', testAmazonKeys);
   $('#amzClear').addEventListener('click', clearAmazonKeys);
   $('#tokenTest').addEventListener('click', testToken);
@@ -8280,6 +8363,9 @@ function applyRole() {
 async function startApp(status) {
   auth.role = status.role;
   tokenSet = !!status.tokenSet;
+  floorAiSet = !!status.floorAiSet;
+  $('#floorAiPanel').hidden = !(status.auth && status.role === 'manager' && 'floorAiSet' in status);
+  $('#floorAiStatus').textContent = floorAiSet ? 'Enabled for floor pricing.' : 'AI pricing is off.';
   amazonSet = !!status.amazonSet;
   amazonSandbox = !!status.amazonSandbox;
   const [saved, hw] = await Promise.all([api('settings'), api('hardware')]);

@@ -392,6 +392,16 @@
         <p id="amzStatus" class="status"></p>
       </div>
 
+      <div id="floorAiPanel" class="panel" hidden>
+        <h2>AI floor pricing</h2>
+        <p class="muted">Use a project key from the organization linked to your Pro credits. For credit-only use, that organization must have no paid balance or paid billing available.</p>
+        <div class="token-row">
+          <input id="floorAiKey" type="password" autocomplete="off" aria-label="OpenAI project key" placeholder="OpenAI project key">
+          <button id="floorAiSave" type="button" class="btn primary">Enable AI pricing</button>
+          <button id="floorAiOff" type="button" class="btn">Turn off</button>
+        </div>
+        <p id="floorAiStatus" class="status" aria-live="polite"></p>
+      </div>
       <div id="passwordPanel" class="panel" hidden>
         <h2>Passwords</h2>
         <p class="muted">Change either password (leave a box blank to keep it). Changing a password logs out every other device, so staff will need the new one.</p>
@@ -622,6 +632,6 @@
 
   <script src="stock-helper-client.js?v=20261120-ebay-resume"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
-  <script src="app.js?v=20261207-msrp-fallback"></script>
+  <script src="app.js?v=20261207-ai-pricer"></script>
 </body>
 </html>

@@ -501,7 +501,7 @@ The site's **only server-side code**. Everything else is static.
 - **Private data lives OUTSIDE the docroot** in
   `<home>/p2w-trade-in-data/`, next to `public_html`. It holds
   `config.json` (bcrypt password hashes, cookie-signing secret, token,
-  Amazon SP-API keys),
+  Amazon SP-API keys and the manager-configured OpenAI project key),
   `settings.json`, `hardware.json` (each with a `.bak`), and `cache/`.
   Two reasons, both load-bearing:
   1. The repo is public.
