@@ -1266,12 +1266,12 @@ Guide (the Google Sheet tab).
      usable GameStop price exists, normal pricing applies. CIB and New keep their
      existing rules. This applies to Switch and Switch 2 games.
    - **Recent Nintendo-published Switch games:** Outside the in-stock loose rule, Nintendo-published Switch and
-     Switch 2 games released in the last 3 years are exactly **MSRP minus $5**, for both Loose and CIB.
-     For example, $59.99 MSRP means **$54.99**. This fixed price overrides market
-     prices, premiums, missing-manual deductions and rounding. The MSRP link
+     Switch 2 games released in the last 3 years use **MSRP minus $5, then normal shelf rounding**, for both Loose and CIB.
+     For example, $59.99 MSRP minus $5 rounds to **$55.00**. This basis overrides market
+     prices, premiums and missing-manual deductions. The MSRP link
      appears next to the market references. If the publisher, release date or matching
      manufacturer's MSRP cannot be confirmed (or listings disagree), confirm
-     them and type the exact price; do not substitute an Amazon seller's asking
+     them and enter MSRP minus $5; the tool rounds it normally. Do not substitute an Amazon seller's asking
      price for MSRP. Third-party games, older games and New copies retain their existing rules.
      Nintendo characters or console branding alone do not establish the publisher.
      Luigi’s Mansion 2 HD qualifies under this three-year window.
@@ -1308,7 +1308,7 @@ Guide (the Google Sheet tab).
 5. **Through $80, round to the nearest $5**, including cents; halfway ties
    round up. $14.95 → $15, $17 → $15, $22 → $20, $22.50 → $25,
    $27.99 → $30, and $52 → $50. This applies to all ordinary sources after
-   premiums/discounts. Toy steps and exact Nintendo MSRP pricing stay intact.
+   premiums/discounts. Toy steps stay intact; Nintendo MSRP prices use normal shelf rounding.
    **Amazon close to the highest sale:** for ordinary automatic game pricing,
    when the highest eligible sale is $80 or less and a matching usable Amazon
    offer is up to $2 lower, use Amazon if GameStop is no higher than that offer.

@@ -466,7 +466,7 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
     assert.ok(r.msrpCandidates.length>0);assert.ok(r.msrpCandidates.every(c=>c.asin===good.asin && c.msrp===5999));
     assert.ok(r.rejected.some(c=>c.asin===bad.asin));
     e.ctx.current={product:p,condition:'cib',amazon:r};
-    assert.equal(e.run('floorResult(current).r.price'),5499);
+    assert.equal(e.run('floorResult(current).r.price'),5500);
   });
   await test('catalog prefetch is bounded at two while matching keeps barcode order and every query', async () => {
     const good=candidate('B000000001'),bad=candidate('B000000001','Final Fight Guy');

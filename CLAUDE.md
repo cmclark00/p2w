@@ -810,7 +810,7 @@ The site's **only server-side code**. Everything else is static.
     persist with saved prices; rechecks use the same policy.
     **Recent Nintendo-published Switch fixed price:** Outside the in-stock loose
     rule, Nintendo-published Switch /
-    Switch 2 games released within the last 3 calendar years use exactly MSRP minus $5 for
+    Switch 2 games released within the last 3 calendar years use MSRP minus $5, then normal shelf rounding, for
     Loose/CIB. `floorRecentSwitch()` uses the selected edition's full product
     `release-date`; the anniversary boundary is inclusive. `floorSwitchMsrpBasis()`
     requires matching Nintendo publisher evidence and takes USD manufacturer `Summary.ListPrice` from Amazon's existing item-offers
@@ -829,10 +829,11 @@ The site's **only server-side code**. Everything else is static.
     (2024-06-27) qualifies under the general three-year rule, with no title exception.
     Missing/invalid/future dates, missing/conflicting MSRP, incomplete Amazon or
     sandbox data require review, never an invented amount. Renewed and mismatched
-    editions/platforms cannot supply MSRP. Exact pricing bypasses market floors,
-    premiums, manual deductions and rounding; $59.99 becomes $54.99. Dead Games
-    shelf holds still apply. Explicit staff prices remain possible and preserve
-    cents in this scope. Other games keep existing rules. MSRP/source are saved
+    editions/platforms cannot supply MSRP. This basis bypasses market floors,
+    premiums and manual deductions, then uses normal shelf rounding: nearest $5
+    through $80, existing higher-price tiers above that; $59.99 minus $5 becomes $55.
+    Dead Games shelf holds still apply. Explicit staff prices remain possible and
+    use normal shelf rounding in this scope too. Other games keep existing rules. MSRP/source are saved
     with the price. Automatic eBay search waits for this rule’s eligibility check and is skipped for qualifying games;
     source links and manual review remain available. No extra API requests or
     helper update are needed.
@@ -1389,7 +1390,7 @@ The site's **only server-side code**. Everything else is static.
     The under-$20 cutoff uses the unrounded price after percentage adjustments
     and applicable market floors; $20 and above remain unchanged. Amazon uses
     the same rounding before the subtraction. Named sports exceptions (Wii Sports, NFL/NBA
-    Street, NFL Blitz) retain normal treatment. Typed prices and exact MSRP
+    Street, NFL Blitz) retain normal treatment. Typed prices and Nintendo MSRP
     rules are unchanged; premiums apply before rounding and missing-manual
     deductions keep their existing order. CIB/New floors still compare final recommendations.
     **Nearby Amazon preference:** automatic ordinary games with a highest eligible
@@ -1404,7 +1405,7 @@ The site's **only server-side code**. Everything else is static.
     Amazon uses the same nearest-$5 rounding as other sources, including Renewed
     and standard-game fallbacks. GameStop and `referenceMin` use it too, so an
     unrounded reference cannot undo rounding. Toys retain their specific steps;
-    Nintendo exact MSRP pricing bypasses rounding. Manual deduction ordering,
+    Nintendo MSRP pricing uses normal shelf rounding after subtracting $5. Manual deduction ordering,
     game minimums and higher-price tiers remain unchanged.
     Above $80, amounts stay unrounded through the baseline and adjustments.
     When a nonzero premium/discount or CIB missing-manual rule applies,

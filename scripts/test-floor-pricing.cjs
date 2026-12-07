@@ -956,7 +956,7 @@ test('loose Switch GameStop rule requires matching in-stock evidence and confirm
     const third = invoke('floorResult',{...selected,amazon:{publisherCandidates:[{...publisher,title:`Pokemon Adventure ${system}`,publishers:['Ubisoft']}]}});
     assert.equal(third.r.price,3000,'Publisher metadata decides the discount before shelf rounding');
     assert.equal(third.b.switchDiscount,500); assert.equal(third.premium,null);
-    assert.equal(invoke('floorResult',{...selected,typed:2345}).r.price,2345);
+    assert.equal(invoke('floorResult',{...selected,typed:2345}).r.price,2500,'Typed Switch price uses normal shelf rounding');
     for (const [gs, firstPrice, thirdPrice] of [[999,1000,500],[3499,3500,3000],[3249,3000,2500],[3250,3500,3000],[7999,8000,7500],[8499,8000,8000],[9999,10000,9000]]) {
       const priced={...selected,product:{...selected.product,'gamestop-price':gs}};
       assert.equal(invoke('floorResult',priced).r.price,firstPrice,`First party ${gs}`);
@@ -987,10 +987,10 @@ test('loose Switch GameStop rule requires matching in-stock evidence and confirm
   const recent={...c,quickPricingEnabled:false,product:{...p,'release-date':new Date().toISOString().slice(0,10)},
     amazon:{publisherCandidates:[publisher],msrpCandidates:[{...publisher,msrp:5999,msrpSource:'amazon-list-price'}]}};
   assert.equal(invoke('floorResult',recent).r.price,3500,'Rounded in-stock rule takes priority over recent MSRP');
-  assert.equal(invoke('floorResult',{...recent,gamestopStock:{state:'out',title:publisher.title}}).r.price,5499,'Out of stock restores the normal MSRP rule');
+  assert.equal(invoke('floorResult',{...recent,gamestopStock:{state:'out',title:publisher.title}}).r.price,5500,'Out of stock restores the normal MSRP rule');
 });
 
-test('recent pre-owned Switch games keep exact MSRP minus $5 through all pricing adjustments', () => {
+test('recent pre-owned Switch games round MSRP minus $5 without additional pricing adjustments', () => {
   const release = new Date().toISOString().slice(0,10);
   const product = {...item, 'product-name':'Pokemon New Adventure', 'console-name':'Nintendo Switch', 'release-date':release, 'gamestop-price':12000};
   const candidate = {asin:'B000000001', title:'Pokemon New Adventure Nintendo Switch', platforms:['Nintendo Switch'], msrp:5999, msrpSource:'amazon-list-price'};
@@ -998,16 +998,19 @@ test('recent pre-owned Switch games keep exact MSRP minus $5 through all pricing
   const base = cur(product,{manualMissing:true,amazon:{found:true,publisherCandidates:[publisher],msrpCandidates:[candidate]},sales:{cib:[{title:'Pokemon New Adventure Complete',price:15000}]}});
   for (const platform of ['Nintendo Switch','Nintendo Switch 2']) {
     for (const condition of ['cib','loose']) {
-      for (const msrp of [5999,6999,7999,59999]) {
+      for (const [msrp, expected] of [[5999,5500],[6999,6500],[7999,7500],[8999,8000],[9999,9000],[59999,60000]]) {
         const c={...base,condition,product:{...product,'console-name':platform},amazon:{found:true,publisherCandidates:[{...publisher,title:`Pokemon New Adventure ${platform}`,platforms:[platform]}],msrpCandidates:[{...candidate,title:`Pokemon New Adventure ${platform}`,platforms:[platform],msrp}]}};
         const r=invoke('floorResult',c);
-        assert.equal(r.r.price,msrp-500);assert.equal(r.r.exact,true);assert.equal(r.premium,null);assert.equal(r.r.ded,0);
+        assert.equal(r.r.price,expected);assert.equal(r.r.beforeShelfRound,msrp-500);assert.equal(r.r.exact,undefined);assert.equal(r.premium,null);assert.equal(r.r.ded,0);
         assert.equal(r.b.from,'msrp');assert.equal(invoke('floorBasisInfo',r.b).msrp,msrp);
-        assert.match(invoke('floorMath',r.b,r.r),/exact price/);
+        assert.match(invoke('floorMath',r.b,r.r),/shelf rounding/);
       }
     }
   }
-  assert.equal(invoke('floorResult',{...base,typed:5499}).r.price,5499,'Explicit staff price preserves cents');
+  assert.equal(invoke('floorResult',{...base,typed:5499}).r.price,5500,'Explicit staff price uses normal shelf rounding');
+  const conflict={...base,amazon:{...base.amazon,msrpCandidates:[candidate,{...candidate,asin:'B000000002',msrp:6999}]}};
+  assert.equal(invoke('floorResult',conflict).r,null,'Conflicting MSRP still requires a confirmed value');
+  assert.equal(invoke('floorResult',{...conflict,typed:5499}).r.price,5500,'Manual resolution of an MSRP conflict rounds normally');
   for (const amazon of [null,{found:false},{error:'offline'},{...base.amazon,incomplete:true},{...base.amazon,loading:true},
     {found:true,lowest:5999,msrp:5999},
     {found:true,msrpCandidates:[{...candidate,title:'Pokemon New Adventure Deluxe Edition Nintendo Switch'}]},
@@ -1018,7 +1021,7 @@ test('recent pre-owned Switch games keep exact MSRP minus $5 through all pricing
     {found:true,msrpCandidates:[{...candidate,msrpSource:'seller-price'}]}]) {
     const r=invoke('floorResult',{...base,amazon:amazon ? {publisherCandidates:[publisher],...amazon} : amazon});assert.equal(r.r,null,JSON.stringify(amazon));assert.ok(r.b.need||r.b.waiting);
   }
-  assert.equal(invoke('floorResult',{...base,amazon:{...base.amazon,msrpCandidates:[candidate,{...candidate,asin:'B000000002'}]}}).r.price,5499);
+  assert.equal(invoke('floorResult',{...base,amazon:{...base.amazon,msrpCandidates:[candidate,{...candidate,asin:'B000000002'}]}}).r.price,5500);
   assert.equal(invoke('floorEstimate',{...base,amazon:{loading:true}}),null);
   assert.equal(invoke('floorResult',{...base,amazon:{found:false,standard:base.amazon}}).r,null,'Standard edition MSRP cannot replace edition MSRP');
   assert.equal(invoke('floorResult',{...base,product:{...product,'release-date':''}}).r,null);
@@ -1032,7 +1035,7 @@ test('recent pre-owned Switch games keep exact MSRP minus $5 through all pricing
   const luigiMsrp={...candidate,title:luigiPublisher.title};
   const realNow=Date.now;
   try { Date.now=()=>Date.parse('2026-10-27T12:00:00Z');
-    assert.equal(invoke('floorResult',cur(luigi,{amazon:{found:true,publisherCandidates:[luigiPublisher],msrpCandidates:[luigiMsrp]}})).r.price,5499,'Luigi qualifies without a title-specific exception');
+    assert.equal(invoke('floorResult',cur(luigi,{amazon:{found:true,publisherCandidates:[luigiPublisher],msrpCandidates:[luigiMsrp]}})).r.price,5500,'Luigi qualifies without a title-specific exception');
   } finally { Date.now=realNow; }
   for(const publishers of [[],['Unknown'],['Nintendo Switch'],['Nintendo','Ubisoft']]) {
     assert.equal(invoke('floorResult',{...base,amazon:{...base.amazon,publisherCandidates:[{...publisher,publishers}]}}).r,null,'Unknown/conflicting publisher requires review');

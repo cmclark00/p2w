@@ -214,11 +214,11 @@ function engine(request) {
   assert.match(switchLoad.element('#floorPricer').innerHTML,/Checking MSRP/);
   assert.match(switchLoad.element('#floorPricer').innerHTML,/data-floor-act="add" disabled/);
   switchLoad.run(`floorCur.amazon={found:true,publisherCandidates:[{asin:'B000000001',title:'Example Adventure Nintendo Switch',platforms:['Nintendo Switch'],publishers:['Nintendo'],publisherSource:'amazon-manufacturer'}],msrpCandidates:[{asin:'B000000001',title:'Example Adventure Nintendo Switch',platforms:['Nintendo Switch'],msrp:5999,msrpSource:'amazon-list-price'}]};renderFloorPricer();`);
-  assert.match(switchLoad.element('#floorPricer').innerHTML,/\$54.99/);
+  assert.match(switchLoad.element('#floorPricer').innerHTML,/shelf rounding: \$55\.00/);
   assert.match(switchLoad.element('#floorPricer').innerHTML,/MSRP <strong>\$59.99<\/strong>/);
   assert.match(switchLoad.element('#floorPricer').innerHTML,/data-floor-act="add">/);
   assert.equal(switchLoad.run('floorCur.directEbay'),undefined,'No automatic eBay tab work for fixed MSRP');
-  console.log('PASS Switch release-date enrichment, exact MSRP UI and no unrelated sale checks');
+  console.log('PASS Switch release-date enrichment, rounded MSRP UI and no unrelated sale checks');
   switchLoad.run(`floorCur={product:{id:'12','product-name':'Example Adventure','console-name':'Nintendo Switch',
       'release-date':'2017-03-03','gamestop-price':3499,'loose-price':999,upc:'123456789012'},
     condition:'loose',quickPricingEnabled:true,sales:{loose:[]},gamestopStock:{state:'loading'}};
