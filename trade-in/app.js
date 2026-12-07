@@ -8050,6 +8050,24 @@ function wireEvents() {
   $('#tokenSave').addEventListener('click', saveToken);
   $('#amzSave').addEventListener('click', saveAmazonKeys);
   $('#floorAiSave').addEventListener('click', () => configureFloorAi(false));
+  $('#floorAiKeyFile').addEventListener('change', async (event) => {
+    const input = event.target, file = input.files[0];
+    if (!file) return;
+    const field = $('#floorAiKey'), status = $('#floorAiStatus');
+    field.value = '';
+    try {
+      if (file.size > 65536) throw new Error();
+      const contents = await file.text();
+      const match = contents.match(/^[ \t]*(?:export[ \t]+)?OPENAI_API_KEY[ \t]*=[ \t]*(['"]?)(sk-[A-Za-z0-9_-]{20,500})\1[ \t]*(?:#.*)?\r?$/m);
+      if (!match) throw new Error();
+      field.value = match[2];
+      status.textContent = 'Key loaded. Select Enable AI pricing to save it.';
+    } catch {
+      status.textContent = 'Could not read OPENAI_API_KEY from this file.';
+    } finally {
+      input.value = '';
+    }
+  });
   $('#floorAiOff').addEventListener('click', () => configureFloorAi(true));
   $('#amzTest').addEventListener('click', testAmazonKeys);
   $('#amzClear').addEventListener('click', clearAmazonKeys);
