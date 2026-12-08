@@ -581,7 +581,21 @@ function amazon_candidate(array $item): array {
       if (is_string($a['value'] ?? null)) $regionDetails[] = cut_text(strip_tags($a['value']), 4000);
     }
   }
+  $photos = [];
+  foreach (($item['images'] ?? []) as $group) {
+    if (($group['marketplaceId'] ?? '') !== AMZ_MARKETPLACE) continue;
+    foreach (($group['images'] ?? []) as $image) {
+      $variant = $image['variant'] ?? '';
+      $link = $image['link'] ?? '';
+      if (!preg_match('/^(MAIN|PT\d{2})$/D', $variant) || !is_string($link)
+          || !preg_match('~^https://(?:m\.media-amazon\.com|images(?:-na)?\.ssl-images-amazon\.com)/images/I/[A-Za-z0-9_.,%+\-]+\.(?:jpg|jpeg|png|webp)$~iD', $link)) continue;
+      if (!isset($photos[$variant]) || ($image['width'] ?? 0) > $photos[$variant]['width'])
+        $photos[$variant] = ['url'=>$link, 'width'=>(int)($image['width'] ?? 0)];
+    }
+  }
+  ksort($photos);
   return ['asin' => $asin, 'title' => cut_text((string)($summary['itemName'] ?? ''), 512),
+    'photos' => array_slice(array_values(array_unique(array_column($photos, 'url'))), 0, 2),
     'regionDetails' => array_values(array_unique($regionDetails)),
     'barcodes' => array_values(array_unique($barcodes)),
     'publishers' => $publishers, 'publisherSource' => $publisherSource,
@@ -619,7 +633,7 @@ function amazon_catalog_items(array $keys, string $upc = '', string $q = '', str
   if ($asin === '' && $upc === '' && (strlen(trim($q)) < 2 || strlen($q) > 240)) fail(400, 'Pass a title/platform search (2–240 characters).');
   if ($upc !== '' && !preg_match('/^\d{8,14}$/', $upc)) fail(400, 'Pass a valid UPC.');
   if ($upc !== '' && $q !== '') fail(400, 'Search by UPC or title, not both.');
-  $query = ['marketplaceIds' => AMZ_MARKETPLACE, 'includedData' => 'summaries,attributes,identifiers'];
+  $query = ['marketplaceIds' => AMZ_MARKETPLACE, 'includedData' => 'summaries,attributes,identifiers,images'];
   $path = '/catalog/2022-04-01/items';
   if ($asin !== '') $path .= '/' . rawurlencode($asin);
   else {
@@ -648,7 +662,7 @@ function amazon_catalog_items(array $keys, string $upc = '', string $q = '', str
     // identity in offer checks instead of fetching the same ASIN metadata again.
     foreach ($candidates as $candidate) {
       $identityFile = amazon_cache_file($keys, 'catalog-v3', ['/catalog/2022-04-01/items/' . $candidate['asin'],
-        ['marketplaceIds' => AMZ_MARKETPLACE, 'includedData' => 'summaries,attributes,identifiers']]);
+        ['marketplaceIds' => AMZ_MARKETPLACE, 'includedData' => 'summaries,attributes,identifiers,images']]);
       @file_put_contents($identityFile, json_encode(['status' => 'success', 'candidates' => [$candidate], 'more' => false, 'nextToken' => '']), LOCK_EX);
     }
     return $out;
@@ -1275,10 +1289,12 @@ switch ("$method $route") {
     respond(200, ['enabled' => floor_ai_enabled($cfg), 'keySaved' => !empty($cfg['floorAiKey'])]);
 
   case 'POST floor/ai-price':
+  case 'POST floor/ai-amazon':
   case 'POST floor/ai-sale':
     require_role('staff');
     if (!floor_ai_enabled(config())) fail(409, 'AI pricing is off.');
     require_once __DIR__ . '/floor-ai.php';
+    if ($route === 'floor/ai-amazon') floor_ai_amazon(json_body(), (string)(config()['floorAiKey'] ?? ''));
     if ($route === 'floor/ai-sale') floor_ai_sale(json_body(), (string)(config()['floorAiKey'] ?? ''));
     floor_ai_price(json_body(), (string)(config()['floorAiKey'] ?? ''));
     break;

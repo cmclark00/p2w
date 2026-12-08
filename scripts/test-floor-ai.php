@@ -31,8 +31,14 @@ function http_send($method, $url, $headers, $body): array {
   return [200,json_encode(['status'=>'completed','output'=>[['content'=>[['type'=>'output_text',
     'text'=>json_encode($GLOBALS['answer'])]]]]])];
 }
-function review_fixture(array $input, int $expectedStatus = 200): array {
-  try { floor_ai_sale($input, 'fixture'); }
+function amazon_keys(): array { return ['fixture'=>true]; }
+function amazon_catalog_items($keys, $upc, $query, $asin): array {
+  return ['candidates'=>[['asin'=>$asin, 'title'=>'Madden NFL 27', 'platforms'=>['PlayStation 5'],
+    'regionDetails'=>['Includes the physical game.'], 'photos'=>$GLOBALS['amazonPhotos']]]];
+}
+function cut_text(string $s, int $n): string { return substr($s, 0, $n); }
+function review_fixture(array $input, int $expectedStatus = 200, string $review = 'floor_ai_sale'): array {
+  try { $review($input, 'fixture'); }
   catch (RuntimeException $e) {
     if ($e->getCode() !== $expectedStatus) throw $e;
     return json_decode($e->getMessage(), true) ?: [];
@@ -67,6 +73,18 @@ try {
     $input['photos'] = [$bad];
     review_fixture($input,400);
   }
+  $amazonPhotos = ['https://m.media-amazon.com/images/I/cover.jpg'];
+  $catalogInput = ['game'=>'Madden NFL 27','platform'=>'PlayStation 5','asin'=>'B000000027'];
+  $answer = ['decision'=>'mismatch','source'=>'image','evidence'=>'Cover reads Madden NFL 26'];
+  $decision = review_fixture($catalogInput, 200, 'floor_ai_amazon');
+  $content = end($sent)['input'][0]['content'];
+  if ($decision !== $answer || $content[1]['image_url'] !== $amazonPhotos[0]
+      || !str_contains($content[0]['text'], 'Includes the physical game.')) throw new RuntimeException('Missing Amazon cover or description');
+  $amazonPhotos = [];
+  if (review_fixture($catalogInput, 200, 'floor_ai_amazon')['decision'] !== 'unclear') throw new RuntimeException('Accepted unseen Amazon cover');
+  $catalogInput['asin'] = 'B000000028';
+  $answer = ['decision'=>'mismatch','source'=>'description','evidence'=>'Digital code only'];
+  if (review_fixture($catalogInput, 200, 'floor_ai_amazon')['decision'] !== 'unclear') throw new RuntimeException('Accepted invented Amazon description');
 } finally {
   foreach (glob($fixtureDir . '/cache/*') ?: [] as $file) unlink($file);
   if (is_dir($fixtureDir . '/cache')) rmdir($fixtureDir . '/cache');

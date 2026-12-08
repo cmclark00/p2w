@@ -872,6 +872,12 @@ choose the price and apply premiums and rounding. If the AI check times out,
 the tool uses the store rules with the available evidence and flags the result
 for review. A confirmed GameStop or MSRP rule can supply the price directly.
 
+With AI pricing on, Amazon match details show the evidence for the selected
+game and any listings excluded by AI. The check uses Amazon's catalog title,
+platform, product description and up to two catalog photos. If the cover
+clearly shows a different game year or console, the tool checks other matching
+offers. Missing or inconclusive artwork leaves the usual catalog checks in place.
+
 With Market Helper **1.1.14 or newer**, a full eBay check also compares up to
 three original listing photos with the item being priced. A clearly different
 game, edition or bundle appears among the exclusions with a photo note. Stock

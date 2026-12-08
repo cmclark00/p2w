@@ -51,11 +51,19 @@ try {
         ['marketplaceId'=>'OTHER','identifiers'=>[['identifierType'=>'EAN','identifier'=>'3333333333333']]]];
     $barcodeCandidate = amazon_candidate($barcodeItem);
     $regionItem = $item;
+    $regionItem['images'] = [
+      ['marketplaceId'=>'OTHER','images'=>[['variant'=>'MAIN','link'=>'https://m.media-amazon.com/images/I/import.jpg']]],
+      ['marketplaceId'=>AMZ_MARKETPLACE,'images'=>[
+        ['variant'=>'MAIN','link'=>'https://m.media-amazon.com/images/I/small.jpg','width'=>100],
+        ['variant'=>'MAIN','link'=>'https://m.media-amazon.com/images/I/cover.jpg','width'=>800],
+        ['variant'=>'PT01','link'=>'https://m.media-amazon.com/images/I/back.jpg','width'=>500],
+        ['variant'=>'PT02','link'=>'https://other.example/image.jpg','width'=>800]]]];
     $regionItem['attributes']['product_description'] = [
         ['value'=>'<p>Japanese Format (NTSC-J)</p>','marketplace_id'=>AMZ_MARKETPLACE],
         ['value'=>'PAL version','marketplace_id'=>'OTHER']];
     $regionItem['attributes']['country_of_origin'] = [['value'=>'Japan']];
     $regionCandidate = amazon_candidate($regionItem);
+    check($regionCandidate['photos'] === ['https://m.media-amazon.com/images/I/cover.jpg','https://m.media-amazon.com/images/I/back.jpg'], 'Keep two distinct full-size US catalog images');
     check($regionCandidate['regionDetails'] === ['Japanese Format (NTSC-J)'], 'Preserve US catalog description without other marketplace or manufacturing-country contamination');
     check(amazon_offer_output($regionCandidate, 'New', [])['regionDetails'] === $regionCandidate['regionDetails'], 'Offers retain region evidence for revalidation');
     check($barcodeCandidate['barcodes'] === ['5055277023776','05055277023776'], 'Keep valid marketplace product identifiers only');
@@ -73,7 +81,7 @@ try {
     amazon_catalog_items(amazon_keys(), '123456789012'); check(count($calls) === 1, 'Catalog cache');
     amazon_catalog_items(amazon_keys(), '', 'Final Fight Super Nintendo');
     check($calls[1][1]['keywords'] === 'Final Fight Super Nintendo' && !isset($calls[1][1]['identifiers']), 'Keyword fallback query');
-    check($calls[1][1]['pageSize'] === 20 && $calls[1][1]['includedData'] === 'summaries,attributes,identifiers', 'Bounded catalog evidence');
+    check($calls[1][1]['pageSize'] === 20 && $calls[1][1]['includedData'] === 'summaries,attributes,identifiers,images', 'Bounded catalog evidence including images');
     amazon_catalog_items(amazon_keys(), '', 'Final Fight Super Nintendo', '', 'more');
     check($calls[2][1]['pageToken'] === 'more' && $calls[2][1]['pageSize'] === 20, 'Forward next token without changing page size');
     $pageCalls = count($calls);

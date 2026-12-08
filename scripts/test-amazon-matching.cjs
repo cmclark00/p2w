@@ -23,6 +23,33 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Madden checks each eligible Amazon ASIN once and falls back after a conflicting cover', async () => {
+    const p = {id:'27','product-name':'Madden NFL 27','console-name':'Playstation 5','cib-price':3000};
+    const wrong = candidate('B000000026','Madden NFL 27',['PlayStation 5']);
+    const right = candidate('B000000027','EA Sports Madden NFL 27',['PlayStation 5']);
+    const reviews = [];
+    const e = engine(async (route, params) => {
+      if (route === 'amazon/catalog') return { candidates:[wrong, right,
+        candidate('B000000025','EA Sports Madden NFL 25',['PlayStation 5']),
+        candidate('B000000029','EA Sports Madden NFL 27',['Nintendo Switch 2'])] };
+      if (route === 'floor/ai-amazon') {
+        reviews.push(params.asin);
+        return params.asin === wrong.asin ? {decision:'mismatch', source:'image', evidence:'Cover reads Madden NFL 26'}
+          : {decision:'match', source:'description', evidence:'Madden NFL 27'};
+      }
+      return params.asin === wrong.asin ? offer(wrong, 999) : offer(right, 3499);
+    });
+    e.run('floorAiSet = true');
+    const result = await e.fetch(p, 'cib');
+    assert.equal(result.asin, right.asin);
+    assert.equal(result.references.used.asin, right.asin);
+    assert.equal(result.references.new.asin, right.asin);
+    assert.deepEqual(reviews.sort(), [wrong.asin, right.asin]);
+    assert.match(result.matchNotes.join(' '), /Cover reads Madden NFL 26/);
+    e.run('floorAiSet = false');
+    assert.equal((await e.fetch(p, 'cib')).asin, wrong.asin, 'Off uses ordinary matching even after an AI-enabled scan');
+    assert.equal(reviews.length, 2);
+  });
   await test('Mario Party 9 Japanese catalog and saved offers cannot price the US game', async () => {
     const p={'product-name':'Mario Party 9','console-name':'Wii',upc:'045496902810','cib-price':4531};
     const jp={...candidate('B00554EV56','Mario Party 9',['Nintendo Wii']),barcodes:[p.upc]};
