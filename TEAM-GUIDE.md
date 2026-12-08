@@ -861,22 +861,23 @@ Turning it off keeps the saved key. For first-time setup, open **OpenAI project 
 save the key, then turn the switch on.
 Use the organization linked to the shop's Pro credit benefit. OpenAI can use
 paid billing after free credits run out if the organization has paid billing.
-For games with market evidence, staff can add the automatic store price
-immediately. **AI checked listing titles** means GPT-6.2 Sol reviewed leading
-listings in the background. It also rechecks high-priced sales excluded for
+Stay on the scanned game while **Researching** is displayed. When the shelf
+price appears and **Add to list** becomes available, use that number and scan
+the next game. **AI checked listing titles** means GPT-6.2 Sol reviewed leading
+listings. It also rechecks high-priced sales excluded for
 ambiguous title or edition wording. A clear title match puts the sale back
 through the usual condition, verification and price checks. Review notes quote
 the title evidence when a recovered sale drives the price. The store rules
-choose the price and apply premiums and rounding. Adding the item saves the
-price displayed at that moment.
+choose the price and apply premiums and rounding. If the AI check times out,
+the tool uses the store rules with the available evidence and flags the result
+for review. A confirmed GameStop or MSRP rule can supply the price directly.
 
 1. Type a **session name** (like "PS2 wall, Oct 1") and your name.
 2. Scan or search a game and click it. Pick **Loose / CIB / New**, and
    tick **Manual missing** for a CIB game without its manual.
    Each scan or selected search result opens that game and starts its checks
-   immediately. Research follows the current game; there is no scan queue or
-   automatic replay of earlier scans after reloading. A helper is still needed
-   for fresh eBay checks. Use **Save session** to keep items you added to the list.
+   immediately. The connected Market Helper checks current eBay listings.
+   Use **Save session** to keep items you added to the list.
    Ordinary games with a **PriceCharting value below $20 in that condition**
    show a **Quick price** from the **highest matching PriceCharting sale** for
    that condition, with normal rounding and deductions. The tool reads one

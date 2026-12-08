@@ -7007,6 +7007,7 @@ function floorAiTitleMatch(cur, sale, quick, reason) {
 }
 function runFloorAi(cur) {
   if (!floorAiGame(cur)) return;
+  if (floorSwitchGsBasis(cur)?.basis > 0 || floorSwitchMsrpBasis(cur)?.basis > 0) return;
   const quick = floorQuickPricing(cur);
   if (quick ? !cur.quickSales || cur.quickSales.loading : !cur.sales && !cur.salesError) return;
   const reviews = cur.aiReviews ||= {};
@@ -7044,7 +7045,7 @@ function runFloorAi(cur) {
   const evidence = { game: cur.product['product-name'], platform: cur.product['console-name'], condition: cur.condition, listings };
   state.calls++;
   state.pending = true;
-  return api('floor/ai-price', { method: 'POST', body: evidence }).then(answer => {
+  return api('floor/ai-price', { method: 'POST', body: evidence, signal: AbortSignal.timeout(25000) }).then(answer => {
     if (!Array.isArray(answer?.excluded)) throw new Error('Invalid listing review');
     if (typeof answer.model === 'string') state.model = answer.model;
     for (const { index, reason, quote } of answer.excluded) {
@@ -7072,27 +7073,13 @@ function floorAiBasis(cur, b) {
   if (state?.failed) checks.push('AI listing check unavailable. Store pricing rules applied.');
   if (state?.checked.size) checks.push(`${state.model || 'AI'} checked ${state.checked.size} listing titles. Store pricing rules selected the price.`);
   if (b.sale?.aiTitleMatch) checks.push(`AI recovered a comparable originally excluded by title: "${b.sale.title}". Matching evidence: "${b.sale.aiTitleMatch}".`);
-  if (b.need && !b.waiting) return { ...b, need: null, checks: [...checks, b.need] };
-  // Keep the register usable while sources load. Use the ordinary rules on available
-  // evidence first. The condition average is only a provisional last resort.
-  if (b.waiting && !quick && !b.basis) {
-    const available = { ...cur, fullLoading: false, salesLoading: false, sales: cur.sales || {},
-      directEbay: cur.directEbay && { ...cur.directEbay, loading: false },
-      amazon: cur.amazon && !cur.amazon.loading ? cur.amazon : { found: false },
-      product: cur.gamestopStock?.state === 'loading' ? { ...cur.product, 'gamestop-price': 0 } : cur.product,
-      gamestopStock: cur.gamestopStock?.state === 'loading' ? { state: 'unknown' } : cur.gamestopStock };
-    const availableBasis = floorBasis(available);
-    if (availableBasis.basis > 0) {
-      b = availableBasis;
-      checks.push('Provisional store price while marketplace checks finish.');
-    }
+  const fixed = b.basis > 0 && (b.from === 'msrp' || b.from === 'switchgs');
+  const aiChecking = !fixed && !!state?.pending;
+  if (b.waiting || b.ebayChecking || aiChecking || (!fixed && !quick && cur.targetedEbay?.running)) {
+    return { ...b, waiting: true, basis: null, aiChecking, checks };
   }
-  const provisional = !(b.basis > 0);
-  const basis = provisional ? Number(cur.product[PC_FIELDS.market[cur.condition]]) : b.basis;
-  if (!(basis > 0)) return { ...b, checks, need: null };
-  if (provisional || b.need) checks.push('Provisional condition average for owner review.');
-  return { ...b, basis, from: provisional ? 'pricecharting' : b.from, need: null, waiting: false, ebayChecking: false,
-    checks: [...new Set([...b.checks, ...checks])], aiReviewed: !!state?.checked.size };
+  if (b.need) return { ...b, ownerReview: true, checks: [...checks, b.need] };
+  return { ...b, checks, aiReviewed: !!state?.checked.size, aiUnavailable: !!state?.failed };
 }
 
 function floorConditionResult(cur) {
@@ -7294,7 +7281,8 @@ function renderFloorPricer() {
   const tier = floorTier(p['console-name']);
   const links = floorLinks(p, cur.condition);
   const { b, r: result, shitbox, premium, hw, toy, toyGroup } = floorResult(cur);
-  const estimate = b.waiting && !quick ? floorEstimate(cur) : null;
+  const researching = b.waiting && floorAiGame(cur);
+  const estimate = b.waiting && !researching && !quick ? floorEstimate(cur) : null;
   const rhythm = rhythmKind(p['product-name']);
   const belowGs = !quick && !toy && b.from === 'typed' && result && floorGsFor(cur) && result.price < floorGsFor(cur);
   const conditions = Object.entries(GAME_CONDITIONS).filter(([c]) => !toy || c !== 'cib');
@@ -7312,7 +7300,7 @@ function renderFloorPricer() {
   else if (!sales.length) salesHtml = `<p class="muted">No recent ${esc(GAME_CONDITIONS[cur.condition])} sales in the checked sources.</p>`;
   else salesHtml = floorSalesHtml(cur, sales, b);
 
-  const showTyped = !!b.need || cur.typed != null;
+  const showTyped = (!!b.need && !b.ownerReview) || cur.typed != null;
   const reviewNotes = [...new Set(b.checks)];
   const excluded = quick ? 0 : sales.filter((s) => s.mismatch && !s.unrelatedSuggestion).length + (cur.amazon?.rejected?.length || 0);
   const outliers = sales.filter((s) => s.outlier).length;
@@ -7330,7 +7318,7 @@ function renderFloorPricer() {
         ${cur.condition === 'cib' && !hw ? `<label class="check floor-pinned-manual"><input type="checkbox" data-floor-field="manual"${cur.manualMissing ? ' checked' : ''}> Manual missing</label>` : ''}
       </div>
       <div class="floor-price${showTyped ? ' is-editing' : ''}">
-        <div class="floor-price-value"><span class="eyebrow">${quick ? b.waiting ? 'Checking PriceCharting' : b.quickFallback ? 'PriceCharting fallback' : 'Quick price' : b.ebayChecking ? 'Checking sales' : estimate ? 'Estimate' : b.ebayReview || b.cibReview ? 'Needs review' : 'Shelf price'}</span><strong>${result || estimate ? money((result || estimate).price) : '—'}</strong></div>
+        <div class="floor-price-value"><span class="eyebrow">${researching ? 'Researching' : b.ownerReview ? 'Owner review' : quick ? b.waiting ? 'Checking PriceCharting' : b.quickFallback ? 'PriceCharting fallback' : 'Quick price' : b.ebayChecking ? 'Checking sales' : estimate ? 'Estimate' : b.ebayReview || b.cibReview ? 'Needs review' : 'Shelf price'}</span><strong>${result || estimate ? money((result || estimate).price) : '—'}</strong></div>
         <div class="floor-price-edit">
           <label class="floor-typed"${showTyped ? '' : ' hidden'}><span>Your price</span>
             <span class="money-input"><span>$</span><input type="text" inputmode="decimal" autocomplete="off" data-floor-field="typed" value="${esc(plain(cur.typed))}" placeholder="0.00"></span>
@@ -7354,11 +7342,12 @@ function renderFloorPricer() {
     <div class="floor-price-context">
         ${deadGameNotice(p['product-name'], p['console-name'])}
         ${result ? `<div class="floor-math muted">${esc(floorMath(b, result))}</div>` : ''}
-        ${b.waiting ? `<p class="muted small-print"><span class="spinner"></span>${estimate ? 'Estimate may change · ' : ''}${b.cibWaiting ? 'Checking CIB comparison…' : cur.fullLoading ? 'Checking product…' : b.from === 'msrp' ? 'Checking MSRP…' : !cur.sales && !cur.salesError ? 'Checking sold prices…' : cur.salesLoading ? 'Checking related editions…' : floorGs(cur.product) && cur.gamestopStock?.state === 'loading' ? 'Checking GameStop stock…' : cur.directEbay?.loading ? 'Searching eBay sold listings…' : 'Checking Amazon…'}</p>` : ''}
-        ${b.need ? `<p class="floor-need">${esc(b.need)}</p>` : ''}
+        ${b.waiting ? `<p class="muted small-print"><span class="spinner"></span>${estimate ? 'Estimate may change · ' : ''}${b.cibWaiting ? 'Checking CIB comparison…' : b.aiChecking ? 'Checking listing titles…' : b.ebayChecking || cur.targetedEbay?.running ? 'Checking eBay sales…' : cur.fullLoading ? 'Checking product…' : b.from === 'msrp' ? 'Checking MSRP…' : !cur.sales && !cur.salesError ? 'Checking sold prices…' : cur.salesLoading ? 'Checking related editions…' : floorGs(cur.product) && cur.gamestopStock?.state === 'loading' ? 'Checking GameStop stock…' : cur.directEbay?.loading ? 'Searching eBay sold listings…' : 'Checking Amazon…'}</p>` : ''}
+        ${b.need ? `<p class="floor-need">${b.ownerReview ? 'Set aside for owner review. See review notes.' : esc(b.need)}</p>` : ''}
         ${b.cibReview ? '<p class="muted small-print">CIB comparison needs review · see review notes.</p>' : ''}
         <div class="floor-review-summary">
           ${b.aiReviewed ? '<span class="badge info">AI checked listing titles</span>' : ''}
+          ${b.aiUnavailable ? '<span class="badge warn">AI unavailable · store rules used</span>' : ''}
           ${b.msrpReview ? '<span class="badge info">Automatic price · MSRP review later</span>' : ''}
           ${b.ebayReview ? `<span class="badge warn">Price needs review · ${b.multiSoldReview ? 'eBay multi-quantity price' : b.searchReview ? esc(floorSearchReviewWarnings(cur).map(w => w.label).join(' · ')) : 'eBay sale unverified'}</span>` : ''}
           ${b.renewedReference ? '<span class="badge info">Renewed reference</span>' : ''}

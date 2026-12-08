@@ -12,7 +12,7 @@ const element = (selector) => {
     listeners: {}, addEventListener(type, handler) { this.listeners[type] = handler; }, focus() {}, scrollIntoView() {} });
   return elements.get(selector);
 };
-const context = vm.createContext({ console, Date, URL, setTimeout, clearTimeout, crypto: require('node:crypto').webcrypto,
+const context = vm.createContext({ console, Date, URL, AbortSignal, setTimeout, clearTimeout, crypto: require('node:crypto').webcrypto,
   window: { addEventListener() {} },
   localStorage: { getItem: () => null, setItem: () => {} },
   document: { querySelector: element, listeners: [], addEventListener(type, handler) { this.listeners.push({ type, handler }); } },
@@ -30,7 +30,7 @@ let checks = 0;
   const original = run('settings.floorPremiums');
   run("settings.floorPremiums = [{phrase:'Example RPG',pct:25}]");
   try {
-    assert.equal(invoke('floorResult', cur).r.price, 2500, 'immediate average gets the specific premium and shelf rounding');
+    assert.equal(invoke('floorResult', cur).r, null, 'the condition average cannot become a label while sales are loading');
     cur.salesLoading = false;
     cur.sales.cib = [{title:'Example RPG PS1 CIB',price:3999}];
     assert.equal(invoke('floorResult', cur).b.from, 'sale');
@@ -3660,7 +3660,9 @@ async function testAiListingReview() {
   run('floorAiSet = true; const savedApi = api; api = reviewApi');
   try {
     assert.equal(run('floorResult(aiItem).r.price'), regular.r.price);
-    await run('runFloorAi(aiItem)');
+    const fullReview = run('runFloorAi(aiItem)');
+    assert.equal(run('floorResult(aiItem).r'), null, 'hold the shelf price until title decisions arrive');
+    await fullReview;
     assert.equal(run('floorSales(aiItem)[0].odd'), true);
     assert.match(run('floorSales(aiItem)[0].mismatch'), /Sweet Tooth diecast/);
     assert.equal(run('floorResult(aiItem).b.from'), 'amazon');
@@ -3688,10 +3690,26 @@ async function testAiListingReview() {
     assert.equal(run('floorSales(aiItem).find(s => s.price === 5270).odd'), false, 'replacement title cannot inherit the rejection');
     item.product['cib-price'] = 1000;
     item.quickSales = {sales:{cib:[{title:'Twisted Metal 4 PS1 CIB',price:1599}, {title:'TM4 PS1 CIB',price:2199}]}};
-    assert.equal(run('floorResult(aiItem).r.price'), 1500, 'staff can add the ordinary quick price during review');
-    await run('runFloorAi(aiItem)');
+    const quickReview = run('runFloorAi(aiItem)');
+    assert.equal(run('floorResult(aiItem).r'), null, 'the quick price also waits for the review');
+    await quickReview;
     assert.equal(run('floorResult(aiItem).b.from'), 'pcsale');
     assert.equal(run('floorResult(aiItem).r.price'), 2000, 'restored quick sale uses ordinary store rounding');
+    item.product['cib-price'] = 2373;
+    item.sales.cib = [{title:'Twisted Metal 4 PS1 PlayStation 1 + Reg Card Complete - 1 Year Warranty EX Cond',
+      price:6995,url:'https://www.ebay.com/itm/123456789002'}];
+    item.targetedEbay = {running:true};
+    item.ebayChecks = {results:{'123456789002':{state:'pending'}}};
+    assert.equal(run('floorResult(aiItem).r'), null, 'the original sale check can still change the price');
+    item.ebayChecks.results['123456789002'] = {state:'multi-sold', soldCount:2};
+    item.targetedEbay.running = false;
+    assert.equal(run('floorResult(aiItem).b.multiSoldReview'), true);
+    assert.equal(run('floorResult(aiItem).r.price'), 7000, 'the matched $69.95 sale rounds to $70');
+    delete item.aiReviews;
+    run("api = async () => { throw new Error('AI timed out'); }");
+    await run('runFloorAi(aiItem)');
+    assert.equal(run('floorResult(aiItem).b.aiUnavailable'), true);
+    assert.equal(run('floorResult(aiItem).r.price'), 7000, 'a failed title check releases the rule-based price');
   } finally {
     run('api = savedApi; floorAiSet = false');
   }

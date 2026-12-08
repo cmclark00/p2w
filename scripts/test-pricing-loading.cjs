@@ -8,7 +8,7 @@ const tick = () => new Promise(setImmediate);
 function engine(request) {
   const elements = new Map();
   const element = s => { if (!elements.has(s)) elements.set(s, { innerHTML: '', addEventListener() {} }); return elements.get(s); };
-  const ctx = vm.createContext({ console, Date, URL, URLSearchParams, setTimeout, clearTimeout, product, sale,
+  const ctx = vm.createContext({ console, Date, URL, URLSearchParams, AbortSignal, setTimeout, clearTimeout, product, sale,
     fetch: async url => { const q = new URL(url, 'https://example.test/').searchParams; const route = q.get('route'); q.delete('route');
       const data = await request(route, Object.fromEntries(q)); return { ok: true, status: 200, json: async () => data }; },
     localStorage: { getItem: () => null, setItem() {} }, document: { querySelector: element, addEventListener() {} } });
@@ -17,6 +17,23 @@ function engine(request) {
   return { ctx, element, run: js => vm.runInContext(js, ctx) };
 }
 (async () => {
+  const titles = deferred();
+  const register = engine(route => {
+    if (route === 'pc/sales') return {sales:{loose:[], cib:[sale], new:[]}};
+    assert.equal(route, 'floor/ai-price');
+    return titles.promise;
+  });
+  register.run(`floorAiSet=true; closeFloorResults=()=>{}; pickFloorGame({...product,'cib-price':1099});`);
+  await tick();
+  const card = register.element('#floorPricer');
+  assert.match(card.innerHTML, /Researching<\/span><strong>—/);
+  assert.match(card.innerHTML, /data-floor-act="add" disabled/);
+  assert.equal(register.run('addFloorItem();floor.items.length'), 0);
+  titles.resolve({excluded:[],restored:[]});
+  await tick();
+  assert.match(card.innerHTML, /Quick price<\/span><strong>\$25\.00/);
+  assert.match(card.innerHTML, /data-floor-act="add">Add to list/);
+  console.log('PASS a scan stays on the game and enables Add with its reviewed shelf price');
   const reprintCalls=[];
   const reprint=engine((route,params)=>{
     reprintCalls.push({route,params});
