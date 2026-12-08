@@ -3930,6 +3930,7 @@ const FLOOR_PRICE_CUTOFF_BUFFER = 200; // $2 grace above general price-only excl
 // A single isolated high sale needs at least three lower comparables before we exclude it automatically.
 const FLOOR_SALE_OUTLIER_MIN = 4;
 const FLOOR_SALE_OUTLIER_RATIO = 1.5;
+const FLOOR_QUICK_CUTOFF = 1500; // PriceCharting cents for the selected condition
 const FLOOR_SALE_OUTLIER_GAP = 500; // cents; avoid treating tiny dollar differences as outliers
 const FLOOR_SALE_CLUSTER_MEDIAN_RATIO = 3;
 const FLOOR_SALE_CLUSTER_MAX = 3;
@@ -4380,7 +4381,7 @@ function floorQuickPricing(cur) {
     || floorPricingRule(p['product-name'], p['console-name']) || rhythmKind(p['product-name'])
     || floorRecentSwitch({ ...cur, typed: null })) return false;
   const value = Number(p[PC_FIELDS.market[cur.condition]]);
-  if (!(value > 0 && value < 2000)) return false;
+  if (!(value > 0 && value < FLOOR_QUICK_CUTOFF)) return false;
   // Sealed inventory retains its CIB floor, even if CIB needs full research.
   if (cur.condition === 'new') return floorQuickPricing({ ...cur, condition: 'cib' });
   return true;
@@ -7569,7 +7570,7 @@ function renderFloorPricer() {
     <div class="floor-market-quick" aria-label="Market references">
       <a href="${esc(cur.gamestopUrl || links.gamestop)}" target="_blank" rel="noopener noreferrer" title="${cur.gamestopUrl ? 'Open the GameStop listing linked by PriceCharting' : 'Product link unavailable — search this game on GameStop'} (new tab)">GameStop pre-owned <strong class="gamestop-market-price">${Number(p['gamestop-price']) > 0 ? money(Number(p['gamestop-price'])) : cur.fullLoading ? 'Checking…' : '—'}</strong> ${floorGameStopStock(cur)} ↗</a>
       ${links.pc ? `<a href="${esc(links.pc)}" target="_blank" rel="noopener noreferrer" title="Open this product on PriceCharting (new tab)">` : '<span>'}PriceCharting ${esc(GAME_CONDITIONS[cur.condition])} <strong class="pricecharting-market-price">${money(Number(p[PC_FIELDS.market[cur.condition]]) || null)}</strong>${links.pc ? ' ↗</a>' : '</span>'}
-      ${quick ? '<span class="muted">Marketplace research skipped · under $20</span>' : floorAmazonReferencesHtml(cur, b, true)}
+      ${quick ? `<span class="muted">Marketplace research skipped · under ${money(FLOOR_QUICK_CUTOFF)}</span>` : floorAmazonReferencesHtml(cur, b, true)}
       ${b.msrp ? `<a href="${esc(b.msrpUrl)}" target="_blank" rel="noopener noreferrer">MSRP <strong>${money(b.msrp)}</strong> · minus $5 ↗</a>` : ''}
       <a href="${esc(links.ebay)}" target="_blank" rel="noopener noreferrer" title="Open the helper's eBay sold search, including refurbished listings (new tab)">eBay sold ↗</a>
     </div>
@@ -7643,7 +7644,7 @@ function renderFloorPricer() {
           ${!toy ? `<ul>
             <li>Loose Switch / Switch 2 games when matching GameStop pre-owned stock is confirmed: GameStop for Nintendo-published games, or $5 less for other publishers, then normal shelf rounding. No extra premiums or deductions. Unknown publisher needs review. Out-of-stock, unknown stock or missing GameStop prices use normal pricing.</li>
             <li>Otherwise, Nintendo-published pre-owned Switch / Switch 2 games released within 3 years: MSRP minus $5, then normal shelf rounding, with no further premiums or deductions. Missing or conflicting release, publisher or MSRP details use normal automatic pricing, flagged for owner review later.</li>
-            <li>Ordinary games with a PriceCharting average below $20 use the highest matching sale after local identity, condition and outlier checks, without sale verification. All rows remain visible with exclusion reasons. The average is a fallback when no eligible price is available. Research this item runs full checks. Missing values, $20 and above, hardware, toys-to-life, edition baselines and specific pricing rules retain full research.</li>
+            <li>Ordinary games with a PriceCharting average below ${money(FLOOR_QUICK_CUTOFF)} use the highest matching sale after local identity, condition and outlier checks, without sale verification. All rows remain visible with exclusion reasons. The average is a fallback when no eligible price is available. Research this item runs full checks. Missing values, ${money(FLOOR_QUICK_CUTOFF)} and above, hardware, toys-to-life, edition baselines and specific pricing rules retain full research.</li>
             <li>Researched baseline for other games: highest eligible eBay sale, lowest Amazon offer, or GameStop.</li>
             <li>Games with a valid sale and either sold or lowest Amazon above $502 ($500 + $2 buffer): use sold evidence and the GameStop minimum; Amazon is reference-only.</li>
             <li>Amazon: use the lowest eligible offer for the selected condition, including shipping.</li>

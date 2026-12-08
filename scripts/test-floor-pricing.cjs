@@ -2153,8 +2153,8 @@ test('budget reprints use their own version for quick and full pricing while spe
     const product={...p,'product-name':`Example Adventure [${label}]`};
     assert.equal(invoke('floorStandardGame',product),null,label);
     assert.equal(invoke('floorQuickPricing',cur(product,{quickPricingEnabled:true})),true,label);
-    assert.equal(invoke('floorQuickPricing',cur({...product,'cib-price':1999},{quickPricingEnabled:true})),true);
-    assert.equal(invoke('floorQuickPricing',cur({...product,'cib-price':2000},{quickPricingEnabled:true})),false);
+    assert.equal(invoke('floorQuickPricing',cur({...product,'cib-price':1499},{quickPricingEnabled:true})),true);
+    assert.equal(invoke('floorQuickPricing',cur({...product,'cib-price':1500},{quickPricingEnabled:true})),false);
   }
   for(const name of ['Example Adventure [Collector\'s Edition]', 'Example Adventure [Platinum Hits] [Deluxe Edition]',
     'Example Adventure Complete Edition [Platinum Hits]'])

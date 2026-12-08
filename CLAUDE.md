@@ -561,7 +561,7 @@ The site's **only server-side code**. Everything else is static.
     Named floor sessions still save items added to the list. Regression coverage:
     `node scripts/test-floor-direct.cjs`.
   - Interactive ordinary games with a positive selected-condition PriceCharting
-    market value **below $20** use quick pricing from the **highest
+    market value **below $15** use quick pricing from the **highest
     matching selected-condition PriceCharting sale**, with existing rounding/deductions.
     One selected-page `pc/sales` request supplies all conditions. Local title,
     edition, platform, region, packaging and bundle checks reject mismatches.
@@ -578,7 +578,7 @@ The site's **only server-side code**. Everything else is static.
     Until sales load, Add is disabled. With no sale passing local checks (or a failed lookup),
     the condition average is an explicitly labeled fallback. `quickSales` is
     separate from full-research state so late responses cannot overwrite it.
-    Exactly $20, missing values, hardware, toys-to-life, rhythm titles, standard
+    Exactly $15, missing values, hardware, toys-to-life, rhythm titles, standard
     edition floors and specific premium/MSRP rules retain full research.
     Budget reprints (Platinum Hits, PlayStation/Greatest Hits, Player's Choice,
     Nintendo Selects) use their own selected-condition average for this cutoff.
@@ -589,7 +589,7 @@ The site's **only server-side code**. Everything else is static.
     pricing requires a quick CIB comparison and retains the CIB price floor.
     Saved quick results carry `quickPricing` and an explanatory review note;
     rechecks reload the selected page's sales and retain quick mode only while
-    the updated PC average still qualifies. The sale can exceed the $20 cutoff;
+    the updated PC average still qualifies. The sale can exceed the $15 cutoff;
     the cutoff uses the average, not the resulting shelf price.
     Historical audits and previously researched saved items remain full checks.
   - UPC scans price the matched entry automatically. `fetchFloorGameSales()`

@@ -891,7 +891,7 @@ item prices agree. Hidden offers and ended listings stay excluded.
    Each scan or selected search result opens that game and starts its checks
    immediately. The connected Market Helper checks current eBay listings.
    Use **Save session** to keep items you added to the list.
-   Ordinary games with a **PriceCharting value below $20 in that condition**
+   Ordinary games with a **PriceCharting value below $15 in that condition**
    show a **Quick price** from the **highest matching PriceCharting sale** for
    that condition, with normal rounding and deductions. The tool reads one
    PriceCharting page and checks titles, editions, platforms, regions, packaging,
@@ -903,13 +903,13 @@ item prices agree. Hidden offers and ended listings stay excluded.
    These skip Amazon and direct eBay research and do not use GameStop as a minimum.
    Click **Research this item** beside the price whenever a closer check is
    needed; it runs the normal sold-listing, Amazon and GameStop checks.
-   At $20 or above, or with a missing value, full research runs automatically.
+   At $15 or above, or with a missing value, full research runs automatically.
    Hardware, toys-to-life, special edition baselines and specific pricing rules
    keep their full checks. Changing conditions re-evaluates the cutoff; once
    you request research, it stays enabled for that item. Quick prices are marked
    in saved review notes, and their rechecks use updated PriceCharting sales.
-   The $20 research cutoff still uses the condition's average; the resulting
-   quick price can be higher than $20.
+   The $15 research cutoff still uses the condition's average; the resulting
+   quick price can be higher than $15.
    Budget reprints also qualify using their own version's average. Specific
    premiums still take priority and keep their normal research.
    The game name, system, **Loose / CIB / New** buttons, **Shelf price**, and

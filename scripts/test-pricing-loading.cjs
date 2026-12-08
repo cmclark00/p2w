@@ -93,6 +93,7 @@ function engine(request) {
   assert.equal(quick.run('floorCur.amazon'),undefined);
   assert.match(quick.element('#floorPricer').innerHTML,/Highest matching PriceCharting sale: \$25.00/);
   assert.match(quick.element('#floorPricer').innerHTML,/Local checks only · sales not verified/);
+  assert.match(quick.element('#floorPricer').innerHTML,/Marketplace research skipped · under \$15\.00/);
   assert.match(quick.element('#floorPricer').innerHTML,/class="floor-sales"/);
   assert.match(quick.element('#floorPricer').innerHTML,/class="picked"/);
   assert.match(quick.element('#floorPricer').innerHTML,/Bundle Lot of 3 Games/);
@@ -107,13 +108,13 @@ function engine(request) {
   assert.equal(quick.run(`floorResult({...floorCur,quickSales:{error:'offline'}}).r.price`),1500,'Failed lookup visibly falls back to condition average');
   assert.match(quick.run(`floorBasis({...floorCur,quickSales:{error:'offline'}}).checks.join(' ')`),/check failed.*offline/);
   assert.equal(quick.run(`floorBasis({...floorCur,typed:1800}).basis`),1800,'Typed price remains an explicit override');
-  for (const price of [1499, 1500, 1999]) {
+  for (const price of [1, 1499]) {
     quick.ctx.testPrice=price;
-    assert.equal(quick.run(`floorQuickPricing({...floorCur,product:{...lowProduct,'cib-price':testPrice}})`),true,`Quick pricing below $20 at ${price}`);
+    assert.equal(quick.run(`floorQuickPricing({...floorCur,product:{...lowProduct,'cib-price':testPrice}})`),true,`Quick pricing below $15 at ${price}`);
   }
-  for (const price of [0, null, undefined, 2000, 2001, 2499, 2500]) {
+  for (const price of [0, null, undefined, 1500, 1501, 1999, 2000, 2500]) {
     quick.ctx.testPrice=price;
-    assert.equal(quick.run(`floorQuickPricing({...floorCur,product:{...lowProduct,'cib-price':testPrice}})`),false,`Full research at missing/$20+ value ${price}`);
+    assert.equal(quick.run(`floorQuickPricing({...floorCur,product:{...lowProduct,'cib-price':testPrice}})`),false,`Full research at missing/$15+ value ${price}`);
   }
   quick.run(`settings.floorPremiums.push({phrase:'Example Game',pct:25});`);
   assert.equal(quick.run('floorQuickPricing(floorCur)'),false,'Specific premiums keep researched pricing');
@@ -144,18 +145,18 @@ function engine(request) {
   assert.equal(quick.run('amazonStarts'),1);
   assert.equal(quick.run('fullStarts'),1);
   quick.run(`floorCur.researchRequested=false;
-    floorCur.product['cib-price']=2000;
+    floorCur.product['cib-price']=1500;
     onFloorPricerClick({target:{closest:s=>s==='[data-floor-cond]'?{dataset:{floorCond:'cib'}}:null}});`);
-  assert.equal(quick.run('floorQuickPricing(floorCur)'),false,'Switching to $20 condition starts full mode');
+  assert.equal(quick.run('floorQuickPricing(floorCur)'),false,'Switching to $15 condition starts full mode');
   quick.run(`onFloorPricerClick({target:{closest:s=>s==='[data-floor-cond]'?{dataset:{floorCond:'loose'}}:null}});`);
   assert.equal(quick.run('floorQuickPricing(floorCur)'),true);
   assert.equal(quick.run('floorResult(floorCur).b.waiting'),undefined,'Old full-mode work cannot keep quick mode waiting');
   assert.equal(quick.run('floorResult(floorCur).r.price'),1500);
-  console.log('PASS $20 quick cutoff, manual research, condition changes, CIB floor and premium exceptions');
+  console.log('PASS $15 quick cutoff, manual research, condition changes, CIB floor and premium exceptions');
   const quickRecheck = engine((route) => { assert.equal(route,'pc/sales'); return quickData; });
   quickRecheck.run(`amazonSet=true; savedCalls=0; stockCalls=0; amzCalls=0;
     renderFloorList=()=>{};toast=()=>{};
-    PC.byId=async id=>({...product,id,'gamestop-price':0,'cib-price':id==='2'?2000:999});
+    PC.byId=async id=>({...product,id,'gamestop-price':0,'cib-price':id==='2'?1500:999});
     fetchFloorProductSales=async()=>{savedCalls++;return {sales:{cib:[]}};};
     fetchFloorAmazon=async()=>{amzCalls++;return {found:false};};
     fetchFloorGameStopStock=async()=>{stockCalls++;return {state:'unknown'};};
@@ -172,7 +173,7 @@ function engine(request) {
   quickRecheck.run('useRecheck(floor.items[0]);useRecheck(floor.items[1]);');
   assert.equal(quickRecheck.run('floor.items[0].quickPricing'),true);
   assert.equal(quickRecheck.run('floor.items[1].quickPricing'),false);
-  console.log('PASS quick saved-list rechecks retain provenance and promote $20+ items to research');
+  console.log('PASS quick saved-list rechecks retain provenance and promote $15+ items to research');
   const latePage = deferred();
   const quickRace = engine(() => latePage.promise);
   quickRace.run(`tokenSet=true; closeFloorResults=()=>{};
