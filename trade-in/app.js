@@ -4696,8 +4696,10 @@ async function fetchFloorAmazonSingle(product, condition, request) {
           }
         } finally { await Promise.allSettled(prefetch); }
         await finishOffers();
-        // Pre-owned inventory compares eligible Used and New before trying Renewed.
-        if (!priced().length && condition !== 'new') {
+        const regularPrices = priced();
+        // A regular New offer is a reason to compare refurbished copies for CIB,
+        // even when the regular catalog already has a price.
+        if (condition !== 'new' && (!regularPrices.length || condition === 'cib' && regularPrices.some(a => a.newReference))) {
           renewedChecked = true;
           for (const platform of searchPlatforms) {
             const q = `${product['product-name']} ${platform} renewed`.trim();
@@ -4730,7 +4732,12 @@ async function fetchFloorAmazonSingle(product, condition, request) {
       const choices = priced().sort((a, b) => floorAmazonLowest({ product, condition, amazon: a }) - floorAmazonLowest({ product, condition, amazon: b })
         || Number(!!a.newReference) - Number(!!b.newReference) || a.asin.localeCompare(b.asin));
       // Pre-owned compares Used/New; New prefers New, then explicitly labeled Like New.
-      const selected = choices[0] || verified.find(a => !a.newReference && !a.displayOnly) || null;
+      const regular = choices.find(a => !a.renewedFallback);
+      let selected = choices[0] || verified.find(a => !a.newReference && !a.displayOnly) || null;
+      if (condition === 'cib' && selected?.renewedFallback && regular) {
+        const renewed = { product, condition, amazon: selected };
+        if (floorRenewedReferenceOnly(renewed) || floorAmazonLowest(renewed) >= floorAmazonLowest({ ...renewed, amazon: regular })) selected = regular;
+      }
       const matchNotes = [];
       for (const row of rejected.filter(row => row.aiIdentity)) matchNotes.push(`Excluded ${row.title} (${row.asin}): ${row.reason}`);
       if (selected?.amazonIdentity) {
@@ -4750,7 +4757,9 @@ async function fetchFloorAmazonSingle(product, condition, request) {
       if (searched) matchNotes.push(selected ? `Amazon listing verified by ${selected.matchMethod}; ${searchError ? 'search not finished' : 'compared barcode and title/platform searches'}` : searchError ? 'No verified Amazon match found yet; search not finished' : 'No verified Amazon listing found in the title/platform search; review manually');
       const listingCount = new Set(choices.map((a) => a.asin)).size;
       if (listingCount > 1) matchNotes.push(`Compared ${listingCount} verified Amazon listings; compared the lowest matching offers by condition${searchError ? ' found so far' : ''}`);
-      if (selected?.renewedFallback && !searchError) matchNotes.push('Renewed fallback: no usable regular Used or New Amazon offer found. Renewed is used/refurbished evidence, never factory-new evidence');
+      if (selected?.renewedFallback && !searchError) matchNotes.push(regular
+        ? 'CIB uses the lower verified Amazon Renewed offer, including shipping.'
+        : 'Renewed fallback: no usable regular Used or New Amazon offer found. Renewed is used/refurbished evidence, never factory-new evidence');
       matchNotes.push(condition === 'new' ? 'New inventory uses New offers first. If none are available, Like New (Mint) is the only lower-grade fallback; Renewed and other Used grades cannot supply this Amazon reference.' : 'Pre-owned inventory compares Used and New only when eligible Used exists. New alone is reference-only; use the other pricing sources. Used grades still follow the selected condition.');
       const references = {};
       for (const kind of ['used', 'new', 'renewed']) {
@@ -7620,7 +7629,7 @@ function renderFloorPricer() {
             <li><strong>Like New (Mint):</strong> better-condition CIB. CIB uses the cheaper of Very Good and Like New; if neither is available, use Good, then Acceptable.</li>
             <li><strong>Loose pricing:</strong> lowest matching offer across all Used grades and New, including shipping. A cheaper CIB-grade or New copy counts too.</li>
             <li><strong>New:</strong> can price Loose or CIB when cheaper than eligible Used. If no eligible Used offer exists, New is reference-only. New inventory uses New first; if unavailable, Like New (Mint) only is the lower-condition Amazon fallback.</li>
-            <li><strong>Renewed:</strong> fallback when no eligible regular offer is found (Used or New for Loose); not proof of original sealed condition.</li>
+            <li><strong>Renewed:</strong> CIB compares verified refurbished offers when Amazon has a New price. A lower eligible Used price takes priority. Loose uses Renewed as a fallback.</li>
           </ul>
           <p class="muted small-print">These are our pricing categories; check seller notes for exact contents. Prices include shipping. Specific pricing rules and premiums still apply.</p>
         </details>` : ''}
@@ -7639,7 +7648,7 @@ function renderFloorPricer() {
             <li>Games with a valid sale and either sold or lowest Amazon above $502 ($500 + $2 buffer): use sold evidence and the GameStop minimum; Amazon is reference-only.</li>
             <li>Amazon: use the lowest eligible offer for the selected condition, including shipping.</li>
             <li>General price exclusions allow a $2 buffer, including Renewed above 2× PriceCharting and sales above 3× PriceCharting. Specific premiums stay intact.</li>
-            <li>Renewed fallback: compare its lowest verified offer with eBay and GameStop; use the highest.</li>
+            <li>When Renewed supplies the Amazon reference, compare it with eligible eBay sales and GameStop using the normal shelf-pricing rules.</li>
             <li>Outside the recent Switch fixed-price rule, specific premiums and deductions take priority. PriceCharting is the last fallback.</li>
             <li>General high-sale outlier filters do not apply when a specific pricing rule matches. Invalid listings remain excluded.</li>
             <li>General rounding (except toy steps): through $80, nearest $5 ($22 → $20; $22.50 → $25; $27.99 → $30). Over $80 through $500, nearest $10 or $25. Above $500, nearest $50. Round once after adjustments; ties up.</li>
@@ -7667,7 +7676,7 @@ function floorAmazonReferencesHtml(cur, b, compact = false, standardFallback = f
     const conditionFallback = floorAmazonConditionFallback(referenceCur);
     const label = { used: 'Used', new: 'New', renewed: 'Renewed' }[kind] + (grade ? ` · ${grade}` : '');
     const price = ref && !a?.error ? floorAmazonLowest(referenceCur, true) : null;
-    const renewedReferenceOnly = kind === 'renewed' && floorRenewedReferenceOnly(cur);
+    const renewedReferenceOnly = kind === 'renewed' && floorRenewedReferenceOnly(referenceCur);
     const selected = price > 0 && floorAmazonLowest(cur) > 0 && kind === selectedKind && !a?.incomplete && !a?.error && !b.waiting && !renewedReferenceOnly;
     const failure = a?.error || a?.referenceErrors?.[kind];
     const status = a?.loading ? 'Checking…' : failure ? `Unavailable: ${failure}`

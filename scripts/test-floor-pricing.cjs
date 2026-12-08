@@ -134,6 +134,16 @@ test('standard PSP Liberty City Stories excludes the unpatched UMD but retains n
   const cur = {product:p,condition:'cib',quickSales:{sales:{cib:[
     {title:name+' Unpatched V1.05 Black Label',price:8570},{title:name+' Black Label CIB Complete Map Manual',price:6499}]}}};
   assert.deepEqual(Array.from(invoke('floorQuickSales',cur).filter(row=>!row.odd),row=>row.price),[6499]);
+  const sold = (id, title, price, shipping) => ({id, title, price, shipping, url:'https://www.ebay.com/itm/'+id,
+    state:'sold', conditionText:'New (Other)', date:new Date().toISOString().slice(0,10)});
+  const direct = [sold('147695262232',name+' 2005 CIB Unpatched V1.05 Black Label',7999,571),
+    sold('158365858173',p['product-name']+' Case Manual & Map and game - PSP complete',6000,681),
+    sold('267808804130',name+' Black Label CIB Complete Map Manual',6499,0)];
+  const scan = {product:p,condition:'cib',sales:{cib:[]},amazon:{found:false},directEbay:{result:{state:'ready',sales:direct}},
+    ebayChecks:{results:Object.fromEntries(direct.map(s=>[s.id,invoke('floorEbayResult',s,p,s,'cib')]))}};
+  const result = invoke('floorResult',scan);
+  assert.equal(result.b.sale.price,6681);
+  assert.equal(result.r.price,6500);
 });
 
 test('Brawl ESRB metadata retains the game while conflicting listings stay excluded', () => {

@@ -1757,8 +1757,9 @@ The site's **only server-side code**. Everything else is static.
     ASINs for display; those do not enter its sealed source baseline. CIB is
     searched independently for the final floor, and a failed CIB check is
     labeled for review without claiming that used evidence is a sealed sale.
-    Renewed fallback starts only without a regular eligible price: neither Used
-    nor New for any pre-owned inventory.
+    CIB also checks Renewed when regular New is priced, and uses a lower eligible
+    delivered Renewed price ahead of New. A cheaper eligible Used offer still
+    wins. Loose checks Renewed only when both regular Used and New lack prices.
     Deferred renewed/refurbished candidates plus a title/platform/renewed
     search get the same identity checks with positive platform evidence.
     Each verified renewed ASIN is checked under both Used and New offer

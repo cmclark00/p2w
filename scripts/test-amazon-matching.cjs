@@ -703,7 +703,8 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
       if (route === 'amazon/catalog') return { candidates: [candidate('B000000002', 'Final Fight', []), good] };
       return { ...offer(good, params.cond === 'new' ? 4500 : 2500), condition: params.cond === 'new' ? 'New' : 'Used' };
     });
-    const result = await e.fetch({ ...product, upc: '' }, 'new'); assert.equal(result.asin, good.asin); assert.equal(calls.length, 3);
+    const result = await e.fetch({ ...product, upc: '' }, 'new'); assert.equal(result.asin, good.asin);
+    assert.equal(calls.length, 4, 'The separate CIB floor also compares Renewed');
     assert.equal(result.offers[0].price,4500);assert.equal(result.references.used.offers[0].price,2500);
     assert.ok(result.rejected[0].reason.includes('platform'));
   });
@@ -791,7 +792,7 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
     const p={...product,'release-date':'2019-11-15','product-name':'Pokemon Shield','console-name':'Nintendo Switch'};
     const good=candidate('B000000001','Pokemon Shield Nintendo Switch',['Nintendo Switch']);
     const e=engine(async(route,params)=>{
-      if(route==='amazon/catalog') {assert.ok(!params.q?.endsWith('renewed'));return {candidates:[good]};}
+      if(route==='amazon/catalog') return {candidates:[good]};
       return {...offer(good,params.cond==='new'?6000:9000),condition:params.cond==='new'?'New':'Used'};
     });
     const result=await e.fetch(p,'cib');assert.equal(result.newReference,true);assert.equal(result.renewedFallback,false);
@@ -850,16 +851,21 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
       if(fail)assert.match(html,/Unavailable: Used unavailable/);else assert.match(html,/\$10\.00/);
     }
   });
-  await test('CIB keeps regular New reference-only when eligible Used is absent', async () => {
-    for(const [newPrice,renewedPrice] of [[7394,7024],[6000,7024],[6000,null]]) {
+  await test('CIB compares delivered Renewed against New even when regular Used is absent', async () => {
+    for(const [newPrice,renewedPrice,usedPrice,expected] of [[7394,7024,null,'renewed'],[6000,7024,null,null],
+      [6000,null,null,null],[6000,6000,null,null],[7394,7024,5500,'used'],[7394,7024,8000,'renewed'],
+      [9000,8500,9500,'new'],[6000,6000,7000,'new']]) {
+      const p={...product,'cib-price':4000};
       const regular=candidate('B000000001'),renewed=candidate('B000000002','Final Fight SNES (Renewed)');let renewedChecked=false;
       const e=engine(async(route,params)=>{
         if(route==='amazon/catalog') {if(params.q?.endsWith('renewed')){renewedChecked=true;return {candidates:[renewed]};}return {candidates:[regular]};}
         const item=params.asin===regular.asin?regular:renewed;
-        return {...offer(item,item===regular?(params.cond==='new'?newPrice:null):renewedPrice),condition:params.cond==='new'?'New':'Used'};
+        return {...offer(item,item===regular?(params.cond==='new'?newPrice:usedPrice):renewedPrice),condition:params.cond==='new'?'New':'Used'};
       });
-      const result=await e.fetch(product,'cib');assert.equal(renewedChecked,false);assert.equal(result.newReference,true);
-      e.ctx.result=result;assert.equal(e.run('floorAmazonLowest({product,condition:"cib",amazon:result})'),null);
+      const result=await e.fetch(p,'cib');assert.equal(renewedChecked,true);
+      assert.equal(!!result.renewedFallback,expected==='renewed');
+      e.ctx.result=result;assert.equal(e.run('floorAmazonLowest({product:p,condition:"cib",amazon:result})'),
+        ({renewed:renewedPrice,used:usedPrice,new:newPrice})[expected] ?? null);
       assert.equal(result.references.new.offers[0].price,newPrice);
     }
   });
