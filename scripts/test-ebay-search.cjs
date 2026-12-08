@@ -220,7 +220,12 @@ const flush = () => new Promise(r => setImmediate(r));
   const sameDaySale = { ...comp(13, 'Pre-Owned', 'WWE 2K20 PS4 CIB'), date: day(-2) };
   let now = Math.floor(Date.now() / 1000), entry = null;
   const ranked = [], recentPages = [], writes = [];
+  const checkpointReads = [];
   const requestCache = async (route, options) => {
+    if (route === 'ebay/search-progress') {
+      checkpointReads.push(options.params);
+      return { now, entry: null, fresh: false };
+    }
     assert.equal(route, 'ebay/sales-cache');
     if (options.params.query === '[unreadable cards] WWE 2K20 PS4' && options.method !== 'POST') return { now, entry: null, fresh: false };
     assert.equal(options.params.query, 'WWE 2K20 PS4');
@@ -248,7 +253,31 @@ const flush = () => new Promise(r => setImmediate(r));
   assert.equal(warm.directEbay.result.sharedCache, 'fresh');
   assert.deepEqual(ranked, [1], 'Fresh shared evidence skips ranked page tabs on another scan');
   assert.deepEqual(recentPages, []);
+  assert.equal(checkpointReads.length, 1, 'A fast fresh hit skips the extra checkpoint read');
   assert.ok(invoke(ctx, 'floorEbayCandidates', warm, 2).some(candidate => candidate.key === anchor.id), 'Cached drivers still receive original-item verification');
+
+  // Hold both snapshot reads, then the final write, independently of the helper.
+  const slow = searchCur();
+  const { promise: snapshotsReady, resolve: releaseSnapshots } = Promise.withResolvers();
+  const { promise: writeDone, resolve: releaseWrite } = Promise.withResolvers();
+  let checkpointsStarted = 0, writeStarted = false;
+  const slowScan = cachedScan(slow, { search: async () => ready([anchor]) }, async (route, options) => {
+    if (route === 'ebay/search-progress') checkpointsStarted++;
+    else if (options.method === 'POST') { writeStarted = true; await writeDone; }
+    else await snapshotsReady;
+    return { now, entry: null, fresh: false };
+  });
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(checkpointsStarted, 1, 'A slow snapshot lookup overlaps the resume check');
+  releaseSnapshots();
+  await flush();
+  assert.equal(checkpointsStarted, 1, 'The ranked scan reuses the same checkpoint read');
+  assert.ok(writeStarted);
+  assert.equal(slow.directEbay.loading, false, 'A shared write cannot hold this register in search');
+  assert.ok(invoke(ctx, 'floorEbayCandidates', slow, 2).some(candidate => candidate.key === anchor.id),
+    'The original listing is ready for verification before the shared write finishes');
+  releaseWrite();
+  await slowScan;
   now += 320;
   const updated = searchCur();
   await cachedScan(updated);

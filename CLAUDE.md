@@ -1227,7 +1227,10 @@ The site's **only server-side code**. Everything else is static.
     unreachable configuration falls back to the existing ranked search.
     The cache service stores normalized cards under its own private data
     directory in ebay-sales-v1/, keyed by product ID, query and condition.
-    Price-ranked searches seed a five-minute shared cache. When skipped cards
+    Price-ranked searches seed a five-minute shared cache. Completed evidence
+    goes to original-item verification while the shared snapshot is saving.
+    Slow snapshot reads overlap the independent pagination-checkpoint lookup.
+    When skipped cards
     are the only issue, the readable rows use a separate cache query prefixed
     with `[unreadable cards] ` (never sent to eBay). Repeat scans use the newest
     snapshot and retain Needs review. Older clients only read clean results.

@@ -5075,6 +5075,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   delete cur.forceRankedEbaySearch;
   const state = cur.directEbay = { ...(same ? previous : {}), condition, loading: true };
   const stopped = () => cancelled() || cur.directEbay !== state || cur.condition !== condition || cur.typed != null || floorQuickPricing(cur);
+  const cacheWrites = [];
   progress();
   const read = async (product, evidence = {}, seed = null) => {
     delete state.resumedPages;
@@ -5091,7 +5092,13 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       return null;
     };
     const useCache = cacheRequest && /^\d{1,10}$/.test(params.id) && query.length >= 3;
+    // A fast complete snapshot needs no checkpoint. For slow lookups, overlap
+    // the independent checkpoint read so a cache outage costs one timeout.
+    let checkpointRequest;
+    const readCheckpoint = () => checkpointRequest ||= lookup(params, FLOOR_EBAY_PROGRESS_ROUTE);
+    const checkpointTimer = useCache ? setTimeout(() => { if (!stopped()) readCheckpoint(); }, 150) : null;
     const [cleanCache, reviewCache] = useCache ? await Promise.all([lookup(params), lookup(reviewParams)]) : [null, null];
+    if (useCache) clearTimeout(checkpointTimer);
     if (stopped()) return;
     if (useCache && (!cleanCache || !reviewCache)) state.cacheNote = 'Shared cache lookup unavailable';
     const needsReview = !!reviewCache?.entry && (!cleanCache?.entry || reviewCache.entry.checkedAt >= cleanCache.entry.checkedAt);
@@ -5138,14 +5145,14 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         const driver = candidates.find(s => s.directEbay && floorEbaySearchMatches(s));
         const pending = candidates.some(s => s.ageInfo?.pending || s.historicalInfo?.pending);
         if (covered && !pending && (!driver || (driver.shipping != null && floorSaleLocation(driver) !== 'unknown'))) {
-          if (refreshed) await save(sales, entry.coverageId, entry.more, 'recent', needsReview);
+          if (refreshed) cacheWrites.push(save(sales, entry.coverageId, entry.more, 'recent', needsReview));
           return cached;
         }
       }
     }
     // An interrupted ranked scan has a page offset. A finished shared search
     // can establish coverage, but cannot supply a ranked pagination cursor.
-    const checkpoint = useCache ? await lookup(params, FLOOR_EBAY_PROGRESS_ROUTE) : null;
+    const checkpoint = useCache ? await readCheckpoint() : null;
     if (stopped()) return;
     const saved = checkpoint?.entry;
     let progressStartedAt = seed?.progressStartedAt ?? checkpoint?.now;
@@ -5241,7 +5248,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         if (matched.shipping == null) result.issues.push({ code: 'shipping' });
         if (floorSaleLocation(matched) === 'unknown') result.issues.push({ code: 'location' });
         if (matched.directEbay && result.issues.every(issue => issue.code === 'unreadable')) {
-          await save(result.sales, matched.id, result.more, 'full', partial);
+          cacheWrites.push(save(result.sales, matched.id, result.more, 'full', partial));
         }
         return { ...result, stoppedAtMatch: true,
         partial: partial || matched.shipping == null || floorSaleLocation(matched) === 'unknown',
@@ -5249,7 +5256,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       }
       if (!value.more) {
         if (!olderPending && result.issues.every(issue => issue.code === 'unreadable')) {
-          await save(result.sales, null, false, 'full', partial);
+          cacheWrites.push(save(result.sales, null, false, 'full', partial));
         }
         return { ...result, reason: `Checked ${page} page${page === 1 ? '' : 's'}; no eligible ${GAME_CONDITIONS[condition]} sale found.` };
       }
@@ -5278,6 +5285,12 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   finally {
     state.loading = false;
     if (!stopped()) progress();
+    // Staff and the original-item checker can use the completed evidence while
+    // the shared snapshot is saving. Surface any late write failure on this item.
+    if (cacheWrites.length) {
+      await Promise.all(cacheWrites);
+      if (state.cacheNote && !stopped()) progress();
+    }
   }
 }
 // Presentation only. Do not use warning text to admit/exclude a sale or change a price.
