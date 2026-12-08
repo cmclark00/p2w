@@ -51,7 +51,12 @@ try {
   if (!$decision['saleConfirmed'] || $decision['photo'] !== 'consistent'
       || $sent[0]['input'][0]['content'][1] !== ['type'=>'input_image','image_url'=>$photo,'detail'=>'auto'])
     throw new RuntimeException('Photo or sale evidence did not reach the reviewer');
-  review_fixture($input);
+  // A different game's in-flight review can own this lock stripe. An exact
+  // completed hit must still respond immediately, without another model call.
+  $lockFiles = glob($fixtureDir . '/floor-ai-*.lock');
+  $busyStripe = fopen($lockFiles[0], 'c');
+  if (!flock($busyStripe, LOCK_EX | LOCK_NB)) throw new RuntimeException('Finished review still holds its lock');
+  try { review_fixture($input); } finally { fclose($busyStripe); }
   if (count($sent) !== 1) throw new RuntimeException('Cache repeated a provider request');
   $input['photos'] = [];
   $answer['statusQuote'] = 'unrelated claim';

@@ -54,28 +54,51 @@ function floor_ai_decisions(array $response, array $listings): ?array {
   return null;
 }
 
+function floor_ai_cached_result(string $file): ?string {
+  clearstatcache(true, $file);
+  if (!is_file($file) || time() - filemtime($file) >= 21600) return null;
+  $handle = @fopen($file, 'rb');
+  if (!$handle) return null;
+  try {
+    if (!flock($handle, LOCK_SH)) return null;
+    $json = stream_get_contents($handle);
+    return is_string($json) && is_array(json_decode($json, true)) ? $json : null;
+  } finally { fclose($handle); }
+}
+
 function floor_ai_cached(string $hash, callable $review): void {
   $dir = data_path('cache');
   if (!is_dir($dir)) @mkdir($dir, 0700, true);
   $file = $dir . '/floor-ai-' . $hash . '.json';
+  // An already-saved verdict can be read while another game's model call
+  // holds the same lock stripe. The file lock protects an in-progress write.
+  $out = floor_ai_cached_result($file);
+  if ($out !== null) respond_raw(200, $out);
   // Bounded lock stripes deduplicate overlapping scans across registers.
   $lock = fopen(data_path('floor-ai-' . substr($hash, 0, 1) . '.lock'), 'c');
   if (!$lock || !flock($lock, LOCK_EX)) fail(503, 'AI pricing is busy.');
-  clearstatcache(true, $file);
-  if (is_file($file) && time() - filemtime($file) < 21600) respond_raw(200, (string)file_get_contents($file));
+  try {
+    $out = floor_ai_cached_result($file);
+    if ($out === null) {
+      floor_ai_reserve_call();
+      $out = json_encode($review());
+      file_put_contents($file, $out, LOCK_EX);
+    }
+  } finally { fclose($lock); }
+  respond_raw(200, $out);
+}
+
+function floor_ai_reserve_call(): void {
   $budget = fopen(data_path('floor-ai-usage.json'), 'c+');
   if (!$budget || !flock($budget, LOCK_EX)) fail(503, 'AI pricing is busy.');
   $usage = json_decode(stream_get_contents($budget), true);
   $today = gmdate('Y-m-d');
   $used = ($usage['date'] ?? '') === $today ? (int)$usage['calls'] : 0;
-  if ($used >= 500) fail(429, 'Daily AI request limit reached.');
+  if ($used >= 500) { fclose($budget); fail(429, 'Daily AI request limit reached.'); }
   rewind($budget);
   ftruncate($budget, 0);
   fwrite($budget, json_encode(['date' => $today, 'calls' => $used + 1]));
   fclose($budget);
-  $out = json_encode($review());
-  file_put_contents($file, $out, LOCK_EX);
-  respond_raw(200, $out);
 }
 
 function floor_ai_request(array $request, string $key): array {

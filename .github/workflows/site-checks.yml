@@ -70,7 +70,7 @@ jobs:
       - name: Test shared recent research
         run: |
           php scripts/test-floor-recent.php
-          php scripts/test-floor-ai.php
+          timeout 30s php scripts/test-floor-ai.php
       - name: Check checkout recovery and inventory mappings (offline)
         run: php scripts/test-shop-checkout.php
       - name: Check preview routes and staff access (offline)
