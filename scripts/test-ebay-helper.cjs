@@ -29,6 +29,19 @@ function parse(options, url = 'https://www.ebay.com/itm/404870222598') {
   return vm.runInContext('readEbaySale(doc, "404870222598", href)', reader);
 }
 assert.equal(parse().state, 'sold'); assert.equal(parse().price, 1800);
+reader.doc = fixture({status:'Sold on October 19.'});
+reader.href = 'https://www.ebay.com/itm/404870222598';
+const gallery = reader.doc.querySelector('#mainContent');
+const image = (url, visible = true) => ({...el('',visible), currentSrc:url});
+const galleryUrl = 'https://i.ebayimg.com/images/g/Ab~-Example/s-l1600.webp';
+gallery.querySelectorAll = selector => selector.includes('ux-image-carousel') ? [
+  image(galleryUrl), image(galleryUrl.replace('1600','64')), image(galleryUrl.replace('Ab','Cd'),false),
+  {...image(galleryUrl.replace('Ab','Ef')),alt:'Stock photo'}, image('https://example.org/unrelated.jpg')] : [];
+const evidence = vm.runInContext('readEbaySale(doc,"404870222598",href)',reader);
+assert.equal(evidence.state,'unknown');
+assert.equal(evidence.statusText,'Sold on October 19.');
+assert.deepEqual(Array.from(evidence.photos),[galleryUrl]);
+assert.equal(parse({status:'This item has not sold'}).statusText,undefined);
 assert.equal(parse({condition:'Brand New: unopened'}).conditionText,'Brand New');
 assert.equal(parse({condition:'New (Other): opened box'}).conditionText,'New (Other)');
 assert.equal(parse({condition:'Used: tested'}).conditionText,'Used');

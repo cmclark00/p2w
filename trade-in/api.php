@@ -1275,9 +1275,11 @@ switch ("$method $route") {
     respond(200, ['enabled' => floor_ai_enabled($cfg), 'keySaved' => !empty($cfg['floorAiKey'])]);
 
   case 'POST floor/ai-price':
+  case 'POST floor/ai-sale':
     require_role('staff');
     if (!floor_ai_enabled(config())) fail(409, 'AI pricing is off.');
     require_once __DIR__ . '/floor-ai.php';
+    if ($route === 'floor/ai-sale') floor_ai_sale(json_body(), (string)(config()['floorAiKey'] ?? ''));
     floor_ai_price(json_body(), (string)(config()['floorAiKey'] ?? ''));
     break;
 

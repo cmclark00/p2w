@@ -43,7 +43,6 @@ function readEbaySale(doc, id, href) {
   const counts = visible(quantity) ? [...quantity.querySelectorAll('.x-quantity__availability')]
     .filter(visible).flatMap(e => [...e.textContent.matchAll(/(?:^|[^\d,])([\d,]+)\s+sold\b/gi)].map(m => Number(m[1].replace(/,/g, '')))) : [];
   const unitsSold = counts.length === 1 && Number.isSafeInteger(counts[0]) && counts[0] > 0 ? counts[0] : null;
-  if (!sold && !unitsSold) return unknown;
   const prices = [...primary.querySelectorAll('.x-price-primary__price')].filter(visible).map(e => e.textContent.trim());
   if (prices.length !== 1 || !/^US\s*\$\s*[\d,]+(?:\.\d{2})?$/.test(prices[0])) return unknown;
   const price = Math.round(Number(prices[0].replace(/[^\d.]/g, '')) * 100);
@@ -52,9 +51,23 @@ function readEbaySale(doc, id, href) {
   const locations = [...main.querySelectorAll('.ux-labels-values--shipping .ux-textspans, .ux-labels-values--location .ux-textspans')]
     .filter(visible).map(el => el.textContent.trim().match(/^Located in\s*:\s*(.{2,120})$/i)?.[1]).filter(Boolean);
   const sellerCountry = locations.length === 1 ? locations[0] : null;
-  return Number.isSafeInteger(price) && price > 0 ? { state: sold ? 'sold' : 'multi-sold', id, title, price,
-    ...(!sold ? { unitsSold } : {}),
-    ...(conditionText ? { conditionText } : {}), ...(sellerCountry ? { sellerCountry, locationSource: 'ebay-located-in' } : {}) } : unknown;
+  if (!Number.isSafeInteger(price) || price <= 0) return unknown;
+  const state = sold ? 'sold' : unitsSold ? 'multi-sold' : 'unknown';
+  // Only keep unfamiliar status wording from the original status banner.
+  // An availability message or a bare quantity is never a single-sale receipt.
+  if (state === 'unknown' && (statuses.length !== 1 || !/\bsold\b/i.test(statuses[0])
+    || /\b(?:out|unsold|not|no|if|may|could|similar|previously|ended|offer|units?|items?|\d+\s+sold)\b/i.test(statuses[0]))) return unknown;
+  const photos = new Map();
+  for (const img of main.querySelectorAll('.ux-image-carousel-item.image-treatment img, .ux-image-carousel-item img, .ux-image-filmstrip-carousel-item img')) {
+    if (!visible(img) || /\bstock\s+(?:photo|image)\b/i.test(img.alt || '')) continue;
+    const url = img.getAttribute?.('data-zoom-src') || img.currentSrc || img.src || '';
+    const match = /^https:\/\/i\.ebayimg\.com\/images\/g\/([\w~-]{1,160})\/s-l\d{2,4}\.(?:jpe?g|png|webp)$/i.exec(url);
+    if (match && !photos.has(match[1])) photos.set(match[1], url);
+    if (photos.size >= 3) break;
+  }
+  return { state, id, title, price, photos: [...photos.values()], statusText: statuses.join(' ').slice(0,300),
+    ...(state === 'multi-sold' ? { unitsSold } : {}),
+    ...(conditionText ? { conditionText } : {}), ...(sellerCountry ? { sellerCountry, locationSource: 'ebay-located-in' } : {}) };
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id || message?.type !== 'P2W_EBAY_READ' || !/^\d{9,15}$/.test(message.id)
@@ -71,7 +84,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (key !== previous) { previous = key; stableSince = Date.now(); }
     if (document.readyState === 'complete' && value.state !== 'unknown' && Date.now() - started >= 2000 && Date.now() - stableSince >= 1000) {
       clearInterval(timer); respond(value);
-    } else if (Date.now() - started > 9000) { clearInterval(timer); respond({ state: 'unknown' }); }
+    } else if (Date.now() - started > 9000) { clearInterval(timer); respond(value); }
   }, 500);
   return true;
 });

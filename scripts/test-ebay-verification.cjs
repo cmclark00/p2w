@@ -2,7 +2,7 @@
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const elements = new Map();
 const element = key => { if (!elements.has(key)) elements.set(key, { value: '', innerHTML: '', addEventListener() {} }); return elements.get(key); };
-const ctx = vm.createContext({ console, Date, URL, setTimeout, clearTimeout,
+const ctx = vm.createContext({ console, Date, URL, AbortSignal, setTimeout, clearTimeout,
   localStorage: { getItem: () => null, setItem() {} }, document: { querySelector: element, addEventListener() {} } });
 vm.runInContext(fs.readFileSync('trade-in/dead-games.js', 'utf8'), ctx);
 vm.runInContext(fs.readFileSync('trade-in/app.js', 'utf8').replace(/\binit\(\);\s*$/, ''), ctx);
@@ -15,6 +15,43 @@ const check = (c, index, helper, progress = () => {}, cancel = () => false) => i
 const result = c => invoke('floorResult', c);
 const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => ({ id, price, title, state });
 (async () => {
+  const visual = cur();
+  visual.quickPricingEnabled = true;
+  const photoSale = {...visual.sales.cib[0], directEbay:true, searchVerification:{state:'search'}};
+  const page = {...verified('111111111111',3000), statusText:'Sold on October 19.', photos:['https://i.ebayimg.com/images/g/example/s-l1600.jpg']};
+  const review = details => invoke('reviewFloorEbaySale',visual,visual,photoSale,{...page,...details});
+  const originalApi = vm.runInContext('api',ctx);
+  vm.runInContext('floorAiSet=true; api=async()=>answer',ctx);
+  ctx.answer = {photo:'mismatch',observation:'The pictured disc reads Example Game 2',saleConfirmed:true};
+  assert.equal((await review({})).state,'mismatch');
+  const auto = cur();
+  auto.quickPricingEnabled = true;
+  const checkedIds = [];
+  await invoke('runFloorTargetedEbay',auto,()=>{},()=>false,{
+    targetedAvailable:async()=>true, checkTargeted:async url=>{
+      const row = auto.sales.cib.find(s=>s.url===url);
+      const id = url.split('/').pop(); checkedIds.push(id);
+      return {...verified(id,row.price),photos:id===page.id ? page.photos : []};
+    }
+  });
+  assert.equal(result(auto).r.price,2000,'the next comparable sets the shelf price after a photo mismatch');
+  assert.equal(auto.ebayChecks.results[page.id].state,'mismatch');
+  assert.match(auto.ebayChecks.results[page.id].aiNote,/pictured disc/);
+  assert.ok(checkedIds.includes('222222222222'));
+  assert.equal((await review({state:'ended'})).state,'ended');
+  assert.equal((await review({state:'offer'})).state,'offer');
+  assert.equal((await review({price:4000})).state,'price');
+  assert.equal((await review({id:'222222222222'})).state,'unknown');
+  assert.equal((await review({photos:[]})).state,'sold');
+  ctx.answer = {photo:'unclear',observation:'Stock cover only',saleConfirmed:false};
+  assert.equal((await review({state:'multi-sold',unitsSold:2})).state,'multi-sold');
+  assert.equal((await review({state:'unknown'})).state,'unknown');
+  ctx.answer.saleConfirmed = true;
+  assert.equal((await review({state:'unknown'})).state,'sold');
+  vm.runInContext("api=async()=>{throw Error('timeout')}",ctx);
+  assert.equal((await review({})).state,'sold');
+  assert.equal((await review({state:'unknown'})).state,'unknown');
+  ctx.originalApi=originalApi; vm.runInContext('api=originalApi; floorAiSet=false',ctx);
   const imported=cur({...product,'console-name':'PAL Playstation 4'},[]);
   imported.directEbay={result:{state:'ready',sales:[
     {id:'111111111111',title:'Example Game PS4 CIB USA ESRB',price:4000,sellerCountry:'United States'},
