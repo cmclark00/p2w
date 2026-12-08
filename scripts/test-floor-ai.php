@@ -79,12 +79,29 @@ try {
   $decision = review_fixture($catalogInput, 200, 'floor_ai_amazon');
   $content = end($sent)['input'][0]['content'];
   if ($decision !== $answer || $content[1]['image_url'] !== $amazonPhotos[0]
+      || $content[1]['detail'] !== 'high'
       || !str_contains($content[0]['text'], 'Includes the physical game.')) throw new RuntimeException('Missing Amazon cover or description');
   $amazonPhotos = [];
   if (review_fixture($catalogInput, 200, 'floor_ai_amazon')['decision'] !== 'unclear') throw new RuntimeException('Accepted unseen Amazon cover');
   $catalogInput['asin'] = 'B000000028';
   $answer = ['decision'=>'mismatch','source'=>'description','evidence'=>'Digital code only'];
   if (review_fixture($catalogInput, 200, 'floor_ai_amazon')['decision'] !== 'unclear') throw new RuntimeException('Accepted invented Amazon description');
+  $amazonPhotos = ['https://m.media-amazon.com/images/I/cover.jpg'];
+  $cover = ['decision'=>'match','source'=>'image','evidence'=>'The title and platform agree.',
+    'coverGame'=>'MADDEN NFL 27','coverPlatform'=>'PS5','releaseContext'=>'consistent'];
+  foreach ([
+    [$cover, 'match'],
+    [array_merge($cover, ['coverGame'=>'MADDEN NFL 26']), 'mismatch'],
+    [array_merge($cover, ['coverPlatform'=>'PS4']), 'mismatch'],
+    [array_merge($cover, ['releaseContext'=>'unresolved','decision'=>'unclear']), 'unclear'],
+    [array_merge($cover, ['coverGame'=>'']), 'unclear'],
+    [array_merge($cover, ['coverPlatform'=>'Xbox One','source'=>'title','evidence'=>'Madden NFL 27']), 'unclear'],
+  ] as $i => [$answer, $expected]) {
+    $catalogInput['asin'] = sprintf('B%09d', 100 + $i);
+    $actual = review_fixture($catalogInput, 200, 'floor_ai_amazon');
+    if ($actual['decision'] !== $expected || ($expected === 'match' && (!str_contains($actual['evidence'],'MADDEN NFL 27')
+        || !str_contains($actual['evidence'],'PS5') || $actual['source'] !== 'image'))) throw new RuntimeException('Cover verification regression ' . $i);
+  }
 } finally {
   foreach (glob($fixtureDir . '/cache/*') ?: [] as $file) unlink($file);
   if (is_dir($fixtureDir . '/cache')) rmdir($fixtureDir . '/cache');
