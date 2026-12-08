@@ -253,13 +253,13 @@ function record_login(bool $ok): void {
 
 /* ------------------------------------------------------------------ PriceCharting */
 
-function http_get(string $url, bool $follow = false): array {
+function http_get(string $url, bool $follow = false, int $timeout = 20): array {
   if (function_exists('curl_init')) {
     $ch = curl_init($url);
     curl_setopt_array($ch, [
       CURLOPT_RETURNTRANSFER => true,
-      CURLOPT_TIMEOUT => 20,
-      CURLOPT_CONNECTTIMEOUT => 10,
+      CURLOPT_TIMEOUT => $timeout,
+      CURLOPT_CONNECTTIMEOUT => min(10, $timeout),
       CURLOPT_USERAGENT => 'P2W-TradeIn/1.0',
       CURLOPT_FOLLOWLOCATION => $follow,
       CURLOPT_MAXREDIRS => 3,
@@ -270,7 +270,7 @@ function http_get(string $url, bool $follow = false): array {
     curl_close($ch);
     return [$status, $body === false ? '' : (string)$body, $error];
   }
-  $ctx = stream_context_create(['http' => ['timeout' => 20, 'ignore_errors' => true, 'follow_location' => $follow ? 1 : 0, 'header' => "User-Agent: P2W-TradeIn/1.0\r\n"]]);
+  $ctx = stream_context_create(['http' => ['timeout' => $timeout, 'ignore_errors' => true, 'follow_location' => $follow ? 1 : 0, 'header' => "User-Agent: P2W-TradeIn/1.0\r\n"]]);
   $body = @file_get_contents($url, false, $ctx);
   $status = 0;
   foreach ($http_response_header ?? [] as $h) {

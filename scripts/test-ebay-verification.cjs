@@ -22,6 +22,38 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   const review = details => invoke('reviewFloorEbaySale',visual,visual,photoSale,{...page,...details});
   const originalApi = vm.runInContext('api',ctx);
   vm.runInContext('floorAiSet=true; api=async()=>answer',ctx);
+  const recentDate = new Date().toISOString().slice(0,10);
+  const pair = cur(product, [sale(7100,'111111111111'), sale(6995,'222222222222')]);
+  for (const s of pair.sales.cib) s.date = recentDate;
+  pair.quickPricingEnabled = true;
+  pair.targetedEbay = {running:true};
+  pair.ebayChecks = {results:{'111111111111':{state:'pending'},'222222222222':{state:'sold'}}};
+  const anchorKey = invoke('floorAiListingKey',pair.sales.cib[1]);
+  pair.aiReviews = {[invoke('floorAiScope',pair,false)]:{pending:true,checked:new Set([anchorKey]),calls:1}};
+  assert.equal(result(pair).r.price,7000,'$71 or confirmed $69.95 both release $70');
+  assert.equal(!!result(pair).b.ebayChecking,false,'Add can use the settled result during the check');
+  pair.sales.cib[0].price=7800;
+  assert.equal(result(pair).b.waiting,true,'a sale that could reach $80 blocks');
+  pair.sales.cib[0].price=7100;
+  pair.aiReviews[invoke('floorAiScope',pair,false)].checked.clear();
+  assert.equal(result(pair).b.waiting,true,'two similar sales do not suffice if both can be rejected');
+  pair.aiReviews[invoke('floorAiScope',pair,false)].checked.add(anchorKey);
+  pair.directEbay={loading:true};
+  assert.equal(result(pair).b.waiting,true,'unseen search prices block release');
+  delete pair.directEbay;
+  const red = cur({'product-name':'Pokemon Red','console-name':'GameBoy','cib-price':6995},
+    [sale(7150,'111111111111','Pokemon Red GameBoy CIB'),sale(6995,'222222222222','Pokemon Red GameBoy CIB')]);
+  for (const s of red.sales.cib) s.date = recentDate;
+  red.targetedEbay=pair.targetedEbay;
+  red.ebayChecks=pair.ebayChecks;
+  assert.equal(invoke('floorShelfSettled',red,invoke('floorBasis',red)),false,'the specific -5% rule puts the alternatives at $65 and $70');
+  ctx.answer={photo:'unclear',descriptionRead:true,descriptionConflict:'Includes two controllers.'};
+  vm.runInContext('api=async(route, options)=>{globalThis.reviewBody=options.body;return answer}',ctx);
+  assert.equal((await review({photos:[]})).state,'mismatch','seller-only conflict excludes a price driver');
+  assert.equal(ctx.reviewBody.checkDescription,true);
+  ctx.reviewBody=null;
+  await invoke('reviewFloorEbaySale',pair,pair,pair.sales.cib[0],{...page,price:7100,photos:[]});
+  assert.equal(ctx.reviewBody,null,'a same-price contender needs no description call');
   ctx.answer = {photo:'mismatch',observation:'The pictured disc reads Example Game 2',saleConfirmed:true};
   assert.equal((await review({})).state,'mismatch');
   const auto = cur();
@@ -201,7 +233,8 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   await invoke('runFloorTargetedEbay',standardHistory,()=>{},()=>false,{
     targetedAvailable:async()=>true,checkTargeted:async url=>{
       standardHistoryCalls.push(url);const row=standardHistory.standardGame.sales.cib.find(s=>s.url===url);
-      assert.equal(result(standardHistory).b.ebayChecking,true,'Historical driver still shows the active next-sale check');
+      assert.equal(standardHistory.targetedEbay.running,true,'Historical driver still gets its original item check');
+      assert.equal(result(standardHistory).r.price,3000,'Standard-sale alternatives and its fallback all round to $30');
       return verified(invoke('floorSaleKey',row),row.price,row.title);
     }
   });
@@ -270,7 +303,8 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   assert.equal(pendingParallel.length, 3, 'The next pair starts together'); assert.equal(peak, 2);
   pendingParallel[2].finish(verified('111111111113', 2800));
   await new Promise(r => setTimeout(r, 10));
-  assert.equal(result(parallel).b.ebayChecking, true, 'Lower sold result cannot settle a pending higher driver');
+  assert.equal(result(parallel).b.ebayChecking, false, 'The confirmed $28 and pending $29 both give staff $30');
+  assert.equal(result(parallel).r.price, 3000);
   pendingParallel[1].finish(verified('111111111112', null, undefined, 'ended'));
   await parallelTask;
   assert.equal(result(parallel).b.basis, 2800); assert.equal(pendingParallel.length, 3, 'No later pair after verified driver');
@@ -390,7 +424,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   await invoke('runFloorTargetedEbay',mass,()=>{},()=>false,{targetedAvailable:async()=>true,checkTargeted:async()=>{repeatCalls++;return null;}});
   assert.equal(repeatCalls,0,'Stop once the highest remaining standard sale is confirmed');
   assert.equal(result(mass).b.basis,1625,'Completed original-page exclusion survives re-renders');
-  const pendingTarget = old([3000, 2900]); const finishTarget = [];
+  const pendingTarget = old([3500, 2900]); const finishTarget = [];
   const running = invoke('runFloorTargetedEbay', pendingTarget, () => {}, () => false, {
     targetedAvailable: async () => true, checkTargeted: () => new Promise(r => { finishTarget.push(r); })
   });

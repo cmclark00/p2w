@@ -5402,22 +5402,27 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
   const condition = floorCondition(target.product, target.condition);
   const original = floorEbayResult(sale, target.product, result, condition);
   if (!floorAiSet || !cur.quickPricingEnabled || cur.typed != null || floorQuickPricing(cur)
-    || floorToyFamily(target.product) || floorIsHardware(target.product) || !Array.isArray(result?.photos)) return original;
+    || floorToyFamily(target.product) || !Array.isArray(result?.photos)) return original;
   const ambiguous = result.state === 'unknown' && !!result.statusText && sale.directEbay && sale.searchVerification?.state === 'search';
   // An unfamiliar banner can be interpreted only after the same ID, item price,
   // title, condition and location pass the ordinary original-page checks.
   const candidate = ambiguous ? floorEbayResult(sale, target.product, { ...result, state: 'sold' }, condition) : original;
   if (!['sold','multi-sold'].includes(candidate.state)) return original;
-  if (!ambiguous && !result.photos.length) return { ...original, aiNote: 'No original listing photos available' };
+  const basis = floorBasis(cur);
+  const checkDescription = !floorShelfSettled(cur, basis);
+  if (!ambiguous && !result.photos.length && !checkDescription) return original;
   try {
     const body = { game: target.product['product-name'], platform: target.product['console-name'], condition,
-      item: result.id, title: result.title, price: result.price, state: result.state, statusText: result.statusText || '', photos: result.photos };
+      item: result.id, title: result.title, price: result.price, state: result.state, statusText: result.statusText || '', photos: result.photos, checkDescription };
     const review = await api('floor/ai-sale', { method:'POST', body, signal:AbortSignal.timeout(25000) });
     if (!floorAiSet) return original;
+    if (checkDescription && review.descriptionConflict)
+      return { ...original, state:'mismatch', aiNote:`AI seller description mismatch · “${review.descriptionConflict}”` };
     if (result.photos.length && review.photo === 'mismatch' && review.observation)
       return { ...original, state:'mismatch', aiNote:`AI photo mismatch · ${review.observation}` };
     const value = ambiguous && review.saleConfirmed === true ? candidate : original;
     const notes = [];
+    if (checkDescription) notes.push(review.descriptionRead ? 'AI checked seller description' : 'Seller description unavailable');
     if (ambiguous && value === candidate) notes.push(`AI checked eBay status · ${result.statusText}`);
     if (result.photos.length) notes.push(review.photo === 'consistent' ? 'AI checked listing photos' : 'Listing photos inconclusive');
     return { ...value, aiNote: notes.join(' · ') };
@@ -5520,11 +5525,11 @@ function floorQuickSales(cur, previewMatches = false) {
   }
   return sales;
 }
-function floorQuickBasis(cur) {
+function floorQuickBasis(cur, projectedSales) {
   const checks = ['Quick pricing: highest matching PriceCharting sale after local title, condition and price-outlier checks. Sales are not verified. Amazon and direct eBay searches are skipped. Use Research this item for full checks.'];
   if (cur.typed != null) return { basis: cur.typed, from: 'typed', quick: true, checks };
   if (!cur.quickSales || cur.quickSales.loading) return { basis: null, quick: true, waiting: true, checks };
-  const sales = floorQuickSales(cur);
+  const sales = projectedSales ?? floorQuickSales(cur);
   const sale = sales.find(s => !s.odd && !s.outlier);
   const excluded = sales.filter(s => s.odd || s.outlier).length;
   if (excluded) checks.push(`${excluded} PriceCharting sale${excluded === 1 ? '' : 's'} excluded from quick pricing; reasons are shown in the sales list.`);
@@ -6785,8 +6790,11 @@ function floorUnverifiedBasis(cur = floorCur) {
   const baseCur = { ...standard, condition: cur.condition, pick: null, typed: null, manualMissing: false, directEbay: cur.directEbay?.standard,
     amazon: cur.amazon?.standard || (cur.amazon?.error ? { error: cur.amazon.error } : { found: false }) };
   const base = floorOwnBasis(baseCur);
+  return floorCompareStandard(own, base, baseCur);
+}
+function floorCompareStandard(own, base, baseCur) {
   const checks = [...own.checks];
-  if (base.basis > 0) checks.push(`Standard-game baseline ${money(base.basis)} (${baseCur.product['product-name']}, ${GAME_CONDITIONS[cur.condition]}). The variant cannot use a lower baseline; specific premiums and deductions still apply`);
+  if (base.basis > 0) checks.push(`Standard-game baseline ${money(base.basis)} (${baseCur.product['product-name']}, ${GAME_CONDITIONS[baseCur.condition]}). The variant cannot use a lower baseline; specific premiums and deductions still apply`);
   for (const note of base.checks.filter(n => /unavailable|incomplete|failed|fallback|out of stock|within \$2 below/i.test(n))) checks.push(`Standard game: ${note}`);
   const standardReference = { ...base, cur: baseCur };
   if (base.basis > 0 && (own.basis == null || base.basis > own.basis)) {
@@ -6799,9 +6807,9 @@ function floorRenewedReferenceOnly(cur) {
   const price = cur.amazon?.renewedFallback && !cur.amazon.error ? floorAmazonLowest(cur) : null;
   return pc > 0 && price > pc * 2 + FLOOR_PRICE_CUTOFF_BUFFER;
 }
-function floorOwnBasis(cur = floorCur) {
+function floorOwnBasis(cur = floorCur, projectedSales) {
   cur = floorConditionCur(cur);
-  const sales = floorSales(cur);
+  const sales = projectedSales ?? floorSales(cur);
   const auto = floorAutoSale(sales);
   const picked = cur.pick != null ? sales.find((s) => s.i === cur.pick && !floorEbayExcluded(s.verification)) : null;
   const sale = picked && (!auto.sale || picked.price >= auto.sale.price) ? picked : auto.sale;
@@ -7146,8 +7154,66 @@ function runFloorAi(cur) {
   });
 }
 
+// Enumerate possible winning amounts, not combinations of listing verdicts.
+// Age and sample-based outliers can become eligible again after another exclusion.
+function* floorPossibleBases(cur, quick) {
+  const rows = quick ? floorQuickSales(cur, true) : floorSales(cur, true);
+  const possible = rows.filter(s => !s.outlier?.pcLimit && (!s.odd || s.ageInfo || s.historicalInfo));
+  const state = cur.aiReviews?.[floorAiScope(cur, quick)];
+  const titleSettled = s => !floorAiGame(cur) || state?.failed || state?.checked.has(floorAiListingKey(s))
+    || state?.calls >= 2 && !state.pending;
+  const lowest = possible.at(-1)?.price || 0;
+  const safeFromOutliers = s => possible.length < FLOOR_SALE_OUTLIER_MIN
+    || !quick && floorPricingRule(cur.product['product-name'], cur.product['console-name'])
+    || s.price <= Math.max(lowest * FLOOR_SALE_OUTLIER_RATIO, lowest + FLOOR_SALE_OUTLIER_GAP) + FLOOR_PRICE_CUTOFF_BUFFER;
+  const current = quick ? floorQuickSales(cur) : floorSales(cur);
+  const { cutoff, today } = floorSaleAgeWindow();
+  const stable = current.filter(s => !s.odd && !s.outlier && titleSettled(s) && safeFromOutliers(s)
+    && (quick || ['sold', 'multi-sold'].includes(s.verification?.state) && s.date >= cutoff && s.date <= today));
+  const search = cur.directEbay?.result;
+  if (!quick && search?.stoppedAtMatch && (search.more || search.sharedCache)
+    && !stable.some(s => s.directEbay && (!search.sharedCache || s.id === search.coverageId))) {
+    yield null; // Losing the match could open another search page with unseen prices.
+    return;
+  }
+  const floor = stable[0]?.price || 0;
+  const winners = [...new Map(possible.filter(s => s.price >= floor).map(s => [s.price, s])).values()];
+  if (!floor) winners.unshift(null); // Every sale could fail. Include the actual fallback.
+  const sources = [cur];
+  if (!quick && cur.amazon?.title && !cur.amazon.amazonIdentity && !FLOOR_AMAZON_VERIFIED_EDITIONS[cur.amazon.asin]
+    && floorAiGame(cur) && !state?.checked.has(floorAiListingKey(cur.amazon, true)))
+    sources.push({ ...cur, amazon: { found: false } });
+  for (const source of sources) for (const winner of winners) {
+    const sales = winner ? [{ ...winner, odd: false, outlier: null }] : [];
+    yield quick ? floorQuickBasis(source, sales) : floorOwnBasis(source, sales);
+  }
+}
+
+function floorShelfSettled(cur, b) {
+  if (b.waiting || b.need || !(b.basis > 0)) return false;
+  if (['switchgs', 'msrp', 'typed'].includes(b.from)) return true;
+  if (floorToyFamily(cur.product) || rhythmKind(cur.product['product-name']) === 'bundle' || cur.pick != null) return false;
+  const price = floorConditionPrice(cur, b).r?.price;
+  if (!price) return false;
+  const standard = b.standardReference?.cur;
+  const standardBases = standard ? [...floorPossibleBases(standard, false)] : [];
+  for (const own of floorPossibleBases(cur, !!b.quick)) {
+    if (!own || own.waiting) return false;
+    if (standard) {
+      for (const base of standardBases) {
+        if (!base || base.waiting || floorConditionPrice(cur, floorCompareStandard(own, base, standard)).r?.price !== price) return false;
+      }
+    } else if (floorConditionPrice(cur, own).r?.price !== price) return false;
+  }
+  return true;
+}
+
 function floorAiBasis(cur, b) {
-  if (!floorAiGame(cur)) return b;
+  if (!floorAiGame(cur)) {
+    if (b.ebayChecking && floorShelfSettled(cur, b))
+      return { ...b, ebayChecking: false, checks: [...b.checks, 'Remaining listing checks give the same rounded shelf price.'] };
+    return b;
+  }
   const quick = floorQuickPricing(cur), state = cur.aiReviews?.[floorAiScope(cur, quick)];
   const checks = [...b.checks];
   if (state?.failed) checks.push('AI listing check unavailable. Store pricing rules applied.');
@@ -7155,6 +7221,8 @@ function floorAiBasis(cur, b) {
   if (b.sale?.aiTitleMatch) checks.push(`AI recovered a comparable originally excluded by title: "${b.sale.title}". Matching evidence: "${b.sale.aiTitleMatch}".`);
   const fixed = b.basis > 0 && (b.from === 'msrp' || b.from === 'switchgs');
   const aiChecking = !fixed && !!state?.pending;
+  if (!b.waiting && (b.ebayChecking || aiChecking || cur.targetedEbay?.running) && floorShelfSettled(cur, b))
+    return { ...b, ebayChecking: false, checks: [...checks, 'Remaining listing checks give the same rounded shelf price.'] };
   if (b.waiting || b.ebayChecking || aiChecking || (!fixed && !quick && cur.targetedEbay?.running)) {
     return { ...b, waiting: true, basis: null, aiChecking, checks };
   }
@@ -7164,11 +7232,13 @@ function floorAiBasis(cur, b) {
 
 function floorConditionResult(cur) {
   cur = floorConditionCur(cur);
+  return floorConditionPrice(cur, floorAiBasis(cur, floorBasis(cur)));
+}
+function floorConditionPrice(cur, b) {
   const p = cur.product;
   const toy = floorToyFamily(p), toyGroup = floorToyGroup(cur);
   const hw = !!toy || floorIsHardware(p);
   const shitbox = hw ? null : autoShitboxReason({ name: p['product-name'], genre: p.genre });
-  const b = floorAiBasis(cur, floorBasis(cur));
   const playability = !hw && deadGameMatch(p['product-name'], p['console-name']);
   const handling = deadGamePolicy(playability);
   if (handling?.shelfHold) {

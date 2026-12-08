@@ -37,6 +37,10 @@ function amazon_catalog_items($keys, $upc, $query, $asin): array {
     'regionDetails'=>['Includes the physical game.'], 'photos'=>$GLOBALS['amazonPhotos']]]];
 }
 function cut_text(string $s, int $n): string { return substr($s, 0, $n); }
+function http_get(string $url, bool $follow, int $timeout): array {
+  if ($url !== 'https://itm.ebaydesc.com/itmdesc/286469968834' || $follow || $timeout > 3) throw new RuntimeException('Wrong description request');
+  return [200, '<p>Other items</p><div data-testid="x-item-description-child"><style>.unrelated{}</style><p>Two controllers included.</p><p>Warranty included.</p></div>'];
+}
 function review_fixture(array $input, int $expectedStatus = 200, string $review = 'floor_ai_sale'): array {
   try { $review($input, 'fixture'); }
   catch (RuntimeException $e) {
@@ -64,6 +68,14 @@ try {
   if (!flock($busyStripe, LOCK_EX | LOCK_NB)) throw new RuntimeException('Finished review still holds its lock');
   try { review_fixture($input); } finally { fclose($busyStripe); }
   if (count($sent) !== 1) throw new RuntimeException('Cache repeated a provider request');
+  $answer['descriptionConflict'] = 'Two controllers included.';
+  $decision = review_fixture($input + ['checkDescription'=>true]);
+  if (!$decision['descriptionRead'] || $decision['descriptionConflict'] !== $answer['descriptionConflict']
+      || json_decode(end($sent)['input'][0]['content'][2]['text'],true)['sellerDescription'] !== 'Two controllers included. Warranty included.')
+    throw new RuntimeException('Did not review the item-specific seller text');
+  $answer['descriptionConflict'] = 'Three controllers included.';
+  $decision = review_fixture(array_replace($input, ['title'=>'Alternate title', 'checkDescription'=>true]));
+  if ($decision['descriptionConflict'] !== '') throw new RuntimeException('Accepted an invented seller quote');
   $input['photos'] = [];
   $answer['statusQuote'] = 'unrelated claim';
   $answer['photo'] = 'mismatch';
