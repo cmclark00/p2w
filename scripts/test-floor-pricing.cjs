@@ -123,6 +123,19 @@ test('short eBay discovery queries retain full matching and recognize the origin
   assert.equal(invoke('floorEbaySearchQuery',{'product-name':'Halo: Reach','console-name':'Xbox 360'}),'Halo Reach Xbox 360');
 });
 
+test('standard PSP Liberty City Stories excludes the unpatched UMD but retains normal black labels', () => {
+  const p = {'product-name':'Grand Theft Auto Liberty City Stories','console-name':'PSP','cib-price':3235};
+  const name = p['product-name'] + ' PSP';
+  for (const suffix of ['2005 CIB Unpatched V1.05 Black Label','CIB v1.05','Un-patched CIB','Version 1.05']) {
+    for (const reviewed of [false,true]) assert.match(invoke('floorListingMismatch', name+' '+suffix,p,'',reviewed),/disc revision/);
+  }
+  for (const suffix of ['Black Label CIB Complete Map Manual','2005 CIB','Case Manual & Map and game - PSP complete'])
+    assert.equal(invoke('floorListingMismatch',name+' '+suffix,p),null);
+  const cur = {product:p,condition:'cib',quickSales:{sales:{cib:[
+    {title:name+' Unpatched V1.05 Black Label',price:8570},{title:name+' Black Label CIB Complete Map Manual',price:6499}]}}};
+  assert.deepEqual(Array.from(invoke('floorQuickSales',cur).filter(row=>!row.odd),row=>row.price),[6499]);
+});
+
 test('Brawl ESRB metadata retains the game while conflicting listings stay excluded', () => {
   const p={'product-name':'Super Smash Bros. Brawl','console-name':'Wii','cib-price':1964};
   const title='Super Smash Bros. Brawl Nintendo Wii T - Teen CIB Manual Included, Tested';

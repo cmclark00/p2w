@@ -6618,6 +6618,13 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   if (toyMismatch) return toyMismatch;
   const name = product?.['product-name'] || '';
   const controllerMismatch = floorControllerMismatch(title, product);
+  // Sellers price the unpatched Liberty City Stories UMD separately. Black
+  // label, a map, or a 2005 release date alone do not identify that revision.
+  if (/^(?:psp|playstation portable)$/.test(floorGamePlatform(product))
+    && /\b(?:grand theft auto|gta) liberty city stories\b/.test(norm(name))) {
+    const unpatched = /\bun[ -]?patched\b|\b(?:v(?:er(?:sion)?)?\.?\s*|rev(?:ision)?\.?\s*)1\.05\b/i;
+    if (unpatched.test(title) !== unpatched.test(name)) return 'Different disc revision: unpatched PSP release';
+  }
   // These release names also appear on standard-case copies.
   if (/\bsteel[ -]?book\b/i.test(title) && !/\bsteel[ -]?book\b/i.test(name)
     && (/\bskyrim\b/i.test(name) || (norm(name) === 'mass effect legendary edition'
