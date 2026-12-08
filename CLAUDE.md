@@ -1205,7 +1205,11 @@ The site's **only server-side code**. Everything else is static.
     colon/dash-separated subtitle when the main title retains at least two
     meaningful words. Short franchise prefixes such as Halo: Reach stay intact.
     Original Xbox Scarface searches "Scarface Xbox" and recognizes that common
-    shortened title. No complete/CIB/loose adjectives are added. These are
+    shortened title. During full AI-enabled game research, fewer than three distinct
+    eligible sales in six months can trigger one shorter, price-ranked eBay results
+    page. The AI selects words from the original query. The platform and numbered
+    release stay in the query, and the alternate page is separate from primary
+    search checkpoints. No complete/CIB/loose adjectives are added. These are
     discovery changes only: every result still passes the full selected product's
     identity/platform/edition/condition/bundle checks and existing price rules.
     Merge by original eBay ID before existing matching/outlier/premium/rounding logic;

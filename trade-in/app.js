@@ -4980,6 +4980,12 @@ function floorOutsideEbayWindow(sale, now = Date.now()) {
     && date < new Date(now - 90 * 864e5).toISOString().slice(0, 10);
 }
 const floorEbayExcluded = (verification) => ['ended', 'offer', 'price', 'mismatch', 'location'].includes(verification?.state) || !!verification?.skipped;
+function floorEbaySystem(product) {
+  return String(product['console-name'] || '').replace(/playstation\s*([1-5])/i, 'PS$1')
+    .replace(/^playstation$/i, 'PS1').replace(/playstation vita/i, 'PS Vita')
+    .replace(/game\s*boy advance/i, 'GBA').replace(/super nintendo/i, 'SNES')
+    .replace(/nintendo entertainment system/i, 'NES').trim();
+}
 function floorEbaySearchQuery(product) {
   if (floorNetworkAdapterProduct(product)) return 'Xbox 360 Wireless Network Adapter';
   // Sellers identify this package by its pendant/box rather than the catalog's
@@ -4987,10 +4993,7 @@ function floorEbaySearchQuery(product) {
   if (floorLunarCollectorProduct(product)) return 'Lunar 2 Eternal Blue PS1';
   // Discovery can omit catalog edition labels and subtitles; matching still
   // uses the full selected product and all normal evidence checks.
-  const system = String(product['console-name'] || '').replace(/playstation\s*([1-5])/i, 'PS$1')
-    .replace(/^playstation$/i, 'PS1').replace(/playstation vita/i, 'PS Vita')
-    .replace(/game\s*boy advance/i, 'GBA').replace(/super nintendo/i, 'SNES')
-    .replace(/nintendo entertainment system/i, 'NES');
+  const system = floorEbaySystem(product);
   let title = product['product-name'] || '';
   if (!floorIsHardware(product) && !floorToyFamily(product)) {
     title = floorVariantName(product);
@@ -5025,9 +5028,16 @@ function floorDirectCondition(sale, product) {
 }
 function floorMergedSales(cur, pool) {
   const result = cur.directEbay?.result;
-  if (result?.state !== 'ready' || !result.sales?.length) return pool;
+  if (result?.state !== 'ready') return pool;
+  const extra = cur.directEbay.shortSearch?.sales || [];
+  if (!result.sales?.length && !extra.length) return pool;
   const merged = new Map(pool.map(s => [floorSaleKey(s), s]));
-  for (const s of result.sales) {
+  // Primary evidence wins duplicates, and a hidden accepted offer always stays hidden.
+  const direct = new Map();
+  for (const s of [...result.sales, ...extra]) {
+    if (!direct.has(s.id) || s.state === 'offer') direct.set(s.id, s);
+  }
+  for (const s of direct.values()) {
     const previous = merged.get(s.id);
     let condition = floorDirectCondition(s, cur.product);
     // A generic used hardware title is not evidence that its original box is
@@ -5094,8 +5104,58 @@ async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadab
   return null;
 }
 
+function floorSearchTitleWords(product) {
+  const query = floorEbaySearchQuery(product), suffix = ' ' + floorEbaySystem(product);
+  if (!suffix.trim() || !query.endsWith(suffix)) return [];
+  return query.slice(0, -suffix.length).split(/\s+/);
+}
+function floorShortQuery(product, indexes) {
+  const words = floorSearchTitleWords(product);
+  if (!Array.isArray(indexes) || !indexes.length || indexes.length >= words.length
+    || !indexes.every((v,i) => Number.isInteger(v) && v >= 0 && v < words.length && (!i || v > indexes[i-1]))) return '';
+  if (words.some((w,i) => (/\d/.test(w) || /^(?:[ivx]+)$/i.test(w)) && !indexes.includes(i))) return '';
+  const kept = indexes.map(i => words[i]);
+  if (!kept.some(w => /\p{L}/u.test(w) && !/^(?:a|an|the|and|or|of|to|for|in|on|is|[ivx]+)$/i.test(w))) return '';
+  return [...kept, floorEbaySystem(product)].join(' ');
+}
+function floorRecentMatchingCount(sales) {
+  const { cutoff, today } = floorSaleAgeWindow();
+  return new Set(sales.filter(s => !s.odd && !s.outlier && s.date >= cutoff && s.date <= today
+    && /^\d{4}-\d{2}-\d{2}$/.test(s.date) && Number.isFinite(Date.parse(s.date))
+    && new Date(s.date).toISOString().slice(0,10) === s.date).map(floorSaleKey)).size;
+}
+async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
+  const state = cur.directEbay;
+  if (!request || !helper?.search || !floorAiGame(cur) || state.loading || state.shortSearch || state.result?.state !== 'ready'
+    || cur.fullLoading || cur.salesLoading || (!cur.sales && !cur.salesError)) return;
+  const words = floorSearchTitleWords(cur.product);
+  if (words.length < 2 || floorRecentMatchingCount(floorSales(cur)) >= FLOOR_RECENT_SALE_MIN) return;
+  const attempt = state.shortSearch = { pending:true };
+  const stopped = () => cancelled() || cur.directEbay !== state || cur.condition !== state.condition || !floorAiGame(cur) || floorQuickPricing(cur);
+  state.loading = true;
+  progress();
+  try {
+    const proposal = await request('floor/ai-search', { method:'POST', signal:AbortSignal.timeout(15000),
+      body:{ game:cur.product['product-name'], platform:cur.product['console-name'], words } });
+    if (stopped()) return;
+    const query = floorShortQuery(cur.product, proposal?.keep);
+    if (!query) return;
+    attempt.query = query;
+    const page = await helper.search(query, 1);
+    if (stopped()) return;
+    if (!floorEbayPageReady(page, 1) || (page.order || 'price') !== 'price') { attempt.failed = true; return; }
+    attempt.sales = floorEbayPageSales(page);
+    attempt.partial = !!(page.partial || page.skipped || attempt.sales.length !== page.sales.length);
+  } catch (_) { attempt.failed = true; }
+  finally {
+    attempt.pending = false;
+    if (stopped()) delete state.shortSearch;
+    state.loading = false;
+    if (cur.directEbay === state && !cancelled()) progress();
+  }
+}
 async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => false,
-  helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null, cacheRequest = auth.enabled ? api : null) {
+  helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null, cacheRequest = auth.enabled ? api : null, aiRequest = api) {
   if (floorQuickPricing(cur) || floorSwitchGsBasis(cur) || floorSwitchMsrpBasis(cur)) return; // Quick/fixed prices do not need sold-search tabs.
   const previous = cur.directEbay;
   const resume = (result, evidence) => result?.state === 'ready' && result.stoppedAtMatch && (result.more || result.sharedCache)
@@ -5104,7 +5164,8 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   const same = previous?.condition === cur.condition;
   const resumeOwn = same && !previous.loading && resume(previous.result, cur);
   const resumeStandard = same && !previous.loading && cur.standardGame && resume(previous.standard?.result, cur.standardGame);
-  if (same && !resumeOwn && !resumeStandard || cancelled() || cur.typed != null || !/^\d+$/.test(String(cur.product.id))) return;
+  if (cancelled() || cur.typed != null || !/^\d+$/.test(String(cur.product.id))) return;
+  if (same && !resumeOwn && !resumeStandard) return floorTryShortSearch(cur, progress, cancelled, helper, aiRequest);
   if (!helper?.search) { cur.directEbay = { condition: cur.condition, loading: false, result: { state: 'unavailable', sales: [], reason: 'Direct sold search needs Chrome helper 1.1.8.' } }; return; }
   const condition = cur.condition;
   const forceRankedSearch = cur.forceRankedEbaySearch === true;
@@ -5320,6 +5381,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   } catch (_) { state.result = { state: 'unknown', sales: [], reason: 'Direct eBay search failed. Retry or review eBay manually.' }; }
   finally {
     state.loading = false;
+    if (!stopped()) await floorTryShortSearch(cur, progress, cancelled, helper, aiRequest);
     if (!stopped()) progress();
     // Staff and the original-item checker can use the completed evidence while
     // the shared snapshot is saving. Surface any late write failure on this item.
@@ -5366,7 +5428,7 @@ function floorDirectSearchHtml(cur) {
   const source = r?.sharedCache === 'fresh' ? 'Shared eBay cache' : r?.sharedCache === 'refreshed' ? 'Shared eBay cache · recent sales checked' : 'Direct eBay';
   const pageNote = r?.savedPages ? ` · saved progress through page ${r.savedPages}`
     : r?.resumedPages ? ` · resumed on page ${r.resumedPages + 1}` : '';
-  const note = s.loading ? s.retryPage ? `Retrying eBay page ${s.retryPage} once…`
+  const note = s.loading ? s.shortSearch?.pending ? 'Checking a shorter eBay search…' : s.retryPage ? `Retrying eBay page ${s.retryPage} once…`
     : s.phase === 'recent' ? 'Checking recently ended eBay listings…'
     : !s.phase && auth.enabled ? 'Checking the shared eBay cache…'
     : s.resumedPages ? `Reused ${s.resumedPages} ranked pages · searching eBay page ${s.page}…`
@@ -5375,7 +5437,9 @@ function floorDirectSearchHtml(cur) {
     : r?.reason || 'Direct eBay search unavailable';
   const retry = !s.loading && r?.state !== 'unavailable' && (r?.sharedCache || r?.state !== 'ready' || warnings.length);
   const interrupted = r?.interruptedAt || s.standard?.result?.interruptedAt;
-  return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${retry ? ` · <button type="button" class="link" data-floor-act="ebay-search">${r?.sharedCache && !interrupted ? 'Run full search' : 'Retry search'}</button>` : ''}</p>`;
+  const short = s.shortSearch;
+  const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>${short.partial ? ' (some results unreadable)' : ''}` : '';
+  return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${r?.sharedCache && !interrupted ? 'Run full search' : 'Retry search'}</button>` : ''}</p>`;
 }
 function floorEbayResult(sale, product, result, condition) {
   const id = floorSaleKey(sale);
@@ -5604,7 +5668,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
   // once from a missed initial capability ping instead of latching off forever.
   // A partial/failed later page must not block checking rows already received.
   const recover = previous?.unavailable && !previous.recoveryAttempted
-    && cur.directEbay?.result?.state === 'ready' && cur.directEbay.result.sales?.length > 0
+    && cur.directEbay?.result?.state === 'ready' && (cur.directEbay.result.sales?.length || cur.directEbay.shortSearch?.sales?.length)
     && helper?.targetedAvailable;
   if (previous?.unavailable && !recover) return;
   // Reserve one slot for GameStop initially. Amazon/catalog work can keep loading
@@ -7171,6 +7235,11 @@ function* floorPossibleBases(cur, quick) {
   const stable = current.filter(s => !s.odd && !s.outlier && titleSettled(s) && safeFromOutliers(s)
     && (quick || ['sold', 'multi-sold'].includes(s.verification?.state) && s.date >= cutoff && s.date <= today));
   const search = cur.directEbay?.result;
+  if (!quick && search?.state === 'ready' && !cur.directEbay.shortSearch && floorAiGame(cur)
+    && floorSearchTitleWords(cur.product).length > 1 && floorRecentMatchingCount(stable) < FLOOR_RECENT_SALE_MIN) {
+    yield null; // Further exclusions can trigger discovery of an unseen higher sale.
+    return;
+  }
   if (!quick && search?.stoppedAtMatch && (search.more || search.sharedCache)
     && !stable.some(s => s.directEbay && (!search.sharedCache || s.id === search.coverageId))) {
     yield null; // Losing the match could open another search page with unseen prices.
@@ -7364,7 +7433,7 @@ function floorLimitedHistoryHtml(cur, sales, b) {
   const comparable = sales.filter(s => !s.outlier && (!s.odd || s.ageInfo?.pending || s.historicalInfo?.pending)
     && /^\d{4}-\d{2}-\d{2}$/.test(s.date || '') && Number.isFinite(Date.parse(s.date))
     && new Date(s.date).toISOString().slice(0, 10) === s.date && s.date <= today);
-  const count = new Set(comparable.filter(s => !s.odd && s.date >= cutoff).map(floorSaleKey)).size;
+  const count = floorRecentMatchingCount(comparable);
   if (count >= FLOOR_RECENT_SALE_MIN) return '';
   const latest = comparable.map(s => s.date).sort().pop();
   const pending = cur.salesError || cur.directEbay?.loading || cur.directEbay?.result?.more || cur.directEbay?.result?.partial

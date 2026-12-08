@@ -114,6 +114,14 @@ try {
     if ($actual['decision'] !== $expected || ($expected === 'match' && (!str_contains($actual['evidence'],'MADDEN NFL 27')
         || !str_contains($actual['evidence'],'PS5') || $actual['source'] !== 'image'))) throw new RuntimeException('Cover verification regression ' . $i);
   }
+  $search = ['game'=>'Scarface: The World Is Yours','platform'=>'Playstation 2','words'=>['Scarface','The','World','Is','Yours']];
+  $answer = ['keep'=>[0]];
+  $before = count($sent);
+  if (review_fixture($search,200,'floor_ai_search') !== $answer || review_fixture($search,200,'floor_ai_search') !== $answer
+      || count($sent) !== $before + 1 || json_decode(end($sent)['input'],true) !== $search)
+    throw new RuntimeException('Sparse discovery lost the game identity or repeated its model call');
+  review_fixture(array_replace($search,['words'=>['Scarface']]),400,'floor_ai_search');
+  echo "PASS sparse Scarface search suggestion and cache\n";
 } finally {
   foreach (glob($fixtureDir . '/cache/*') ?: [] as $file) unlink($file);
   if (is_dir($fixtureDir . '/cache')) rmdir($fixtureDir . '/cache');

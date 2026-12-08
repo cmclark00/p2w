@@ -201,7 +201,49 @@ vm.runInContext(fs.readFileSync('trade-in/browser-helper/ebay-search-background.
 const sender = { frameId: 0, tab: { id: 1 }, url: 'https://play2wingames.com/trade-in/' };
 const send = (query, from = sender, protocol = 2, page = 1) => new Promise(resolve => { if (!listeners[1]({ type: 'P2W_EBAY_SEARCH', query, protocol, page }, from, resolve)) resolve(null); });
 const flush = () => new Promise(r => setImmediate(r));
+async function checkScarfaceShortSearch() {
+  // A sparse full-title search may broaden discovery, but never the comparison product.
+  const scarface = {id:'901','product-name':'Scarface: The World Is Yours','console-name':'Playstation 2','cib-price':6500};
+  const scarRow = (n,title) => ({...sold, id:String(180000000000+n), url:'https://www.ebay.com/itm/'+(180000000000+n),
+    title, date:new Date().toISOString().slice(0,10), conditionText:'Pre-Owned', price:5500, shipping:500});
+  const primarySale = scarRow(1,'Scarface The World Is Yours PS2 CIB');
+  const recovered = scarRow(2,'Scarface The World Is Yours Sony PlayStation 2 Complete');
+  const other = ['Scarface Money Power Respect PSP', 'Scarface The World Is Yours Xbox CIB',
+    'Scarface The World Is Yours PS2 Greatest Hits CIB','Scarface The World Is Yours PS2 with Strategy Guide',
+    'Scarface The World Is Yours PS2 PAL','Scarface The World Is Yours PS2 case only'].map((t,i)=>scarRow(3+i,t));
+  const makeScar = (p=scarface) => ({product:p, condition:'cib', quickPricingEnabled:true, sales:{cib:[]}});
+  vm.runInContext('floorAiSet = true',ctx);
+  const scarQueries = [];
+  const helperScar = {search:async q => {scarQueries.push(q);return ready(q==='Scarface PS2' ? [primarySale,recovered,...other] : [primarySale]);}};
+  let proposals=0;
+  const propose = async (route,{body}) => {assert.equal(route,'floor/ai-search');assert.equal(body.platform,'Playstation 2');proposals++;return {keep:[0]};};
+  const cScar = makeScar();
+  const scanScar = c => invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,helperScar,null,propose);
+  await scanScar(cScar);
+  await scanScar(cScar);
+  assert.deepEqual(scarQueries,['Scarface The World Is Yours PS2','Scarface PS2']);
+  assert.equal(proposals,1);
+  assert.deepEqual(Array.from(rows(cScar).filter(s=>!s.odd && !s.outlier),s=>s.id).sort(),[primarySale.id,recovered.id]);
+  assert.equal(rows(cScar).find(s=>s.id===recovered.id).price,6000);
+  const xbox=makeScar({...scarface,'console-name':'Xbox'});
+  await scanScar(xbox);
+  assert.equal(scarQueries.at(-1),'Scarface Xbox');
+  assert.equal(proposals,1,'Already-short Xbox query needs no model request');
+  const enough=makeScar();
+  enough.directEbay={condition:'cib',result:ready([primarySale,recovered,scarRow(9,primarySale.title)])};
+  await scanScar(enough);
+  assert.equal(proposals,1,'Three distinct recent matches are sufficient');
+  const numbered={...scarface,'product-name':'Metal Gear Solid 3: Snake Eater'};
+  assert.equal(invoke(ctx,'floorShortQuery',numbered,[0,1]),'');
+  assert.equal(invoke(ctx,'floorShortQuery',scarface,[0,99]),'');
+  const stale=makeScar();
+  stale.directEbay={condition:'cib',result:ready([])};
+  await invoke(ctx,'runFloorEbaySearch',stale,()=>{},()=>false,{search:async()=>{stale.condition='loose';return ready([recovered]);}},null,propose);
+  assert.equal(stale.directEbay.shortSearch,undefined);
+  vm.runInContext('floorAiSet = false',ctx);
+}
 (async () => {
+  await checkScarfaceShortSearch();
   const recent={product:{id:'12','product-name':'Example Adventure','console-name':'Nintendo Switch','release-date':new Date().toISOString().slice(0,10)},condition:'cib',amazon:{loading:true}};
   let fixedSearchCalls=0;
   await invoke(ctx,'runFloorEbaySearch',recent,()=>{},()=>false,{search:async()=>{fixedSearchCalls++;}});
