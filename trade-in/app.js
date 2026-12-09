@@ -6388,7 +6388,12 @@ function floorSaleListingMismatch(sale, product, title = sale.title, reviewedIde
 function floorListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
   const key = JSON.stringify([title, product?.['product-name'], product?.['console-name'], product?.genre, floorIsHardware(product || {}), sourceConsole, reviewedIdentity]);
   if (floorListingMatchCache.has(key)) return floorListingMatchCache.get(key);
-  const result = floorComputeListingMismatch(title, product, sourceConsole, reviewedIdentity);
+  const alias = reviewedIdentity && floorNumberedSubtitle(title, product);
+  // Preview and confirmed aliases excuse only the inserted numeral. Run the
+  // ordinary matcher again so the rest of the title must independently pass.
+  const result = alias
+    ? floorComputeListingMismatch(title.slice(0, alias.start) + title.slice(alias.end), product, sourceConsole, false)
+    : floorComputeListingMismatch(title, product, sourceConsole, reviewedIdentity);
   floorListingMatchCache.set(key, result);
   if (floorListingMatchCache.size > 2000) floorListingMatchCache.delete(floorListingMatchCache.keys().next().value);
   return result;
@@ -7185,6 +7190,24 @@ function floorAiTitleMatch(cur, sale, quick, reason) {
   const match = cur.aiReviews[floorAiScope(cur, quick)]?.restored?.[floorAiListingKey(sale)];
   return match?.reason === reason ? match.quote : null;
 }
+// A seller can insert the installment number between the series and subtitle.
+// Identify that pattern for review; only a confirmed alias may restore the sale.
+function floorNumberedSubtitle(title, product) {
+  const core = floorTitleWords(floorVariantName(product));
+  if (core.length < 2 || core.some(word => /^\d+$/.test(word))) return null;
+  for (const token of String(title || '').matchAll(/\b(?:[1-9]|1\d|[ivx]{1,5}|two|three|four|five|six|seven|eight|nine|ten)\b/gi)) {
+    const number = floorTitleWords(token[0])[0];
+    if (!/^\d+$/.test(number)) continue;
+    const start = token.index, end = start + token[0].length;
+    const before = floorTitleWords(title.slice(0, start)), after = floorTitleWords(title.slice(end));
+    for (let split = 1; split < core.length && split <= before.length; split++) {
+      if (core.slice(0, split).every((word, i) => word === before[before.length - split + i])
+        && core.slice(split).every((word, i) => word === after[i]))
+        return { start, end, phrase: [...core.slice(0, split), number, ...core.slice(split)].join(' ') };
+    }
+  }
+  return null;
+}
 function runFloorAi(cur) {
   if (!floorAiGame(cur)) return;
   if (floorSwitchGsBasis(cur)?.basis > 0 || floorSwitchMsrpBasis(cur)?.basis > 0) return;
@@ -7207,21 +7230,27 @@ function runFloorAi(cur) {
     // Run the complete eligibility pipeline hypothetically. An identity decision
     // cannot cure an ended sale, a condition mismatch, a price outlier, etc.
     const preview = quick ? floorQuickSales(raw, true) : floorSales(raw, true);
-    const candidates = preview.filter(s => !s.odd && !s.outlier && contenders.has(floorAiListingKey(s)));
-    // Prefer listings containing a distinctive game word over unrelated search suggestions.
+    const candidates = preview.filter(s => !s.odd && !s.outlier && contenders.has(floorAiListingKey(s))
+      && !state.checked.has(floorAiListingKey(s)));
+    // A full series and subtitle around an extra number are stronger evidence
+    // than one shared franchise word. Keep the same bounded review request.
     const words = floorTitleWords(cur.product['product-name']).filter(w => w.length > 2);
-    const overlap = s => words.some(w => floorTitleWords(s.title).includes(w));
-    candidates.sort((a, b) => Number(overlap(b)) - Number(overlap(a)) || b.price - a.price);
-    for (const sale of candidates.slice(0, 12)) {
+    const ranked = candidates.map(sale => {
+      const numbered = floorNumberedSubtitle(sale.title, cur.product)?.phrase;
+      const listed = floorTitleWords(sale.title);
+      return { sale, numbered, rank: numbered ? 2 : Number(words.some(w => listed.includes(w))) };
+    }).sort((a, b) => b.rank - a.rank || b.sale.price - a.sale.price);
+    for (const { sale, numbered } of ranked.slice(0, 12)) {
       const key = floorAiListingKey(sale);
-      items.push({ key, source: 'Sale', title: sale.title, reconsider: contenders.get(key) });
+      items.push({ key, source: 'Sale', title: sale.title, reconsider: contenders.get(key), numbered });
     }
   }
   if (!quick && cur.amazon?.title && !cur.amazon.amazonIdentity && floorAmazonLowest(raw) && !FLOOR_AMAZON_VERIFIED_EDITIONS[cur.amazon.asin])
     items.push({ key: floorAiListingKey(cur.amazon, true), source: 'Amazon', title: cur.amazon.title });
   const fresh = items.filter(item => !state.checked.has(item.key));
   if (!fresh.length) return;
-  const listings = fresh.map(({ source, title, reconsider }) => ({ source, title: title.slice(0, 240), ...(reconsider ? { reconsider } : {}) }));
+  const listings = fresh.map(({ source, title, reconsider, numbered }) => ({ source, title: title.slice(0, 240),
+    ...(reconsider ? { reconsider: numbered ? 'Confirm this number is a known alias for this exact release on this platform. If certain, quote the full numbered title.' : reconsider } : {}) }));
   const evidence = { game: cur.product['product-name'], platform: cur.product['console-name'], condition: cur.condition, listings };
   state.calls++;
   state.pending = true;
@@ -7236,7 +7265,8 @@ function runFloorAi(cur) {
     for (const { index, quote } of answer.restored || []) {
       const item = fresh[index];
       if (Number.isInteger(index) && item?.reconsider && typeof quote === 'string' && quote.trim()
-        && listings[index].title.includes(quote))
+        && listings[index].title.includes(quote)
+        && (!item.numbered || floorNumberedSubtitle(quote, cur.product)?.phrase === item.numbered))
         state.restored[item.key] = { reason: item.reconsider, quote };
     }
     fresh.forEach(item => state.checked.add(item.key));

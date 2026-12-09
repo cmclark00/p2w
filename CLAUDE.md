@@ -40,6 +40,13 @@ in Knoxville, TN. No build step, no framework, no bundler — edit files directl
   safe integration, stop and report the branch, affected files and blocker
   before editing a stale copy. Do not guess that a local checkout is current.
 
+## Pricing-tool fixes
+
+- **Trade-in and floor-pricing fixes:** Treat each reported game as a regression
+  example. Fix the shared cause for other games and systems, and test another
+  affected title plus a similar listing that should still be excluded. Preserve
+  the shop's explicit game-specific premiums and edition rules.
+
 ## Hosting & deploy
 
 - After each completed site change, test it, commit the task's changes, and
@@ -1226,6 +1233,11 @@ The site's **only server-side code**. Everything else is static.
     checks use wall time because Chrome can throttle inactive-tab timers.
     The PS1 Warped title matcher recognizes the full “Crash Bandicoot 3: Warped”
     alias and retains normal edition, bundle and high-sale checks.
+    For other games where a seller inserts an installment number between the
+    series and subtitle, the shared AI title review prioritizes eligible
+    price-changing candidates. Restoration requires a verbatim quote covering
+    the series, number and subtitle. Reviewed rows do not consume the next
+    pass's candidate slots.
     Scripts ebay-search-reader/background.js
     are included in the manual ZIP. Tests: test-ebay-search.cjs; parser fields verified
     against live s-card markup and The Order 1886 $40 sale on Oct. 26, 2026.

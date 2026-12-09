@@ -3733,6 +3733,37 @@ async function testAiListingReview() {
     await run('runFloorAi(aiItem)');
     assert.equal(run('floorResult(aiItem).b.aiUnavailable'), true);
     assert.equal(run('floorResult(aiItem).r.price'), 7000, 'a failed title check releases the rule-based price');
+
+    for (const [platform, system, name, numbered] of [
+      ['Playstation', 'PS1', 'Spyro: Year of the Dragon', 'Spyro 3: Year of the Dragon'],
+      ['Nintendo DS', 'Nintendo DS', 'Phoenix Wright Ace Attorney Trials and Tribulations', 'Phoenix Wright Ace Attorney III: Trials and Tribulations'],
+    ]) {
+      const title = numbered + ' ' + system + ' Complete';
+      const aliasItem = {product:{'product-name':name,'console-name':platform,'cib-price':2500}, condition:'cib', quickPricingEnabled:true,
+        sales:{cib:[{title:name + ' ' + system + ' Complete',price:2500},{title,price:3500},
+          {title:title + ' + extra game bundle',price:3600}]}};
+      context.aliasItem = aliasItem;
+      assert.ok(run('floorSales(aliasItem).find(s => s.price === 3500).odd'), 'number alone cannot confirm an alias');
+      for (const quote of [system, numbered]) {
+        delete aliasItem.aiReviews;
+        context.aliasReview = async (_, {body}) => {
+          const index = body.listings.findIndex(r => r.title === title && r.reconsider?.includes('known alias'));
+          assert.ok(index >= 0, title);
+          assert.ok(body.listings[index].reconsider.length <= 120);
+          assert.ok(!body.listings.some(r => r.title.includes('extra game bundle')));
+          return {excluded:[],restored:[{index,quote}]};
+        };
+        run('api = aliasReview');
+        await run('runFloorAi(aliasItem)');
+        assert.equal(run('floorSales(aliasItem).find(s => s.price === 3500).odd'), quote !== numbered, title + ' / ' + quote);
+        assert.ok(run('floorSales(aliasItem).find(s => s.price === 3600).odd'));
+      }
+      assert.ok(invoke('floorListingMismatch',numbered + ' Revenge ' + system,aliasItem.product,'',true));
+      assert.ok(invoke('floorListingMismatch',numbered + ' ' + system,
+        {...aliasItem.product,'product-name':name+' [Collector\'s Edition]'},'',true));
+    }
+    assert.equal(invoke('floorNumberedSubtitle','Spyro 2: Ripto’s Rage PS1',{'product-name':'Spyro: Year of the Dragon'}),null);
+    assert.equal(invoke('floorNumberedSubtitle','Final Fantasy VIII PS1',{'product-name':'Final Fantasy VII'}),null);
   } finally {
     run('api = savedApi; floorAiSet = false');
   }
