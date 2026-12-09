@@ -5591,21 +5591,22 @@ function floorQuickLooseQuote(description, product) {
   return '';
 }
 
-function floorQuickLooseCandidates(cur) {
+function floorQuickLooseCandidates(cur, checkLeader) {
   if (cur.condition !== 'loose' || !floorQuickPricing(cur) || cur.typed != null) return [];
   const rows = floorQuickSales(cur);
   const best = rows.find(s => !s.odd && !s.outlier);
-  return rows.filter(s => s.looseCandidate && (!best || s.price > best.price)
+  return rows.filter(s => ((s.looseCandidate && (!best || s.price > best.price))
+    || (checkLeader && s === best && /^\d{9,15}$/.test(floorSaleKey(s))))
     && !cur.quickLooseEvidence?.has(floorSaleKey(s)));
 }
 
 // The interactive scan and saved-list recheck use the same bounded, highest-first lookup.
 function checkFloorQuickLoose(cur, active = () => true, request = api, helper = null) {
-  if (cur.quickLoosePending || !floorQuickLooseCandidates(cur).length) return cur.quickLoosePending;
+  if (cur.quickLoosePending || !floorQuickLooseCandidates(cur, !!helper).length) return cur.quickLoosePending;
   cur.quickLooseEvidence ||= new Map();
   const run = async () => {
     while (active()) {
-      const candidates = floorQuickLooseCandidates(cur).slice(0, 2);
+      const candidates = floorQuickLooseCandidates(cur, !!helper).slice(0, 2);
       if (!candidates.length) break;
       await Promise.all(candidates.map(async sale => {
         const item = floorSaleKey(sale);
@@ -5628,7 +5629,7 @@ function checkFloorQuickLoose(cur, active = () => true, request = api, helper = 
               !floorLooseConditionMismatch(listing.title, 'loose', cur.product) && !floorOdd({title:listing.title}, 'loose', null, cur.product))
             quote = listing.title;
         }
-        cur.quickLooseEvidence.set(item, {quote, reason: reason || (description
+        cur.quickLooseEvidence.set(item, {quote, reject: reason, reason: reason || (description
           ? 'Seller description checked · loose condition unconfirmed' : 'Loose condition unconfirmed · seller description unavailable')});
       }));
     }
@@ -5653,11 +5654,14 @@ function floorQuickSales(cur, previewMatches = false) {
       || (HOME_CONSOLE_RE.test(sale.title) ? 'Console/hardware bundle, not the game' : null)
       || (floorOdd(sale, cur.condition, rhythmKind(cur.product?.['product-name']), cur.product) ? 'Non-comparable item or condition' : null);
     sale.exclusion ||= floorAiMismatch(cur, sale, true);
+    const checkedLoose = cur.condition === 'loose' && cur.quickLooseEvidence?.get(floorSaleKey(sale));
+    if (checkedLoose?.reject) sale.exclusion ||= checkedLoose.reject;
+    if (checkedLoose?.quote) sale.looseQuote = checkedLoose.quote;
     if (!sale.exclusion && looseIssue) {
       const key = floorSaleKey(sale);
       sale.looseCandidate = looseIssue === 'Loose condition unconfirmed — review'
         && !/\bnot loose\b/i.test(sale.title) && sale.price <= limit && /^\d{9,15}$/.test(key);
-      const evidence = sale.looseCandidate && cur.quickLooseEvidence?.get(key);
+      const evidence = sale.looseCandidate && checkedLoose;
       sale.looseQuote = evidence?.quote;
       if (!sale.looseQuote) sale.exclusion = evidence?.reason || looseIssue;
     }
