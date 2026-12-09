@@ -576,14 +576,15 @@ The site's **only server-side code**. Everything else is static.
     an isolated high sale among at least four comparables (1.5× the next sale
     or $5 above it, whichever is greater, plus $2). For Loose, automatically
     check the original seller descriptions of higher ambiguous candidates, two
-    at a time, for explicit packaging evidence. Inconclusive descriptions stay
+    at a time, for explicit packaging evidence. On a live scan, also check the
+    original item with the connected helper and exclude ended or hidden-price listings. Inconclusive descriptions stay
     excluded. Transaction prices come from PriceCharting. No age checks run.
     The linked sales list shows eight rows initially, with a show-all toggle and
     the driving sale highlighted and excluded rows retained with reasons. It is
     labeled with the source of its evidence; selecting
     a row does not start helper research or override the highest-sale basis.
     No sibling-page discovery,
-    Amazon, direct eBay/helper research or GameStop floor runs in quick mode.
+    Amazon, direct eBay search or GameStop floor runs in quick mode.
     Until sales load, Add is disabled. With no sale passing local checks (or a failed lookup),
     the condition average is an explicitly labeled fallback. `quickSales` is
     separate from full-research state so late responses cannot overwrite it.

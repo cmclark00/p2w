@@ -5600,7 +5600,7 @@ function floorQuickLooseCandidates(cur) {
 }
 
 // The interactive scan and saved-list recheck use the same bounded, highest-first lookup.
-function checkFloorQuickLoose(cur, active = () => true, request = api) {
+function checkFloorQuickLoose(cur, active = () => true, request = api, helper = null) {
   if (cur.quickLoosePending || !floorQuickLooseCandidates(cur).length) return cur.quickLoosePending;
   cur.quickLooseEvidence ||= new Map();
   const run = async () => {
@@ -5609,13 +5609,27 @@ function checkFloorQuickLoose(cur, active = () => true, request = api) {
       if (!candidates.length) break;
       await Promise.all(candidates.map(async sale => {
         const item = floorSaleKey(sale);
-        let quote = '';
-        try {
-          const original = await request('floor/loose-description', { params: { item }, signal: AbortSignal.timeout(5500) });
-          if (original?.item === item && typeof original.description === 'string')
-            quote = floorQuickLooseQuote(original.description, cur.product);
-        } catch (_) { /* An inaccessible archive cannot establish packaging. */ }
-        cur.quickLooseEvidence.set(item, quote);
+        const [seller, original] = await Promise.allSettled([
+          Promise.resolve().then(() => request('floor/loose-description', { params: { item }, signal: AbortSignal.timeout(5500) })),
+          Promise.resolve().then(() => helper?.checkTargeted(sale.url))
+        ]);
+        const description = seller.value?.item === item && typeof seller.value.description === 'string' ? seller.value.description : '';
+        const listing = original.value?.id === item ? original.value : null;
+        let reason = '', quote = '';
+        if (listing?.state === 'ended') reason = 'Original listing ended without a confirmed sale';
+        else if (listing?.state === 'offer') reason = 'Accepted offer · final price unavailable';
+        else if (listing?.title && floorSaleListingMismatch(sale, cur.product, listing.title)) reason = 'Original listing does not match the selected release';
+        else if (listing?.state === 'sold' && listing.price !== sale.price) reason = 'Original sold price differs from PriceCharting';
+        else {
+          reason = floorLoosePackagingMismatch(description, 'loose', cur.product)
+            || floorLoosePackagingMismatch(listing?.title || '', 'loose', cur.product);
+          if (!reason && description) quote = floorQuickLooseQuote(description, cur.product);
+          if (!reason && !description && listing?.state === 'sold' &&
+              !floorLooseConditionMismatch(listing.title, 'loose', cur.product) && !floorOdd({title:listing.title}, 'loose', null, cur.product))
+            quote = listing.title;
+        }
+        cur.quickLooseEvidence.set(item, {quote, reason: reason || (description
+          ? 'Seller description checked · loose condition unconfirmed' : 'Loose condition unconfirmed · seller description unavailable')});
       }));
     }
   };
@@ -5643,9 +5657,9 @@ function floorQuickSales(cur, previewMatches = false) {
       const key = floorSaleKey(sale);
       sale.looseCandidate = looseIssue === 'Loose condition unconfirmed — review'
         && !/\bnot loose\b/i.test(sale.title) && sale.price <= limit && /^\d{9,15}$/.test(key);
-      sale.looseQuote = sale.looseCandidate && cur.quickLooseEvidence?.get(key);
-      if (!sale.looseQuote) sale.exclusion = sale.looseCandidate && cur.quickLooseEvidence?.has(key)
-        ? 'Checked original listing · loose condition unconfirmed' : looseIssue;
+      const evidence = sale.looseCandidate && cur.quickLooseEvidence?.get(key);
+      sale.looseQuote = evidence?.quote;
+      if (!sale.looseQuote) sale.exclusion = evidence?.reason || looseIssue;
     }
     sale.odd = !!sale.exclusion;
     if (!sale.odd && sale.price > limit) {
@@ -7591,7 +7605,7 @@ function renderFloorPricer() {
   const condition = cur.condition;
   const quick = floorQuickPricing(cur);
   if (quick && !cur.quickLoosePending) {
-    const check = checkFloorQuickLoose(cur, () => floorCur === cur && cur.condition === 'loose');
+    const check = checkFloorQuickLoose(cur, () => floorCur === cur && cur.condition === 'loose', api, globalThis.window?.P2WEbayHelper);
     if (check) void check.then(() => { if (floorCur === cur) renderFloorPricer(); });
   }
   runFloorAi(cur);

@@ -46,6 +46,11 @@ function engine(request) {
     loose.run("floorCur.quickLooseEvidence.clear()");
     await loose.run("checkFloorQuickLoose(floorCur,()=>true,async()=>{ throw Error('Archive unavailable'); })");
     assert.equal(loose.run('floorResult(floorCur).r.price'),1500);
+    loose.run('floorCur.quickLooseEvidence.clear()');
+    await loose.run(`checkFloorQuickLoose(floorCur,()=>true,async(route,{params})=>({item:params.item,description:'Disc only.'}),
+      {checkTargeted:async url=>({id:floorSaleKey({url}),state:'ended'})})`);
+    assert.equal(loose.run('floorResult(floorCur).r.price'),1500);
+    assert.match(loose.run("floorQuickSales(floorCur)[0].exclusion"),/Original listing ended/);
   }
   console.log('PASS quick Loose checks higher ambiguous listings automatically and prices from confirmed packaging or fallback');
   const titles = deferred();
