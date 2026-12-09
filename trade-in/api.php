@@ -1288,6 +1288,13 @@ switch ("$method $route") {
     save_config($cfg);
     respond(200, ['enabled' => floor_ai_enabled($cfg), 'keySaved' => !empty($cfg['floorAiKey'])]);
 
+  case 'GET floor/loose-description':
+    require_role('staff');
+    $item = $_GET['item'] ?? '';
+    if (!is_string($item) || !preg_match('/^\d{9,15}$/D', $item)) fail(400, 'Invalid eBay item number.');
+    require_once __DIR__ . '/floor-ai.php';
+    respond(200, ['item'=>$item, 'description'=>floor_ai_seller_description($item, true)]);
+
   case 'POST floor/ai-price':
   case 'POST floor/ai-search':
   case 'POST floor/ai-amazon':

@@ -17,6 +17,37 @@ function engine(request) {
   return { ctx, element, run: js => vm.runInContext(js, ctx) };
 }
 (async () => {
+  for (const [game, platform, unit] of [['Star Ocean First Departure','PSP','UMD'],['Mario Kart DS','Nintendo DS','Cartridge']]) {
+    const evidence = deferred(), lookedUp = [];
+    const loose = engine((route, params) => {
+      assert.equal(route,'floor/loose-description');
+      lookedUp.push(params.item);
+      return evidence.promise.then(() => ({item:params.item, description:params.item.endsWith('1')
+        ? 'Complete with original case and manual.' : unit + ' only. Tested and working.'}));
+    });
+    loose.ctx.p = {'product-name':game,'console-name':platform,'loose-price':1428};
+    loose.ctx.sample = ['Tested Read Desc','Tested Authentic','with manual','and another game bundle',unit+' only'].map((suffix,i)=>({
+      title:game+' '+platform+' '+suffix, price:[2999,1999,2299,2495,1695][i],url:'https://www.ebay.com/itm/'+(123456789011+i)
+    }));
+    loose.run("floorCur={product:p,condition:'loose',quickPricingEnabled:true,quickSales:{sales:{loose:sample}},typed:null}; renderFloorPricer()");
+    assert.match(loose.element('#floorPricer').innerHTML,/Checking original listings for loose condition/);
+    assert.match(loose.element('#floorPricer').innerHTML,/data-floor-act="add" disabled/);
+    evidence.resolve();
+    await tick();
+    assert.deepEqual(lookedUp,['123456789011','123456789012']);
+    assert.equal(loose.run('floorResult(floorCur).b.sale.price'),1999);
+    assert.equal(loose.run('floorResult(floorCur).r.price'),2000);
+    assert.match(loose.element('#floorPricer').innerHTML,/Seller confirms loose/);
+    assert.match(loose.element('#floorPricer').innerHTML,/data-floor-act="add">/);
+    for (const text of ['Tested authentic.',unit+' only. Manual included.', 'If you ordered disc only, no case is included.']) {
+      loose.ctx.description=text;
+      assert.equal(loose.run('floorQuickLooseQuote(description,p)'),'');
+    }
+    loose.run("floorCur.quickLooseEvidence.clear()");
+    await loose.run("checkFloorQuickLoose(floorCur,()=>true,async()=>{ throw Error('Archive unavailable'); })");
+    assert.equal(loose.run('floorResult(floorCur).r.price'),1500);
+  }
+  console.log('PASS quick Loose checks higher ambiguous listings automatically and prices from confirmed packaging or fallback');
   const titles = deferred();
   const register = engine(route => {
     if (route === 'pc/sales') return {sales:{loose:[], cib:[sale], new:[]}};

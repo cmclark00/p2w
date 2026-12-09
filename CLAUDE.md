@@ -574,11 +574,13 @@ The site's **only server-side code**. Everything else is static.
     edition, platform, region, packaging and bundle checks reject mismatches.
     Existing outlier limits apply: above 3× the condition average plus $2, or
     an isolated high sale among at least four comparables (1.5× the next sale
-    or $5 above it, whichever is greater, plus $2). No age or verification checks
-    run, and unusable/nonpositive prices are skipped.
+    or $5 above it, whichever is greater, plus $2). For Loose, automatically
+    check the original seller descriptions of higher ambiguous candidates, two
+    at a time, for explicit packaging evidence. Inconclusive descriptions stay
+    excluded. Transaction prices come from PriceCharting. No age checks run.
     The linked sales list shows eight rows initially, with a show-all toggle and
     the driving sale highlighted and excluded rows retained with reasons. It is
-    labeled local checks only/not verified; selecting
+    labeled with the source of its evidence; selecting
     a row does not start helper research or override the highest-sale basis.
     No sibling-page discovery,
     Amazon, direct eBay/helper research or GameStop floor runs in quick mode.

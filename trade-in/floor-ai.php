@@ -236,19 +236,22 @@ function floor_ai_amazon(array $raw, string $key): void {
   });
 }
 
-function floor_ai_seller_description(string $item): string {
+function floor_ai_seller_description(string $item, bool $requireComplete = false): string {
   [$status, $html] = http_get('https://itm.ebaydesc.com/itmdesc/' . $item, false, 3);
   if ($status !== 200 || !$html || strlen($html) > 1500000 || !class_exists('DOMDocument')) return '';
   $doc = new DOMDocument();
   if (!@$doc->loadHTML('<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) return '';
   $xpath = new DOMXPath($doc);
   $root = $xpath->query('//*[@data-testid="x-item-description-child"]')->item(0);
+  if (!$root) $root = $xpath->query('//*[@id="ds_div"]')->item(0);
   if (!$root) return '';
   foreach ($xpath->query('.//script|.//style|.//noscript|.//template|.//iframe|.//*[@hidden]', $root) as $node)
     $node->parentNode->removeChild($node);
   foreach ($xpath->query('.//br|.//p|.//div|.//li|.//h2|.//h3', $root) as $node)
-    $node->appendChild($doc->createTextNode(' '));
-  return cut_text(trim(preg_replace('/\s+/u', ' ', $root->textContent)), 4000);
+    $node->appendChild($doc->createTextNode($requireComplete ? "\n" : ' '));
+  $description = trim(preg_replace($requireComplete ? '/[^\S\n]+/u' : '/\s+/u', ' ', $root->textContent));
+  $excerpt = cut_text($description, 4000);
+  return $requireComplete && $description !== $excerpt ? '' : $excerpt;
 }
 
 function floor_ai_sale(array $raw, string $key): void {
