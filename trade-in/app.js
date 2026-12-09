@@ -4084,6 +4084,8 @@ function floorGameFaultMismatch(title, product) {
 // Amazon Used catalogs do not distinguish Loose/CIB; apply packaging checks to sold-item evidence only.
 function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging = true) {
   const toy = floorToyFamily(product);
+  if (checkPackaging && condition !== 'loose' && floorPs1Game(product) && FLOOR_LONG_BOX.test(product['product-name'])
+    && /\b(?:no|without|missing)\s+(?:the\s+)?(?:original\s+)?long[\s-]*(?:box|case)\b|\blong[\s-]*(?:box|case)\s+(?:is\s+)?(?:missing|not included)\b/i.test(sale.title)) return true;
   // "Complete" is part of Lunar's title, not proof that the collector pack-ins
   // or every game disc are present. Never erase explicit missing-part evidence.
   if (floorLunarCollectorProduct(product) && checkPackaging && condition !== 'loose'
@@ -4652,7 +4654,11 @@ async function fetchFloorAmazonSingle(product, condition, request) {
             if (reason) { rejected.push({ asin: c.asin, title: offer.title, reason }); return; }
             if (offer.found) {
               const checked = await reviewedOffer(offer);
-              if (checked) verified.push({ ...checked, offerCondition: offerCond, matchMethod: fallback ? 'title/platform search' : 'barcode' });
+              if (checked) {
+                const packagingIssue = floorPs1Game(product) && floorAmazonMismatch({ product, condition, amazon: checked });
+                if (packagingIssue) rejected.push({ asin:c.asin, title:offer.title, reason:packagingIssue });
+                else verified.push({ ...checked, offerCondition: offerCond, matchMethod: fallback ? 'title/platform search' : 'barcode' });
+              }
             }
         }));
         const failure = results.find(r => r.status === 'rejected');
@@ -4723,7 +4729,8 @@ async function fetchFloorAmazonSingle(product, condition, request) {
             const used = await resumeRequest('amazon/offers', { asin: item.asin, cond: 'used' });
             if (used.asin === item.asin && used.found && !floorAmazonCandidateMismatch(used, product, 'cib', item.matchMethod !== 'barcode')) {
               const checked = await reviewedOffer(used);
-              if (checked) verified.push({ ...checked, offerCondition: 'used', displayOnly: true, matchMethod: item.matchMethod });
+              if (checked && !floorAmazonMismatch({ product, condition:'cib', amazon:checked }))
+                verified.push({ ...checked, offerCondition: 'used', displayOnly: true, matchMethod: item.matchMethod });
             }
           } catch (err) { referenceErrors.used = err.message; }
         }));
@@ -4792,7 +4799,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
 }
 
 function floorAmazonCandidateMismatch(candidate, product, condition, requirePlatform) {
-  const mismatch = floorAmazonMismatch({ product, condition, amazon: { ...candidate, found: true } });
+  const mismatch = floorAmazonMismatch({ product, condition, amazon: { ...candidate, found: true } }, true);
   if (mismatch) return mismatch;
   if (requirePlatform && !floorAmazonPlatformConfirmed(candidate, product)) return 'Search result does not confirm the selected platform';
   return null;
@@ -4810,6 +4817,8 @@ async function fetchFloorGameSales(product, request) {
     const found = await request('pc/products', { q: `${floorVariantName(product)} ${floorGamePlatform(product)}` });
     const candidates = floorVariantCandidates(product, found.products || [], true)
       .filter(p => /^\d+$/.test(String(p.id)));
+    if (floorPs1Game(product) && candidates.some(p => FLOOR_LONG_BOX.test(p['product-name'])
+      && norm(p['console-name']) === norm(product['console-name']))) product.hasLongBoxEdition = true;
     const base = standard && candidates.find(p => norm(p['console-name']) === norm(product['console-name'])
       && floorTitleWords(p['product-name']).join(' ') === floorTitleWords(standard['product-name']).join(' '));
     if (base) {
@@ -4836,7 +4845,7 @@ async function fetchFloorGameSales(product, request) {
     }
   }));
   const accepts = (sale, condition, target, page) => {
-    if (floorSaleListingMismatch({ ...sale, sourcePcConsole: page['console-name'] }, target) || floorOdd(sale, condition, rhythmKind(target['product-name']), target)) return false;
+    if (floorSaleListingMismatch({ ...sale, sourcePcName: page['product-name'], sourcePcConsole: page['console-name'] }, target) || floorOdd(sale, condition, rhythmKind(target['product-name']), target)) return false;
     if (!floorAmazonPlatformConfirmed({ title: sale.title }, target)) return false;
     // A sale recovered from another region must positively identify our region.
     if (norm(page['console-name']) !== norm(target['console-name'])) {
@@ -6446,7 +6455,13 @@ function floorLunarContentsReviewed(sale, product, title = sale.title) {
 }
 // Catalog region is supporting evidence only for a recorded PriceCharting row.
 // Direct search/Amazon/retailer titles must establish their own region.
+const FLOOR_LONG_BOX = /\blong[\s\-‐‑–—]*(?:box|case)\b(?:\s+edition\b)?/i;
+const floorPs1Game = product => /^(?:playstation(?: 1)?|ps1|psx)$/.test(floorGamePlatform(product)) && !floorIsHardware(product);
 function floorSaleListingMismatch(sale, product, title = sale.title, reviewedIdentity = false) {
+  // A generic title recovered from the long-box catalog entry is ambiguous
+  // even if eBay subsequently confirms that the transaction took place.
+  if (floorPs1Game(product) && FLOOR_LONG_BOX.test(sale.sourcePcName) && !FLOOR_LONG_BOX.test(product['product-name']))
+    return 'Different packaging edition: PS1 long box';
   // A compatible disc is not proof of the selected retail packaging. Sold
   // evidence must name the selected Xbox generation, even on its own PC page.
   // Keep the verified Amazon catalog exception separate from seller titles.
@@ -6707,6 +6722,20 @@ function floorMarioKartWiiBundleMismatch(title, product) {
 }
 function floorComputeListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
   if (!String(title || '').trim()) return 'Missing listing title; match needs review';
+  if (floorPs1Game(product)) {
+    const wantsLongBox = FLOOR_LONG_BOX.test(product['product-name']);
+    // A seller explicitly identifying the jewel-case version may also name
+    // the edition it isn't. "Missing long box" is still an incomplete copy.
+    title = title.replace(/\bnot (?:the |a )?long[\s-]*(?:box|case)\b(?:\s+(?:edition|version))?/gi, ' ');
+    const listsLongBox = FLOOR_LONG_BOX.test(title);
+    if (listsLongBox !== wantsLongBox) return wantsLongBox
+      ? 'Selected PS1 long-box edition unconfirmed' : 'Different packaging edition: PS1 long box';
+    // Once the edition matches, its spelling/position is not part of the game title.
+    if (listsLongBox) {
+      title = title.replace(FLOOR_LONG_BOX, ' ');
+      product = { ...product, 'product-name': product['product-name'].replace(FLOOR_LONG_BOX, ' ') };
+    }
+  }
   const accessory = floorGameAccessoryMismatch(title, product);
   if (accessory) return accessory;
   const kartBundle = floorMarioKartWiiBundleMismatch(title, product);
@@ -6811,8 +6840,9 @@ function floorAmazonRegionTitle(amazon) {
   return [amazon.title, ...labels.map(label => /^(?:Japanese|Japan)\s/i.test(label) ? 'NTSC-J'
     : /^(?:US|USA)\s/i.test(label) ? 'NTSC-U' : label)].join(' ');
 }
-function floorAmazonMismatch(cur) {
+function floorAmazonMismatch(cur, catalogPreview = false) {
   if (!cur.amazon?.found) return null;
+  if (cur.amazon.amazonIdentity?.decision === 'mismatch') return cur.amazon.amazonIdentity.evidence || 'Different Amazon release';
   const reviewed = floorAiMismatch(cur, cur.amazon, false, true);
   if (reviewed) return reviewed;
   const catalogRegionMismatch = floorRegionMismatch(floorAmazonRegionTitle(cur.amazon), cur.product,
@@ -6836,7 +6866,20 @@ function floorAmazonMismatch(cur) {
   const edition = FLOOR_AMAZON_VERIFIED_EDITIONS[cur.amazon.asin];
   const title = /^madden nfl \d+\b/i.test(cur.product?.['product-name'] || '')
     ? cur.amazon.title?.replace(/^ea\s+sports[™®]?\s+(?=madden nfl\b)/i, '') : cur.amazon.title;
-  const matchingTitle = edition ? `${title} [${edition}]` : title;
+  let matchingTitle = edition ? `${title} [${edition}]` : title;
+  if (floorPs1Game(cur.product)) {
+    const wantsLong = FLOOR_LONG_BOX.test(cur.product['product-name']);
+    const pictured = cur.amazon.amazonIdentity?.ps1Case;
+    const namedLong = FLOOR_LONG_BOX.test(title);
+    const namedJewel = !namedLong && /\b(?:standard|regular|short|square|cd)\s+jewel\s*case\b|\bjewel\s*case\s+(?:edition|version)\b/i.test(title);
+    if ((pictured === 'long_box' || namedLong) && !wantsLong) return 'Different packaging edition: PS1 long box';
+    if ((pictured === 'jewel_case' || namedJewel) && wantsLong) return 'Different packaging edition: PS1 jewel case';
+    // The initial catalog pass has no visual verdict yet. Defer only this
+    // packaging requirement; all game, region and platform checks still run.
+    if (wantsLong && !namedLong && (catalogPreview || pictured === 'long_box')) matchingTitle += ' [Long Box]';
+    if (!catalogPreview && cur.condition !== 'loose' && cur.product.hasLongBoxEdition && !wantsLong
+      && !namedJewel && pictured !== 'jewel_case') return 'Amazon PS1 case format unconfirmed for this edition';
+  }
   const mismatch = floorListingMismatch(matchingTitle, cur.product, `${regionEvidence} ${floorAmazonRegionTitle(cur.amazon)}`);
   if (mismatch) return mismatch;
   if (cur.amazon.platforms?.length && !floorAmazonPlatformConfirmed({ title: '', platforms: cur.amazon.platforms }, cur.product)) return 'Different or unconfirmed Amazon catalog platform';

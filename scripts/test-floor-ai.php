@@ -114,6 +114,15 @@ try {
     if ($actual['decision'] !== $expected || ($expected === 'match' && (!str_contains($actual['evidence'],'MADDEN NFL 27')
         || !str_contains($actual['evidence'],'PS5') || $actual['source'] !== 'image'))) throw new RuntimeException('Cover verification regression ' . $i);
   }
+  $ps1 = ['game'=>'WWF Wrestlemania The Arcade Game','platform'=>'Playstation','asin'=>'B000000901'];
+  $answer = array_merge($cover, ['ps1Case'=>'long_box','coverGame'=>$ps1['game'],'coverPlatform'=>'PlayStation']);
+  $boxed = review_fixture($ps1, 200, 'floor_ai_amazon');
+  if ($boxed['ps1Case'] !== 'long_box' || !in_array('ps1Case', end($sent)['text']['format']['schema']['required'], true))
+    throw new RuntimeException('PS1 photographed case format missing');
+  $amazonPhotos = [];
+  $ps1['asin'] = 'B000000902';
+  if (review_fixture($ps1, 200, 'floor_ai_amazon')['ps1Case'] !== 'unclear')
+    throw new RuntimeException('Accepted PS1 packaging evidence without a photo');
   $search = ['game'=>'Scarface: The World Is Yours','platform'=>'Playstation 2','words'=>['Scarface','The','World','Is','Yours']];
   $answer = ['keep'=>[0]];
   $before = count($sent);

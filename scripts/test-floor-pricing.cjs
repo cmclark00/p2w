@@ -42,6 +42,46 @@ let checks = 0;
   }
 }
 function test(name, fn) { fn(); checks++; console.log(`PASS ${name}`); }
+test('PS1 long-box sales stay with the selected packaging across full and quick pricing', () => {
+  const p = { id:'4924', 'product-name':'WWF Wrestlemania The Arcade Game', 'console-name':'Playstation', 'cib-price':2699 };
+  const long = { ...p, id:'38504', 'product-name':p['product-name'] + ' [Long Box]' };
+  const sales = [
+    { price:7999, title:p['product-name'] + ' Long Box PS1 Registration Complete CIB Tested' },
+    { price:6997, title:p['product-name'] + ' Long Box PS1 + Registration Card Complete' },
+    { price:6269, title:p['product-name'] + ' PS1 Longbox PlayStation 1 CIB Complete' },
+    { price:6136, title:p['product-name'] + ' PS1 Long-box PlayStation 1 Complete - Mint Disc' },
+    { price:3000, title:p['product-name'] + ' PS1 CIB' },
+  ];
+  for (const sale of sales.slice(0, 4)) {
+    assert.match(invoke('floorSaleListingMismatch', sale, p, sale.title, true), /long box/);
+  }
+  const cur = { product:p, condition:'cib', sales:{ cib:sales }, quickSales:{ sales:{ cib:sales } } };
+  assert.equal(invoke('floorQuickSales', cur, true).find(s => !s.exclusion).price, 3000);
+  assert.equal(invoke('floorSales', cur, true).find(s => !s.odd && !s.mismatch).price, 3000);
+  assert.match(invoke('floorSaleListingMismatch', { ...sales[4], sourcePcName:long['product-name'] }, p), /long box/);
+  assert.equal(invoke('floorSaleListingMismatch', sales[0], long), null);
+  assert.ok(invoke('floorOdd', {title:p['product-name'] + ' PS1 missing original long box'}, 'cib', null, long));
+  assert.match(invoke('floorSaleListingMismatch', sales[4], long, sales[4].title, true), /unconfirmed/);
+  const doom = { ...p, 'product-name':'Doom' };
+  assert.equal(invoke('floorListingMismatch','Doom PS1 CIB',doom),null);
+  assert.match(invoke('floorListingMismatch','Long Case Doom PS1 CIB',doom),/long box/);
+  assert.equal(invoke('floorListingMismatch','Longbox Doom PS1 CIB',{ ...doom,'product-name':'Doom [Long Box]' }),null);
+  assert.ok(invoke('floorListingMismatch','Doom PS1 Longbox Greatest Hits',{ ...doom,'product-name':'Doom [Long Box]' }));
+  for (const game of [p, doom]) {
+    const cur = { product:{ ...game, hasLongBoxEdition:true }, condition:'cib', amazon:{ found:true, title:game['product-name'] + ' PS1',
+      asin:'B000000001', lowest:7274, amazonIdentity:{ decision:'match', ps1Case:'long_box' } } };
+    assert.match(invoke('floorAmazonMismatch',cur),/long box/);
+    assert.equal(invoke('floorAmazonLowest',cur),null);
+    cur.amazon.amazonIdentity = { decision:'match' };
+    assert.match(invoke('floorAmazonMismatch',cur),/case format unconfirmed/);
+    cur.amazon.amazonIdentity.ps1Case = 'jewel_case';
+    assert.equal(invoke('floorAmazonMismatch',cur),null);
+    cur.product['product-name'] += ' [Long Box]';
+    assert.match(invoke('floorAmazonMismatch',cur),/jewel case/);
+    cur.amazon.amazonIdentity.ps1Case = 'long_box';
+    assert.equal(invoke('floorAmazonMismatch',cur),null);
+  }
+});
 test('Lunar collector audit recognizes spelling and factory contents but keeps incomplete and extra-item exclusions', () => {
   const p = {id:'45141','product-name':"Lunar 2 Eternal Blue Complete [Collector's Edition]",'console-name':'Playstation','cib-price':19948};
   const accepted = [
