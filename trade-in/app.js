@@ -4575,8 +4575,15 @@ async function fetchFloorAmazonSingle(product, condition, request) {
       const referenceErrors = {};
       const identityReviews = new Map();
       let identityUnavailable = false;
-      async function reviewedOffer(offer) {
-        if (!reviewAmazon || FLOOR_AMAZON_VERIFIED_EDITIONS[offer.asin]) return offer;
+      // An empty platform field or "No Operating System" can go to image
+      // review. A named conflicting console still fails the catalog check.
+      function previewIssue(item, targetCondition, fallback) {
+        if (reviewAmazon && floorAmazonNeutralPlatform(item))
+          return floorAmazonCandidateMismatch({ ...item, platforms:[] }, product, targetCondition, false);
+        return floorAmazonCandidateMismatch(item, product, targetCondition, fallback);
+      }
+      async function reviewedOffer(offer, targetCondition, fallback) {
+        if (!reviewAmazon) return floorAmazonMismatch({ product, condition:targetCondition, amazon:offer }) ? null : offer;
         // A product can supply Used, New, MSRP and publisher evidence. Check its
         // identity once, before any of those references can win.
         if (!identityReviews.has(offer.asin)) {
@@ -4586,13 +4593,16 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         }
         const review = await identityReviews.get(offer.asin);
         if (review.decision === 'unavailable') identityUnavailable = true;
-        if (review.decision === 'mismatch' && review.evidence) {
-          if (!rejected.some(row => row.asin === offer.asin && row.aiIdentity)) {
-            rejected.push({ asin: offer.asin, title: offer.title, aiIdentity: true, reason: `AI · ${review.source}: ${review.evidence}` });
-          }
+        const checked = { ...offer, amazonIdentity:review };
+        const reason = review.decision === 'match' ? floorAmazonMismatch({ product, condition:targetCondition, amazon:checked })
+          || (fallback && !floorAmazonPlatformConfirmed(checked, product) ? 'Amazon platform unconfirmed' : '')
+          : review.evidence || (review.decision === 'unavailable' ? 'Amazon identity check unavailable' : 'Amazon game or edition unconfirmed');
+        if (reason) {
+          if (!rejected.some(row => row.asin === offer.asin && row.aiIdentity))
+            rejected.push({ asin:offer.asin, title:offer.title, aiIdentity:true, reason:`AI · ${review.source || 'catalog'}: ${reason}` });
           return null;
         }
-        return { ...offer, amazonIdentity: review };
+        return checked;
       }
       const requestKey = (route, params) => JSON.stringify([route, params]);
       async function resumeRequest(route, params) {
@@ -4635,7 +4645,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
           }
           if (renewedFallback && !AMAZON_RENEWED_RE.test(c.title)) return false;
           seen.add(c.asin);
-          const reason = floorAmazonCandidateMismatch({ ...c, renewedFallback, newReference: cond === 'used' && !renewedFallback }, product, condition, fallback);
+          const reason = previewIssue({ ...c, renewedFallback, newReference: cond === 'used' && !renewedFallback }, condition, fallback);
           if (reason) rejected.push({ asin: c.asin, title: c.title, reason });
           if (!reason && !renewedFallback) regularCandidates.set(c.asin, { ...c, matchMethod: fallback ? 'title/platform search' : 'barcode' });
           return !reason;
@@ -4650,15 +4660,11 @@ async function fetchFloorAmazonSingle(product, condition, request) {
               newReference: cond === 'used' && !renewedFallback && offerCond === 'new' };
             const reason = offer.asin !== c.asin ? 'Amazon returned a different catalog item'
               : renewedFallback && !AMAZON_RENEWED_RE.test(offer.title) ? 'Renewed identity changed during offer lookup'
-              : floorAmazonCandidateMismatch(offer, product, condition, fallback);
+              : previewIssue(offer, condition, fallback);
             if (reason) { rejected.push({ asin: c.asin, title: offer.title, reason }); return; }
             if (offer.found) {
-              const checked = await reviewedOffer(offer);
-              if (checked) {
-                const packagingIssue = floorPs1Game(product) && floorAmazonMismatch({ product, condition, amazon: checked });
-                if (packagingIssue) rejected.push({ asin:c.asin, title:offer.title, reason:packagingIssue });
-                else verified.push({ ...checked, offerCondition: offerCond, matchMethod: fallback ? 'title/platform search' : 'barcode' });
-              }
+              const checked = await reviewedOffer(offer, condition, fallback);
+              if (checked) verified.push({ ...checked, offerCondition: offerCond, matchMethod: fallback ? 'title/platform search' : 'barcode' });
             }
         }));
         const failure = results.find(r => r.status === 'rejected');
@@ -4708,6 +4714,11 @@ async function fetchFloorAmazonSingle(product, condition, request) {
           }
         } finally { await Promise.allSettled(prefetch); }
         await finishOffers();
+        if (reviewAmazon && floorPs1Game(product) && condition !== 'loose' && !priced().length) {
+          const packaging = FLOOR_LONG_BOX.test(product['product-name']) ? 'long box' : 'jewel case';
+          await catalog({ q:`${floorVariantName(product)} PS1 ${packaging}` });
+          await finishOffers();
+        }
         const regularPrices = priced();
         // A regular New offer is a reason to compare refurbished copies for CIB,
         // even when the regular catalog already has a price.
@@ -4727,10 +4738,9 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         await Promise.all([...regularCandidates.values()].map(async item => {
           try {
             const used = await resumeRequest('amazon/offers', { asin: item.asin, cond: 'used' });
-            if (used.asin === item.asin && used.found && !floorAmazonCandidateMismatch(used, product, 'cib', item.matchMethod !== 'barcode')) {
-              const checked = await reviewedOffer(used);
-              if (checked && !floorAmazonMismatch({ product, condition:'cib', amazon:checked }))
-                verified.push({ ...checked, offerCondition: 'used', displayOnly: true, matchMethod: item.matchMethod });
+            if (used.asin === item.asin && used.found && !previewIssue(used, 'cib', item.matchMethod !== 'barcode')) {
+              const checked = await reviewedOffer(used, 'cib', item.matchMethod !== 'barcode');
+              if (checked) verified.push({ ...checked, offerCondition: 'used', displayOnly: true, matchMethod: item.matchMethod });
             }
           } catch (err) { referenceErrors.used = err.message; }
         }));
@@ -6429,13 +6439,16 @@ const FLOOR_PLATFORMS = [
   /\b(?:gba|gameboy advance|game boy advance)\b/, /\b(?:gameboy|game boy) color\b/,
   /\b(?:gameboy|game boy)\b(?! (?:advance|color))/, /\bsega saturn\b/, /\bdreamcast\b/,
 ];
+const floorAmazonNeutralPlatform = item => (item.platforms || []).every(p => /^(?:|no operating system|not specified|unknown|n a)$/i.test(norm(p)));
 function floorAmazonPlatformConfirmed(candidate, product) {
   if (floorXboxReissuePlatformMatch(candidate, product)) return true;
   const system = norm(product?.['console-name']).replace(/^(?:pal|jp) /, '');
   const wanted = FLOOR_PLATFORMS.filter((re) => re.test(system));
   // Amazon sometimes joins the generation to the catalog platform name.
   // Normalize that spelling without treating another generation as a match.
-  const evidence = [candidate.title, ...(candidate.platforms || [])].map(value => norm(value).replace(/\bplaystation([1-5])\b/g, 'playstation $1'));
+  const platforms = floorAmazonNeutralPlatform(candidate) && candidate.amazonIdentity?.decision === 'match'
+    && candidate.amazonIdentity.coverPlatform ? [candidate.amazonIdentity.coverPlatform] : candidate.platforms || [];
+  const evidence = [candidate.title, ...platforms].map(value => norm(value).replace(/\bplaystation([1-5])\b/g, 'playstation $1'));
   return wanted.length ? wanted.some((re) => evidence.some((s) => re.test(s))) : evidence.some((s) => hasPhrase(s, system));
 }
 // Matching depends on identity, not price or verification state. Background
@@ -6882,7 +6895,7 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
   }
   const mismatch = floorListingMismatch(matchingTitle, cur.product, `${regionEvidence} ${floorAmazonRegionTitle(cur.amazon)}`);
   if (mismatch) return mismatch;
-  if (cur.amazon.platforms?.length && !floorAmazonPlatformConfirmed({ title: '', platforms: cur.amazon.platforms }, cur.product)) return 'Different or unconfirmed Amazon catalog platform';
+  if (cur.amazon.platforms?.length && !floorAmazonPlatformConfirmed({ ...cur.amazon, title:'' }, cur.product)) return 'Different or unconfirmed Amazon catalog platform';
   const rhythm = rhythmKind(cur.product?.['product-name']);
   // Amazon Used does not distinguish loose from CIB, so do not claim a manual/box is verified.
   if (!floorIsHardware(cur.product) && (floorOdd({ title: cur.amazon.title }, !cur.amazon.newLikeNewFallback && (cur.condition === 'new' || cur.amazon.newReference) ? 'new' : 'loose', rhythm, cur.product, false)

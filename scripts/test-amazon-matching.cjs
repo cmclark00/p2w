@@ -23,6 +23,37 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('PS1 re-searches by case format and verifies ambiguous Amazon candidates once per ASIN', async () => {
+    const title = 'WWF Wrestlemania The Arcade Game';
+    const p = {id:'4924','product-name':title,'console-name':'Playstation',hasLongBoxEdition:true};
+    const tall = candidate('B000000101',title,['PlayStation']);
+    const uncertain = candidate('B000000102',title,['PlayStation']);
+    const square = candidate('B000000103',title,['No Operating System']);
+    const wrongSystem = candidate('B000000104',title,['Sega Saturn']);
+    const reviews = [], queries = [];
+    const e = engine(async (route, params) => {
+      if (route === 'amazon/catalog') {
+        queries.push(params.q);
+        return { candidates:params.q?.endsWith('PS1 jewel case') ? [wrongSystem, square] : [uncertain, tall] };
+      }
+      if (route === 'floor/ai-amazon') {
+        reviews.push(params.asin);
+        return params.asin === uncertain.asin ? {decision:'unclear'} : {decision:'match',source:'image',coverPlatform:'PlayStation',
+          ps1Case:params.asin === tall.asin ? 'long_box' : 'jewel_case',evidence:'Identified packaging and platform on cover'};
+      }
+      const item = [tall, uncertain, square].find(row => row.asin === params.asin);
+      assert.ok(item, 'no offer request for explicitly wrong platform');
+      return offer(item,item === tall ? 7274 : item === uncertain ? 900 : 3000);
+    });
+    e.run('floorAiSet = true');
+    const result = await e.fetch(p,'cib');
+    assert.ok(queries.some(q => q?.endsWith('PS1 jewel case')));
+    assert.deepEqual(reviews.sort(),[tall.asin, uncertain.asin, square.asin]);
+    assert.equal(result.asin,square.asin);
+    assert.equal(result.references.used.asin,square.asin);
+    assert.equal(result.references.new.asin,square.asin);
+    assert.ok(result.rejected.some(row => row.asin === uncertain.asin));
+  });
   await test('Madden checks each eligible Amazon ASIN once and falls back after a conflicting cover', async () => {
     const p = {id:'27','product-name':'Madden NFL 27','console-name':'Playstation 5','cib-price':3000};
     const wrong = candidate('B000000026','Madden NFL 27',['PlayStation 5']);

@@ -119,6 +119,11 @@ try {
   $boxed = review_fixture($ps1, 200, 'floor_ai_amazon');
   if ($boxed['ps1Case'] !== 'long_box' || !in_array('ps1Case', end($sent)['text']['format']['schema']['required'], true))
     throw new RuntimeException('PS1 photographed case format missing');
+  $ps1['game'] .= ' [Long Box]';
+  $answer['coverPlatform'] = 'PS1';
+  $matchingBox = review_fixture($ps1, 200, 'floor_ai_amazon');
+  if ($matchingBox['decision'] !== 'match' || $matchingBox['coverPlatform'] !== 'PS1')
+    throw new RuntimeException('Could not confirm the named long-box release from the cover');
   $amazonPhotos = [];
   $ps1['asin'] = 'B000000902';
   if (review_fixture($ps1, 200, 'floor_ai_amazon')['ps1Case'] !== 'unclear')

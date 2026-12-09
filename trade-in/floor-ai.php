@@ -160,6 +160,7 @@ function floor_ai_cover_words(string $text): string {
 
 function floor_ai_cover_platform(string $text): string {
   $name = floor_ai_cover_words($text);
+  if (in_array($name, ['playstation','psx'], true)) return 'playstation 1';
   return preg_replace('/^(?:ps|playstation)\s*([1-5])$/', 'playstation $1', $name);
 }
 
@@ -176,7 +177,12 @@ function floor_ai_amazon_decision(array $row, array $fields, array $photos, arra
   $platform = trim((string)($row['coverPlatform'] ?? ''));
   if ($photos && $game !== '' && $platform !== '' && strlen($game) <= 400 && strlen($platform) <= 120) {
     $cover = floor_ai_cover_words($game);
-    $wanted = floor_ai_cover_words($target['game']);
+    $wantedGame = $target['game'];
+    // The box shape can establish the catalog suffix even when "Long Box"
+    // isn't printed as part of the game title on the cover.
+    if (($row['ps1Case'] ?? '') === 'long_box' && floor_ai_cover_platform($target['platform']) === 'playstation 1')
+      $wantedGame = preg_replace('/\[long[ -]*(?:box|case)(?: edition)?\]/i', '', $wantedGame);
+    $wanted = floor_ai_cover_words($wantedGame);
     $samePlatform = floor_ai_cover_platform($platform) === floor_ai_cover_platform($target['platform']);
     $evidence = "Cover reads “{$game}” and “{$platform}”.";
     // A changed number in the same title is consequential even if the catalog
@@ -187,7 +193,7 @@ function floor_ai_amazon_decision(array $row, array $fields, array $photos, arra
       && preg_match('/^playstation [1-5]$/', floor_ai_cover_platform($target['platform']));
     if ($differentNumber || $differentPlayStation) return ['decision'=>'mismatch','source'=>'image','evidence'=>$evidence];
     if (($row['releaseContext'] ?? '') === 'consistent' && $cover !== '' && $cover === $wanted && $samePlatform)
-      return ['decision'=>'match','source'=>'image','evidence'=>$evidence];
+      return ['decision'=>'match','source'=>'image','evidence'=>$evidence,'coverPlatform'=>$platform];
     if (!$samePlatform || $cover !== $wanted) return $unclear;
   }
   if (($row['releaseContext'] ?? '') === 'consistent' && $row['decision'] === 'match' && $supported
