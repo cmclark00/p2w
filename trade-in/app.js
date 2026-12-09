@@ -4141,7 +4141,7 @@ const floorAmazonProgress = new Map(); // successful request results retained on
 const amazonCond = (condition) => (condition === 'new' ? 'new' : 'used');
 const AMZ_SUB = { new: 'New', mint: 'Mint', like_new: 'Like new', very_good: 'Very good', good: 'Good', acceptable: 'Acceptable', poor: 'Poor', club: 'Club', oem: 'OEM', warranty: 'Warranty', refurbished_warranty: 'Refurbished', refurbished: 'Refurbished', open_box: 'Open box', other: 'Other' };
 
-const FLOOR_HELPER_RECOMMENDED = '1.1.14';
+const FLOOR_HELPER_RECOMMENDED = '1.1.15';
 function floorHelperStatusInfo(helper) {
   if (!helper?.available) return { state: 'missing', text: 'Not connected', hint: 'Enable the helper in this Chrome profile, then refresh the page. No response does not prove it is uninstalled.' };
   const version = typeof helper.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(helper.version) ? helper.version : null;
@@ -5339,7 +5339,9 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         }
         result.issues.push({ code: value?.state === 'unavailable' ? 'helper' : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page });
         return { ...result, interruptedAt: page, state: rows.size ? 'ready' : value?.state || 'unknown', partial: true,
-          reason: value?.reason || 'The next sold-results page could not be verified. Review or retry the search.' };
+          reason: value?.reason === 'Direct eBay search unavailable. Sign in to eBay in Chrome, then retry.'
+            ? 'The helper could not read the sold-results page. Update the helper for a specific failure reason.'
+            : value?.reason || 'The next sold-results page could not be verified. Review or retry the search.' };
       }
       const sales = recoveredSales || validSales(value);
       const before = rows.size;
@@ -6094,6 +6096,10 @@ function floorKnownGameTitle(title, product) {
   // The original Xbox release is commonly sold simply as "Scarface". Normalize
   // its full name on both sides, retaining sequel/subtitle conflicts and extras.
   if (floorScarfaceXboxProduct(product)) title = title.replace(/\bscarface\s*:?\s*the world is yours\b/gi, 'Scarface');
+  if (/^(?:playstation|playstation 1|ps1|psx)$/.test(floorGamePlatform(product))
+    && norm(floorVariantName(product)) === 'crash bandicoot warped') {
+    title = title.replace(/\bcrash\s+bandicoot\s+(?:3|III)\s*[:\-–—]?\s*warped\b/gi, 'Crash Bandicoot Warped');
+  }
   // Brawl sellers include its explicit ESRB rating, not a different subtitle.
   if (floorGamePlatform(product) === 'wii' && norm(floorVariantName(product)) === 'super smash bros brawl') {
     title = title.replace(/\bT\s*[-–—]\s*Teen\b/gi, ' ');

@@ -10,6 +10,7 @@ const parse = values => invoke(reader, 'parseEbaySearchCard', { ...card, ...valu
 assert.equal(parse().price, 4000); assert.equal(parse().shipping, 612); assert.equal(parse().date, '2026-09-12');
 assert.equal(parse().state, 'sold', 'Offering negotiation is not proof an offer was accepted');
 assert.equal(parse().sellerCountry,'United States');
+assert.equal(parse({sold:'SOLD DEC 2, 2026'}).date,'2026-12-02');
 assert.equal(parse({location:'Located in: Canada'}).sellerCountry,'Canada');
 assert.equal(parse({location:'Located in Italy'}).locationSource,'ebay-located-in');
 assert.equal(parse({location:'Ships worldwide'}).sellerCountry,null,'Delivery destinations are not seller location');
@@ -32,6 +33,16 @@ const doc = { querySelector: selector => selector === '#srp-results-heading' ? e
   querySelectorAll: selector => selector === '#srp-river-results li.s-card' ? [row] : [], defaultView: { getComputedStyle: () => ({ textDecorationLine: '' }) } };
 assert.equal(invoke(reader, 'readEbaySearch', doc, href, query).sales[0].price, 4000);
 assert.equal(invoke(reader, 'readEbaySearch', doc, href, query).sales[0].sellerCountry,'United States');
+const accessibleOnly = {...doc,querySelector:s=>s==='#srp-results-heading'
+  ? el('7 results for '+query,{closest:q=>q.includes('.s-clipped')?{}:null}) : null};
+assert.equal(invoke(reader,'readEbaySearch',accessibleOnly,href,query).sales.length,1);
+const alternateCard = { ...row, querySelector(selector) {
+  if (selector === '.s-card__title') return el(card.title);
+  if (selector === 'a.s-card__link[href*="/itm/"]') return {href:card.url};
+  if (selector === '.s-card__caption .positive') return el('SOLD DEC 2, 2026',{classList:{contains:s=>s==='positive'}});
+  return null;
+} };
+assert.equal(invoke(reader,'readEbaySearch',{...doc,querySelectorAll:()=>[alternateCard]},href,query).sales[0].id,parse().id);
 card.condition = 'Very Good - Refurbished';
 assert.equal(invoke(reader, 'readEbaySearch', doc, href, query).sales[0].conditionText, card.condition,
   'Existing helper preserves the refurbished grade observed on Urban Chaos');
@@ -58,6 +69,18 @@ const sold = parse(), ready = rows => ({ state: 'ready', sales: rows, checkedAt:
 const base = () => ({ product, condition: 'cib', sales: { cib: [{ ...sold, price: 2500, source: undefined, state: undefined }] }, typed: null, pick: null, amazon: { found: false }, directEbay: { result: ready([sold]) } });
 const result = c => invoke(ctx, 'floorResult', c);
 const rows = c => invoke(ctx, 'floorSales', c);
+const crash = {'product-name':'Crash Bandicoot Warped','console-name':'Playstation','cib-price':1999};
+const crashTitle = 'Crash Bandicoot 3 Warped PS1 PlayStation 1 Complete - 1YR Warranty - Excellent';
+const crashSale = {...sold, title:crashTitle, price:4295, conditionText:'Excellent - Refurbished',
+  date:new Date().toISOString().slice(0,10), shipping:0};
+const crashScan = {...base(), product:crash, sales:{cib:[]}, directEbay:{result:ready([crashSale])}};
+const matchedCrash = rows(crashScan)[0];
+assert.equal(matchedCrash.odd,false);
+assert.equal(invoke(ctx,'floorEbayResult',matchedCrash,crash,{...crashSale,state:'multi-sold',unitsSold:2},'cib').state,'multi-sold');
+assert.equal(invoke(ctx,'floorEbayResult',matchedCrash,crash,{...crashSale,state:'offer'},'cib').state,'offer');
+for (const title of [crashTitle+' Greatest Hits',crashTitle+' & Crash Bandicoot 2',crashTitle.replace('3 Warped','2 Cortex Strikes Back')]) {
+  assert.ok(invoke(ctx,'floorSaleListingMismatch', {...crashSale,title}, crash), title);
+}
 // Urban Chaos: a matching $99.88 CIB sale was lost because eBay labels it refurbished.
 const urbanProduct = { id: 'urban-chaos', 'product-name': 'Urban Chaos Riot Response', 'console-name': 'Playstation 2', 'cib-price': 4400, 'loose-price': 3000 };
 const refurbishedSale = parse({ title: 'Urban Chaos Riot Response PS2 Complete CIB', price: '$99.88',
@@ -690,6 +713,10 @@ async function checkScarfaceShortSearch() {
   assert.ok(removed.includes(11)); assert.ok(!removed.includes(1)); assert.equal(timers.size, 0, 'All queue and active watchdogs cleared');
   const timeout = send('Unreachable Game PS4'); await flush(); for (const fn of [...timers]) fn();
   assert.equal((await timeout).state, 'unknown'); await flush(); assert.equal(timers.size, 0);
+  const badLayout = send('Unreadable sold layout PS4'); await flush();
+  const reason = 'The helper could not identify the sold-results heading on the eBay page.';
+  requests.at(-1).resolve({state:'unknown',sales:[],reason});
+  assert.equal((await badLayout).reason,reason);
   const pageListeners = new Set(), messages = [];
   const pageWindow = { addEventListener: (t, f) => pageListeners.add(f), removeEventListener: (t, f) => pageListeners.delete(f),
     postMessage: data => queueMicrotask(() => { for (const f of [...pageListeners]) f({ data, source: pageWindow, origin: 'https://play2wingames.com' }); }) };

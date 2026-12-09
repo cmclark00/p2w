@@ -1220,7 +1220,13 @@ The site's **only server-side code**. Everything else is static.
     in bulk audits. Capabilities search:1/pagination:1/location:1 gate new messages; older helpers prompt update.
     Search cache: 40 queries, 5 minutes; unknown 20 seconds. Queue max 3, one active;
     18s active / 24s total watchdog, owner-close cleanup. Missing login/challenges/layout
-    failures remain unknown, never zero sales. Scripts ebay-search-reader/background.js
+    failures remain unknown, never zero sales. Helper 1.1.15 accepts uppercase
+    sold dates, accessibility-only result headings and alternate title/caption
+    markup. Search errors retain the reader's reason. Its stability and timeout
+    checks use wall time because Chrome can throttle inactive-tab timers.
+    The PS1 Warped title matcher recognizes the full “Crash Bandicoot 3: Warped”
+    alias and retains normal edition, bundle and high-sale checks.
+    Scripts ebay-search-reader/background.js
     are included in the manual ZIP. Tests: test-ebay-search.cjs; parser fields verified
     against live s-card markup and The Order 1886 $40 sale on Oct. 26, 2026.
   - **Shared direct eBay sales cache (helper 1.1.12):** the staff-only
