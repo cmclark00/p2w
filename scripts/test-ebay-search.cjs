@@ -149,7 +149,7 @@ assert.equal(rows(delivered).find(s=>s.id===sold.id).shipping,null,'Unknown ship
 assert.equal(rows(delivered).find(s=>s.id===sold.id).price,1070,'Never invent shipping');
 assert.equal(invoke(ctx, 'floorEbaySearchQuery', wwe), 'WWE 2K20 PS4');
 assert.equal(new URL(invoke(ctx, 'floorLinks', wwe, 'cib').ebay).searchParams.get('_nkw'), 'WWE 2K20 PS4', 'Manual link has no complete/CIB query restriction');
-// Compare against the actual helper URL builder so manual links cannot silently narrow discovery.
+// Staff links add the selected condition to the helper's ranked discovery query.
 const helperUrls = vm.createContext({ chrome: { runtime: { onMessage: { addListener() {} } }, tabs: { onRemoved: { addListener() {} } } } });
 vm.runInContext(fs.readFileSync('trade-in/browser-helper/ebay-search-background.js', 'utf8'), helperUrls);
 for (const p of [wwe, urbanProduct, product,
@@ -159,10 +159,15 @@ for (const p of [wwe, urbanProduct, product,
   assert.equal(invoke(ctx, 'floorEbaySearchUrl', query), helperUrl, 'Cached-result link matches live helper discovery');
   for (const condition of ['loose', 'cib', 'new']) {
     const link = invoke(ctx, 'floorLinks', p, condition).ebay;
-    assert.equal(link, helperUrl, `${p['product-name']} ${condition}: staff link matches helper filters, sort and page size`);
     const params = new URL(link).searchParams;
-    assert.equal(params.has('LH_ItemCondition'), false, 'Do not hide refurbished/open-box grades before local eligibility checks');
-    assert.equal(params.has('_sacat'), false, 'No category restriction absent from helper discovery');
+    assert.equal(params.get('LH_ItemCondition'), condition === 'new' ? '1000' : '1500|2000|2010|2020|2030|2500|2750|3000|4000|5000|6000');
+    params.delete('LH_ItemCondition');
+    assert.deepEqual([...params], [...new URL(helperUrl).searchParams]);
+    const html = invoke(ctx, 'floorDirectSearchHtml', {...base(), product:p, condition, directEbay:{
+      result:{state:'ready',sales:[],url:helperUrl,sharedCache:'fresh'},shortSearch:{query:'Short PS4'}}});
+    const urls = [...html.matchAll(/href="([^"]+)"/g)].map(m=>new URL(m[1].replace(/&amp;/g,'&')));
+    assert.deepEqual(urls.map(u=>u.searchParams.get('_nkw')), [query, 'Short PS4']);
+    assert.ok(urls.every(u=>u.searchParams.get('LH_ItemCondition') === new URL(link).searchParams.get('LH_ItemCondition')));
   }
 }
 assert.equal(invoke(ctx, 'floorEbaySearchQuery', product), 'Order 1886 PS4', 'Discover omitted edition labels; result matching still enforces the selected edition');

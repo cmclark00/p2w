@@ -969,11 +969,10 @@ item prices agree. Hidden offers and ended listings stay excluded.
    copy must still match its region (PAL with PAL, Japanese with Japanese).
    Standard US inventory still excludes sellers outside North America.
 
-   **eBay sold** opens the same search as the Chrome helper: the current game's
-   short search title, sold/completed listings, highest price plus shipping first,
-   and 120 results per page. It includes all condition grades, including refurbished;
-   the tool applies the selected condition, edition and bundle checks after reading
-   results. The eBay page itself can therefore show listings the tool excludes.
+   **eBay sold** opens sold listings for the current game, highest price plus
+   shipping first. **New** selects Brand New. **Loose** and **CIB** select
+   used, open-box and refurbished grades. On eBay, check each listing for the
+   included packaging. The tool checks packaging, edition and bundles when pricing.
    **Type a different price**, its price field, and **Use automatic price** stay
    pinned beside the shelf price while editing on wider screens (beneath it on
    phones). Desktop controls align horizontally in two rows, with condition and

@@ -4105,10 +4105,15 @@ function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging
     || (condition !== 'new' && sealed);
 }
 
-// Match the helper's broad discovery URL; condition/category filters can hide refurbished sales.
-// Eligibility is checked locally after discovery, not through eBay's search facets.
-function floorEbaySearchUrl(query) {
-  return 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=16&_ipg=120&_pgn=1';
+// eBay grades describe wear or refurbishment. Loose vs. CIB requires inspecting the listing.
+function floorEbaySearchUrl(query, condition) {
+  const url = 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=16&_ipg=120&_pgn=1';
+  if (condition === 'new') return url + '&LH_ItemCondition=1000';
+  if (condition === 'loose' || condition === 'cib') {
+    // Open box, refurbished grades, and used grades (including media-specific grades).
+    return url + '&LH_ItemCondition=' + encodeURIComponent('1500|2000|2010|2020|2030|2500|2750|3000|4000|5000|6000');
+  }
+  return url;
 }
 // Links for double-checking a price on eBay, GameStop, Amazon, or PriceCharting.
 function floorLinks(p, condition) {
@@ -4117,7 +4122,7 @@ function floorLinks(p, condition) {
   const q = (s) => encodeURIComponent(s.replace(/\s+/g, ' ').trim());
   return {
     // Short identity query, highest total first; do not require CIB/complete words.
-    ebay: floorEbaySearchUrl(floorEbaySearchQuery(p)),
+    ebay: floorEbaySearchUrl(floorEbaySearchQuery(p), condition),
     gamestop: `https://www.gamestop.com/search/?q=${q(name)}`,
     amazon: `https://www.amazon.com/s?k=${q(floorNetworkAdapterProduct(p) ? floorEbaySearchQuery(p) : `${name} ${sys}`)}`,
     pc: /^\d+$/.test(String(p.id)) ? pcUrl(p.id) : '',
@@ -5448,8 +5453,8 @@ function floorDirectSearchHtml(cur) {
   const retry = !s.loading && r?.state !== 'unavailable' && (r?.sharedCache || r?.state !== 'ready' || warnings.length);
   const interrupted = r?.interruptedAt || s.standard?.result?.interruptedAt;
   const short = s.shortSearch;
-  const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>${short.partial ? ' (some results unreadable)' : ''}` : '';
-  return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(r.url)}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${r?.sharedCache && !interrupted ? 'Run full search' : 'Retry search'}</button>` : ''}</p>`;
+  const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query, cur.condition))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>${short.partial ? ' (some results unreadable)' : ''}` : '';
+  return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(floorEbaySearchUrl(floorEbaySearchQuery(cur.product), cur.condition))}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${r?.sharedCache && !interrupted ? 'Run full search' : 'Retry search'}</button>` : ''}</p>`;
 }
 function floorEbayResult(sale, product, result, condition) {
   const id = floorSaleKey(sale);
@@ -7572,7 +7577,7 @@ function renderFloorPricer() {
       ${links.pc ? `<a href="${esc(links.pc)}" target="_blank" rel="noopener noreferrer" title="Open this product on PriceCharting (new tab)">` : '<span>'}PriceCharting ${esc(GAME_CONDITIONS[cur.condition])} <strong class="pricecharting-market-price">${money(Number(p[PC_FIELDS.market[cur.condition]]) || null)}</strong>${links.pc ? ' ↗</a>' : '</span>'}
       ${quick ? `<span class="muted">Marketplace research skipped · under ${money(FLOOR_QUICK_CUTOFF)}</span>` : floorAmazonReferencesHtml(cur, b, true)}
       ${b.msrp ? `<a href="${esc(b.msrpUrl)}" target="_blank" rel="noopener noreferrer">MSRP <strong>${money(b.msrp)}</strong> · minus $5 ↗</a>` : ''}
-      <a href="${esc(links.ebay)}" target="_blank" rel="noopener noreferrer" title="Open the helper's eBay sold search, including refurbished listings (new tab)">eBay sold ↗</a>
+      <a href="${esc(links.ebay)}" target="_blank" rel="noopener noreferrer" title="Open eBay sold listings filtered for the selected condition (new tab)">eBay sold ↗</a>
     </div>
     </div>
     <div class="floor-price-context">
