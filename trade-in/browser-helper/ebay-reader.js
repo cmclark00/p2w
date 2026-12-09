@@ -40,8 +40,22 @@ function readEbaySale(doc, id, href) {
   // Sold search card and its item price before using it, always with review.
   // Scope to the original item's quantity panel, never recommendations/prose.
   const quantity = main.querySelector('.x-quantity');
-  const counts = visible(quantity) ? [...quantity.querySelectorAll('.x-quantity__availability')]
+  let counts = visible(quantity) ? [...quantity.querySelectorAll('.x-quantity__availability')]
     .filter(visible).flatMap(e => [...e.textContent.matchAll(/(?:^|[^\d,])([\d,]+)\s+sold\b/gi)].map(m => Number(m[1].replace(/,/g, '')))) : [];
+  // A second layout puts the counter beside the availability text. Limit the
+  // fallback to the visible quantity control and its own compact stock panel.
+  if (!counts.length) {
+    const input = main.querySelector('input#qtyTextBox');
+    if (visible(input)) {
+      for (let panel = input.parentElement; panel && panel !== main; panel = panel.parentElement) {
+        const panelText = panel.innerText?.trim() || '';
+        if (panelText.length > 180) break;
+        if (!/\bout of stock\b/i.test(panelText)) continue;
+        counts = [...panelText.matchAll(/(?:^|[\s·•])([\d,]+)\s+sold(?=$|[\s·•])/gi)].map(m => Number(m[1].replace(/,/g, '')));
+        if (counts.length) break;
+      }
+    }
+  }
   const unitsSold = counts.length === 1 && Number.isSafeInteger(counts[0]) && counts[0] > 0 ? counts[0] : null;
   const prices = [...primary.querySelectorAll('.x-price-primary__price')].filter(visible).map(e => e.textContent.trim());
   if (prices.length !== 1 || !/^US\s*\$\s*[\d,]+(?:\.\d{2})?$/.test(prices[0])) return unknown;
@@ -82,7 +96,8 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     }
     const value = readEbaySale(document, message.id, location.href), key = JSON.stringify(value);
     if (key !== previous) { previous = key; stableSince = Date.now(); }
-    if (document.readyState === 'complete' && value.state !== 'unknown' && Date.now() - started >= 2000 && Date.now() - stableSince >= 1000) {
+    const stableFor = Date.now() - stableSince;
+    if (value.state !== 'unknown' && Date.now() - started >= 2000 && stableFor >= (document.readyState === 'complete' ? 1000 : 2000)) {
       clearInterval(timer); respond(value);
     } else if (Date.now() - started > 9000) { clearInterval(timer); respond(value); }
   }, 500);

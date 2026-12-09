@@ -19,8 +19,9 @@ for (const kind of ['gs', 'ebay']) {
         return;
       }
       const labels = { in: 'In stock online', out: 'Out of stock online', sold: 'Sold', ended: 'Ended without a confirmed sale', offer: 'Accepted offer or hidden final price', unknown: 'Unverified — open the original listing to check' };
-      const price = result.state === 'sold' && Number.isSafeInteger(result.price) ? ` · $${(result.price / 100).toFixed(2)}` : '';
-      output.textContent = (labels[result.state] || labels.unknown) + price + (result.title ? ` · ${result.title}` : '');
+      const label = result.state === 'multi-sold' ? `${result.unitsSold} sold · match the displayed price to a dated sold result for review` : labels[result.state] || labels.unknown;
+      const price = ['sold', 'multi-sold'].includes(result.state) && Number.isSafeInteger(result.price) ? ` · $${(result.price / 100).toFixed(2)}` : '';
+      output.textContent = label + price + (result.title ? ` · ${result.title}` : '');
     } catch (_) {
       output.textContent = 'Check unavailable. Reload this page or review the listing manually.';
     } finally { button.disabled = false; }

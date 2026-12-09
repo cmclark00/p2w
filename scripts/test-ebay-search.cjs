@@ -30,7 +30,7 @@ const row = el('', { querySelector(selector) {
 } });
 const query = 'The Order 1886 Steelbook PS4', href = 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=16';
 const doc = { querySelector: selector => selector === '#srp-results-heading' ? el('1 result for ' + query) : null,
-  querySelectorAll: selector => selector === '#srp-river-results li.s-card' ? [row] : [], defaultView: { getComputedStyle: () => ({ textDecorationLine: '' }) } };
+  querySelectorAll: selector => selector.split(', ').includes('#srp-river-results li.s-card') ? [row] : [], defaultView: { getComputedStyle: () => ({ textDecorationLine: '' }) } };
 assert.equal(invoke(reader, 'readEbaySearch', doc, href, query).sales[0].price, 4000);
 assert.equal(invoke(reader, 'readEbaySearch', doc, href, query).sales[0].sellerCountry,'United States');
 const accessibleOnly = {...doc,querySelector:s=>s==='#srp-results-heading'
@@ -71,6 +71,26 @@ const result = c => invoke(ctx, 'floorResult', c);
 const rows = c => invoke(ctx, 'floorSales', c);
 const crash = {'product-name':'Crash Bandicoot Warped','console-name':'Playstation','cib-price':1999};
 const crashTitle = 'Crash Bandicoot 3 Warped PS1 PlayStation 1 Complete - 1YR Warranty - Excellent';
+// Listing photos carry the seller title on carousel cards. Catalog subtitles can name another game.
+function carouselResult(title, amount, status = 'SOLD NOV 17, 2026') {
+  const link = el('', {href: 'https://www.ebay.com/itm/287370420434', querySelectorAll: () => [{alt: title + ' Image 1 of 4'}]});
+  const amountEl = el(amount, {matches: () => false});
+  return el('', {innerText: [status, 'Sony PlayStation · Catalog title', 'Excellent - Refurbished', amount,
+    'Buy It Now', 'Free delivery', 'Located in United States'].join('\n'), querySelector: () => null,
+    querySelectorAll: s => s === 'a[href*="/itm/"]' ? [link] : s === '*' ? [amountEl] : []});
+}
+for (const [title, price] of [[crashTitle, '$42.95'], ['Sorcery Saga: Curse of the Great Curry God for Sony PlayStation Vita CIB', '$32.99']]) {
+  const render = card => invoke(reader, 'readEbaySearch', {...doc, querySelectorAll: s =>
+    s.includes('#results + ul') ? [card] : []}, href, query);
+  const sale = render(carouselResult(title, price)).sales[0];
+  assert.equal(sale.title, title); assert.equal(sale.price, Math.round(Number(price.slice(1))*100));
+  assert.equal(sale.shipping, 0); assert.equal(sale.conditionText, 'Excellent - Refurbished');
+  assert.equal(render(carouselResult(title, price, 'Ended Nov 17, 2026')).state, 'unknown');
+  assert.equal(render(carouselResult(title, price + ' to $99.95')).state, 'unknown');
+  const offer = carouselResult(title, price);
+  offer.innerText += '\nBest offer accepted';
+  assert.equal(render(offer).sales[0].state, 'offer');
+}
 const crashSale = {...sold, title:crashTitle, price:4295, conditionText:'Excellent - Refurbished',
   date:new Date().toISOString().slice(0,10), shipping:0};
 const crashScan = {...base(), product:crash, sales:{cib:[]}, directEbay:{result:ready([crashSale])}};

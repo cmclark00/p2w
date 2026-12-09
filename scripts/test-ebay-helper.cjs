@@ -51,6 +51,18 @@ assert.equal(parse({ ...multi, quantity: 'Out of Stock3 sold' }).unitsSold, 3, '
 assert.equal(parse(multi).state, 'multi-sold');
 assert.equal(parse(multi).unitsSold, 3);
 assert.equal(parse(multi).price, 9988);
+function originalWithCounter(panelText) {
+  const original = fixture({...multi,quantity:'',price:'US $42.95'});
+  const main = original.querySelector('#mainContent');
+  const find = main.querySelector;
+  main.querySelector = selector => selector === 'input#qtyTextBox'
+    ? {...el(''),parentElement:{innerText:panelText,parentElement:main}} : find(selector);
+  reader.doc = original;
+  return vm.runInContext('readEbaySale(doc,"404870222598",href)', reader);
+}
+assert.equal(originalWithCounter('Quantity:\nOut of Stock · 2 sold').unitsSold, 2);
+assert.equal(originalWithCounter('Out of Stock').state, 'unknown');
+assert.equal(originalWithCounter('Out of Stock · 2 sold · 3 sold').state, 'unknown');
 for (const change of [{ quantity: 'Out of Stock' }, { quantity: '0 sold' }, { hiddenQuantity: true },
   { quantity: '3 sold 4 sold' }, { hiddenPrice: true }, { price: 'US $99.88 to $120.00' }])
   assert.equal(parse({ ...multi, ...change }).state, 'unknown');
