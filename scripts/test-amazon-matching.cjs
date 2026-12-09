@@ -53,6 +53,11 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
     assert.equal(result.references.used.asin,square.asin);
     assert.equal(result.references.new.asin,square.asin);
     assert.ok(result.rejected.some(row => row.asin === uncertain.asin));
+    e.ctx.listing = { product:p, condition:'cib', amazon:{ ...offer(square,3000),platforms:['PlayStation'],
+      amazonIdentity:{decision:'match',ps1Case:'jewel_case'},regionDetails:['For Game Disc(s) only. Game is missing the manual and Original Case.'] } };
+    assert.match(e.run('floorAmazonMismatch(listing)'),/incomplete copy/);
+    assert.equal(e.run('floorAmazonMismatch({...listing,condition:"loose"})'),null);
+    assert.equal(e.run('floorAmazonMismatch({...listing,amazon:{...listing.amazon,regionDetails:["If the game is missing the manual, contact the seller."]}})'),null);
   });
   await test('Madden checks each eligible Amazon ASIN once and falls back after a conflicting cover', async () => {
     const p = {id:'27','product-name':'Madden NFL 27','console-name':'Playstation 5','cib-price':3000};

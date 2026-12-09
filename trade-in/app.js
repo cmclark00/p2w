@@ -6856,6 +6856,12 @@ function floorAmazonRegionTitle(amazon) {
 function floorAmazonMismatch(cur, catalogPreview = false) {
   if (!cur.amazon?.found) return null;
   if (cur.amazon.amazonIdentity?.decision === 'mismatch') return cur.amazon.amazonIdentity.evidence || 'Different Amazon release';
+  if (cur.condition !== 'loose' && !floorIsHardware(cur.product) && !floorToyFamily(cur.product)) {
+    const statements = (cur.amazon.regionDetails || []).flatMap(detail => String(detail).split(/[.!?\n]+/));
+    if (statements.some(text => !/\b(?:if|unless|may|might|sometimes|depending)\b/i.test(text)
+      && /^(?:(?:for |includes? |comes with |you (?:will )?receive )(?:the )?)?(?:game )?(?:disc(?:s|\(s\))?|disk|umd|cart(?:ridge)?) only\s*$|^(?:the |this )?(?:game|copy) (?:is missing|comes without) (?:the |its )?(?:original (?:case|box)|manual and (?:the |its )?(?:original )?(?:case|box))\b/i.test(text.trim())))
+      return 'Amazon description identifies an incomplete copy';
+  }
   const reviewed = floorAiMismatch(cur, cur.amazon, false, true);
   if (reviewed) return reviewed;
   const catalogRegionMismatch = floorRegionMismatch(floorAmazonRegionTitle(cur.amazon), cur.product,
