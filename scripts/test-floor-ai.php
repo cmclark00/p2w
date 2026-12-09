@@ -38,6 +38,8 @@ function amazon_catalog_items($keys, $upc, $query, $asin): array {
 }
 function cut_text(string $s, int $n): string { return substr($s, 0, $n); }
 function http_get(string $url, bool $follow, int $timeout): array {
+  if ($url === 'https://www.ebay.com/itm/286469968834' && !$follow && $timeout <= 4)
+    return [200, '<link rel="canonical" href="' . $url . '"><main id="mainContent"><div class="ux-image-carousel-item"><img src="' . $GLOBALS['photo'] . '"></div></main>'];
   if ($url !== 'https://itm.ebaydesc.com/itmdesc/286469968834' || $follow || $timeout > 3) throw new RuntimeException('Wrong description request');
   return [200, '<p>Other items</p><div data-testid="x-item-description-child"><style>.unrelated{}</style><p>Two controllers included.</p><p>Warranty included.</p></div>'];
 }
@@ -81,6 +83,10 @@ try {
   $answer['photo'] = 'mismatch';
   $decision = review_fixture($input);
   if ($decision['saleConfirmed'] || $decision['photo'] !== 'unclear') throw new RuntimeException('Unsupported evidence accepted');
+  $decision = review_fixture($input + ['retryPhoto'=>true]);
+  if (!$decision['photosRead'] || $decision['photo'] !== 'mismatch'
+      || end($sent)['input'][0]['content'][1] !== ['type'=>'input_image','image_url'=>$photo,'detail'=>'high'])
+    throw new RuntimeException('Retry did not recover the original photo for a fresh detailed review');
   foreach (['https://other.example/photo.jpg',$photo . '?redirect=x'] as $bad) {
     $input['photos'] = [$bad];
     review_fixture($input,400);

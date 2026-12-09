@@ -5006,14 +5006,14 @@ async function loadFloorSales(product) {
 }
 
 const FLOOR_EBAY_LABELS = { search: 'Sold shown in search — item not checked', sold: 'Sold price verified', 'multi-sold': 'Sold search + units sold — review price', ended: 'Ended — not a confirmed sale', offer: 'Accepted offer — price hidden',
-  price: 'Sale price differs — review', mismatch: 'eBay item does not match', location: 'Seller outside North America', unknown: 'Unverified — review manually', pending: 'Checking sale…', historical: 'Historical evidence — not verified' };
+  price: 'Sale price differs — review', mismatch: 'eBay item does not match', location: 'Seller outside North America', 'photo-unclear': 'Edition unconfirmed from photos · review', unknown: 'Unverified — review manually', pending: 'Checking sale…', historical: 'Historical evidence — not verified' };
 function floorOutsideEbayWindow(sale, now = Date.now()) {
   const date = sale?.date;
   return /^\d{4}-\d{2}-\d{2}$/.test(date || '') && Number.isFinite(Date.parse(date))
     && new Date(date).toISOString().slice(0, 10) === date
     && date < new Date(now - 90 * 864e5).toISOString().slice(0, 10);
 }
-const floorEbayExcluded = (verification) => ['ended', 'offer', 'price', 'mismatch', 'location'].includes(verification?.state) || !!verification?.skipped;
+const floorEbayExcluded = (verification) => ['ended', 'offer', 'price', 'mismatch', 'location', 'photo-unclear'].includes(verification?.state) || !!verification?.skipped;
 function floorEbaySystem(product) {
   return String(product['console-name'] || '').replace(/playstation\s*([1-5])/i, 'PS$1')
     .replace(/^playstation$/i, 'PS1').replace(/playstation vita/i, 'PS Vita')
@@ -5500,11 +5500,28 @@ function floorEbayResult(sale, product, result, condition) {
     ...(result.state === 'ended' && result.confirmedUnsold === true ? { confirmedUnsold: true } : {}),
     ...(result.sellerCountry ? { sellerCountry: result.sellerCountry, locationSource: result.locationSource } : {}) };
 }
+// Unchecked peers cannot vouch for one another during parallel checks.
+function floorSaleCouldRaisePrice(cur, target, sale) {
+  const rows = floorSales(target).filter(s => !s.odd && !s.outlier && floorSaleKey(s) !== floorSaleKey(sale));
+  const confirmed = rows.filter(s => ['sold', 'multi-sold'].includes(s.verification?.state));
+  const standard = floorUnverifiedBasis(cur).standardReference;
+  const price = sales => {
+    let basis = floorOwnBasis(target, sales);
+    if (standard) basis = target.product === standard.cur.product ? floorCompareStandard(floorOwnBasis(cur), basis, target)
+      : floorCompareStandard(basis, standard, standard.cur);
+    return basis.waiting ? null : floorConditionPrice(cur, basis).r?.price;
+  };
+  const withSale = price([sale, ...confirmed].sort((a, b) => b.price - a.price));
+  const withoutSale = price(confirmed);
+  if (withSale == null || withoutSale == null || withSale > withoutSale) return true;
+  // A lower sale can displace a higher PriceCharting fallback once confirmed.
+  return !confirmed.length && rows.some(s => s.price < sale.price && price([s]) < withSale);
+}
 async function reviewFloorEbaySale(cur, target, sale, result) {
   const condition = floorCondition(target.product, target.condition);
   const original = floorEbayResult(sale, target.product, result, condition);
   if (!floorAiSet || !cur.quickPricingEnabled || cur.typed != null || floorQuickPricing(cur)
-    || floorToyFamily(target.product) || !Array.isArray(result?.photos)) return original;
+    || floorToyFamily(target.product) || !result) return original;
   const ambiguous = result.state === 'unknown' && !!result.statusText && sale.directEbay && sale.searchVerification?.state === 'search';
   // An unfamiliar banner can be interpreted only after the same ID, item price,
   // title, condition and location pass the ordinary original-page checks.
@@ -5512,25 +5529,32 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
   if (!['sold','multi-sold'].includes(candidate.state)) return original;
   const basis = floorBasis(cur);
   const checkDescription = !floorShelfSettled(cur, basis);
-  if (!ambiguous && !result.photos.length && !checkDescription) return original;
-  try {
-    const body = { game: target.product['product-name'], platform: target.product['console-name'], condition,
-      item: result.id, title: result.title, price: result.price, state: result.state, statusText: result.statusText || '', photos: result.photos, checkDescription };
-    const review = await api('floor/ai-sale', { method:'POST', body, signal:AbortSignal.timeout(25000) });
-    if (!floorAiSet) return original;
-    if (checkDescription && review.descriptionConflict)
-      return { ...original, state:'mismatch', aiNote:`AI seller description mismatch · “${review.descriptionConflict}”` };
-    if (result.photos.length && review.photo === 'mismatch' && review.observation)
-      return { ...original, state:'mismatch', aiNote:`AI photo mismatch · ${review.observation}` };
-    const value = ambiguous && review.saleConfirmed === true ? candidate : original;
-    const notes = [];
-    if (checkDescription) notes.push(review.descriptionRead ? 'AI checked seller description' : 'Seller description unavailable');
-    if (ambiguous && value === candidate) notes.push(`AI checked eBay status · ${result.statusText}`);
-    if (result.photos.length) notes.push(review.photo === 'consistent' ? 'AI checked listing photos' : 'Listing photos inconclusive');
-    return { ...value, aiNote: notes.join(' · ') };
-  } catch {
-    return { ...original, aiNote:'AI original-listing check unavailable' };
+  const photos = Array.isArray(result.photos) ? result.photos : [];
+  const requirePhoto = !floorIsHardware(target.product) && checkDescription && floorSaleCouldRaisePrice(cur, target, sale);
+  if (!ambiguous && !photos.length && !checkDescription) return original;
+  for (let attempt = 0; attempt <= Number(requirePhoto); attempt++) {
+    try {
+      const body = { game: target.product['product-name'], platform: target.product['console-name'], condition,
+        item: result.id, title: result.title, price: result.price, state: result.state, statusText: result.statusText || '', photos, checkDescription, retryPhoto: attempt === 1 };
+      const review = await api('floor/ai-sale', { method:'POST', body, signal:AbortSignal.timeout(25000) });
+      if (!floorAiSet) return original;
+      if (checkDescription && review.descriptionConflict)
+        return { ...original, state:'mismatch', aiNote:`AI seller description mismatch · “${review.descriptionConflict}”` };
+      const havePhotos = photos.length > 0 || review.photosRead === true;
+      if (havePhotos && review.photo === 'mismatch' && review.observation)
+        return { ...original, state:'mismatch', aiNote:`AI photo mismatch · ${review.observation}` };
+      if (requirePhoto && (!havePhotos || review.photo !== 'consistent' || !review.observation)) continue;
+      const value = ambiguous && review.saleConfirmed === true ? candidate : original;
+      const notes = [];
+      if (checkDescription) notes.push(review.descriptionRead ? 'AI checked seller description' : 'Seller description unavailable');
+      if (ambiguous && value === candidate) notes.push(`AI checked eBay status · ${result.statusText}`);
+      if (photos.length || requirePhoto) notes.push(review.photo === 'consistent' ? 'AI checked listing photos' : 'Listing photos inconclusive');
+      return { ...value, aiNote: notes.join(' · ') };
+    } catch {
+      if (!requirePhoto) return { ...original, aiNote:'AI original-listing check unavailable' };
+    }
   }
+  return { ...original, state:'photo-unclear', aiNote:'Photo check inconclusive after one retry. Excluded from automatic pricing.' };
 }
 
 async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = () => false,
@@ -5725,13 +5749,16 @@ function floorBasis(cur = floorCur) {
   const historical = !!(driver?.sale.historicalInfo?.retained);
   const multiSold = driver?.sale.verification?.state === 'multi-sold';
   const checking = !!(driver && state?.running && !['sold', 'multi-sold'].includes(driver.sale.verification?.state));
-  const skipped = [cur, b.standardReference?.cur].filter(Boolean).some(c => floorSales(c).some(s => s.verification?.skipped && (!b.basis || s.price >= b.basis)));
+  const checkedSales = [cur, b.standardReference?.cur].filter(Boolean).flatMap(c => floorSales(c));
+  const photoReview = checkedSales.some(s => s.verification?.state === 'photo-unclear');
+  const skipped = checkedSales.some(s => s.verification?.skipped && (!b.basis || s.price >= b.basis));
   const exhausted = state?.attempts > 0 && !driver && (b.from === 'pricecharting' || b.need);
   if (cur.typed != null) return b;
   const searchReview = cur.directEbay && !cur.directEbay.loading && [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial);
-  const review = multiSold || historical || searchReview || skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
+  const review = multiSold || historical || searchReview || photoReview || skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
   if (!review && !checking) return b;
   const message = checking ? `Checking eBay sales (${state.attempts} checked or in progress); historical references do not stop checks of the next eligible sales.`
+    : photoReview ? 'A higher eBay sale was set aside after two photo checks. Review its pictured edition in the excluded listings.'
     : multiSold ? 'Review multi-quantity eBay evidence: Sold appears in search and the original item shows units sold at the same displayed price. Individual transaction prices are not confirmed.'
     : searchReview ? floorSearchReviewWarnings(cur).map(w => w.detail).join(' ')
     : historical ? 'Historical PriceCharting sale retained. Its date is highlighted; current eBay sold status is unavailable. Review the evidence or Product Research before labeling.'
@@ -7072,6 +7099,7 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   checks.push(...(cur.amazon?.matchNotes || []));
   if (cur.ebayChecks?.unavailable) checks.push('Optional eBay check unavailable. Reload Chrome Market Helper 1.1.2 or later and refresh the tool, or review the listing manually; normal pricing continues');
   if (sales.some(s => s.verification?.state === 'multi-sold')) checks.push('Multi-quantity eBay evidence included for review: Sold search price matches the original item price and visible units-sold count. Individual transaction prices are not confirmed.');
+  if (sales.some(s => s.verification?.state === 'photo-unclear')) checks.push('Price-raising sale excluded after a second photo check could not confirm the pictured edition.');
   if (sales.some(s => s.verification?.skipped)) checks.push('Unreadable eBay listings were skipped from automatic pricing and need manual review; they are not confirmed sold or ended');
   if (sales.some(s => s.verification?.state === 'unknown' && !s.verification.skipped)) checks.push('An eBay listing could not be verified. It remains PriceCharting evidence, not a verified sale; review manually');
   for (const state of ['ended', 'offer', 'price', 'mismatch', 'location']) {

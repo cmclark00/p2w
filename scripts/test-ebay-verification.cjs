@@ -58,12 +58,13 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   assert.equal((await review({})).state,'mismatch');
   const auto = cur();
   auto.quickPricingEnabled = true;
+  vm.runInContext("api=async(route,{body})=>body.item==='111111111111' ? answer : {photo:'consistent',observation:'Matching ESRB game case'}",ctx);
   const checkedIds = [];
   await invoke('runFloorTargetedEbay',auto,()=>{},()=>false,{
     targetedAvailable:async()=>true, checkTargeted:async url=>{
       const row = auto.sales.cib.find(s=>s.url===url);
       const id = url.split('/').pop(); checkedIds.push(id);
-      return {...verified(id,row.price),photos:id===page.id ? page.photos : []};
+      return {...verified(id,row.price),photos:page.photos};
     }
   });
   assert.equal(result(auto).r.price,2000,'the next comparable sets the shelf price after a photo mismatch');
@@ -74,15 +75,44 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   assert.equal((await review({state:'offer'})).state,'offer');
   assert.equal((await review({price:4000})).state,'price');
   assert.equal((await review({id:'222222222222'})).state,'unknown');
-  assert.equal((await review({photos:[]})).state,'sold');
+  assert.equal((await review({photos:[]})).state,'photo-unclear');
   ctx.answer = {photo:'unclear',observation:'Stock cover only',saleConfirmed:false};
-  assert.equal((await review({state:'multi-sold',unitsSold:2})).state,'multi-sold');
-  assert.equal((await review({state:'unknown'})).state,'unknown');
+  assert.equal((await review({state:'multi-sold',unitsSold:2})).state,'photo-unclear');
+  assert.equal((await review({state:'unknown'})).state,'photo-unclear');
+  ctx.answer.photo='consistent'; ctx.answer.observation='PS4 North American cover';
   ctx.answer.saleConfirmed = true;
   assert.equal((await review({state:'unknown'})).state,'sold');
   vm.runInContext("api=async()=>{throw Error('timeout')}",ctx);
-  assert.equal((await review({})).state,'sold');
-  assert.equal((await review({state:'unknown'})).state,'unknown');
+  assert.equal((await review({})).state,'photo-unclear');
+  assert.equal((await review({state:'unknown'})).state,'photo-unclear');
+  for (const [name, system, retryVerdict, winner] of [
+    ['Sonic and the Black Knight','Wii','unclear',4000],
+    ['Twisted Metal 4','Playstation','mismatch',4000],
+    ['Sonic and the Black Knight','Wii','consistent',5000]
+  ]) {
+    const game=cur({'product-name':name,'console-name':system,'cib-price':1752},[4899,3988,3248].map((price,i)=>
+      ({...sale(price,String(111111111111+i),name+' '+system+' Complete CIB'),date:recentDate})));
+    game.quickPricingEnabled=true;
+    const calls=[];
+    ctx.photoApi=async (route,{body})=>{
+      calls.push([body.item,body.retryPhoto]);
+      if(body.item===page.id && !body.retryPhoto) throw Error('temporarily unavailable');
+      const photo=body.item===page.id ? retryVerdict : 'consistent';
+      return {photo,observation:photo==='mismatch'?'Japanese CERO cover':'Game cover and rating',descriptionRead:true};
+    };
+    vm.runInContext('api=photoApi',ctx);
+    const helper={targetedAvailable:async()=>true,checkTargeted:async url=>{
+      const s=game.sales.cib.find(row=>row.url===url);
+      return {...verified(url.split('/').pop(),s.price,s.title),photos:page.photos};
+    }};
+    await invoke('runFloorTargetedEbay',game,()=>{},()=>false,helper);
+    assert.equal(result(game).r.price,winner,name);
+    assert.deepEqual(calls.filter(([id])=>id===page.id).map(([,retry])=>retry),[false,true]);
+    const count=calls.length;
+    await invoke('runFloorTargetedEbay',game,()=>{},()=>false,helper);
+    assert.equal(calls.length,count,'rerender does not retry again');
+    assert.equal(game.ebayChecks.results[page.id].state,({consistent:'sold',unclear:'photo-unclear',mismatch:'mismatch'})[retryVerdict]);
+  }
   ctx.originalApi=originalApi; vm.runInContext('api=originalApi; floorAiSet=false',ctx);
   const imported=cur({...product,'console-name':'PAL Playstation 4'},[]);
   imported.directEbay={result:{state:'ready',sales:[
