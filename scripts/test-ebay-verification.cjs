@@ -113,6 +113,19 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     assert.equal(calls.length,count,'rerender does not retry again');
     assert.equal(game.ebayChecks.results[page.id].state,({consistent:'sold',unclear:'photo-unclear',mismatch:'mismatch'})[retryVerdict]);
   }
+  const capped=cur(product,[50,40,25].map((n,i)=>({...sale(n*100,String(111111111111+i)),date:recentDate})));
+  capped.quickPricingEnabled=true;
+  capped.ebayChecks={results:{'111111111113':{state:'sold'}}};
+  let quotaCalls=0;
+  ctx.quotaApi=async()=>{quotaCalls++;throw Object.assign(Error('Daily AI request limit reached.'),{status:429})};
+  vm.runInContext('api=quotaApi',ctx);
+  await invoke('runFloorTargetedEbay',capped,()=>{},()=>false,{targetedAvailable:async()=>true,
+    checkTargeted:async()=>({...page,price:5000})});
+  assert.equal(quotaCalls,2,'one real retry, then the known daily limit stops further checks');
+  assert.equal(result(capped).r.price,2500,'a previously confirmed match still wins');
+  assert.equal(invoke('floorSales',capped).find(s=>s.price===4000).verification.state,'photo-deferred');
+  delete capped.ebayChecks.results['111111111113'];
+  assert.equal(result(capped).r.price,3000,'the market fallback applies if there is no confirmed sale');
   ctx.originalApi=originalApi; vm.runInContext('api=originalApi; floorAiSet=false',ctx);
   const imported=cur({...product,'console-name':'PAL Playstation 4'},[]);
   imported.directEbay={result:{state:'ready',sales:[
