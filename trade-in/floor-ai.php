@@ -158,8 +158,24 @@ function floor_ai_cover_words(string $text): string {
   return trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', strtolower($text)));
 }
 
+// Match "Spider-man", "Spider Man" and "Spiderman" only when a title actually
+// supplies the hyphenated compound. Keep other word boundaries and edition text.
+function floor_ai_same_cover_title(string $cover, string $wanted, string $catalog): bool {
+  preg_match_all('/\b\p{L}+(?:[-\x{2010}\x{2011}]\p{L}+)+\b/u', "$cover\n$wanted\n$catalog", $matches);
+  $normalize = static function (string $title) use ($matches): string {
+    $title = floor_ai_cover_words(preg_replace('/:\s*the\s+/iu', ': ', $title));
+    foreach (array_unique($matches[0]) as $compound) {
+      $words = explode(' ', floor_ai_cover_words($compound));
+      $title = preg_replace('/\b' . implode(' ?', $words) . '\b/u', implode('', $words), $title);
+    }
+    return $title;
+  };
+  return $normalize($cover) === $normalize($wanted);
+}
+
 function floor_ai_cover_platform(string $text): string {
   $name = floor_ai_cover_words($text);
+  if (in_array($name, ['nintendo wii','nintendo wii u'], true)) return substr($name, 9);
   if (in_array($name, ['playstation','psx'], true)) return 'playstation 1';
   return preg_replace('/^(?:ps|playstation)\s*([1-5])$/', 'playstation $1', $name);
 }
@@ -183,6 +199,7 @@ function floor_ai_amazon_decision(array $row, array $fields, array $photos, arra
     if (($row['ps1Case'] ?? '') === 'long_box' && floor_ai_cover_platform($target['platform']) === 'playstation 1')
       $wantedGame = preg_replace('/\[long[ -]*(?:box|case)(?: edition)?\]/i', '', $wantedGame);
     $wanted = floor_ai_cover_words($wantedGame);
+    $sameTitle = floor_ai_same_cover_title($game, $wantedGame, $fields['title']);
     $samePlatform = floor_ai_cover_platform($platform) === floor_ai_cover_platform($target['platform']);
     $evidence = "Cover reads “{$game}” and “{$platform}”.";
     // A changed number in the same title is consequential even if the catalog
@@ -192,9 +209,9 @@ function floor_ai_amazon_decision(array $row, array $fields, array $photos, arra
     $differentPlayStation = !$samePlatform && preg_match('/^playstation [1-5]$/', floor_ai_cover_platform($platform))
       && preg_match('/^playstation [1-5]$/', floor_ai_cover_platform($target['platform']));
     if ($differentNumber || $differentPlayStation) return ['decision'=>'mismatch','source'=>'image','evidence'=>$evidence];
-    if (($row['releaseContext'] ?? '') === 'consistent' && $cover !== '' && $cover === $wanted && $samePlatform)
+    if (($row['releaseContext'] ?? '') === 'consistent' && $cover !== '' && $sameTitle && $samePlatform)
       return ['decision'=>'match','source'=>'image','evidence'=>$evidence,'coverPlatform'=>$platform];
-    if (!$samePlatform || $cover !== $wanted) return $unclear;
+    if (!$samePlatform || !$sameTitle) return $unclear;
   }
   if (($row['releaseContext'] ?? '') === 'consistent' && $row['decision'] === 'match' && $supported
       && in_array($source, ['title','description'], true)) return ['decision'=>'match','source'=>$source,'evidence'=>$proof];
@@ -234,7 +251,7 @@ function floor_ai_amazon(array $raw, string $key): void {
     $format['required'][] = 'ps1Case';
     $request['instructions'] .= ' For PS1 identify the photographed retail packaging separately from the title. A visibly tall original PlayStation retail case with its full outline is long_box, including tall plastic jewel longboxes. The ordinary nearly square CD jewel case is jewel_case. A cropped artwork scan, loose disc, indeterminate perspective, unrelated image or conflicting pictured case formats is unclear. Use the physical case edges, not the image dimensions or the presence of PlayStation lettering. A matching game name or barcode cannot override a different case format.';
   }
-  floor_ai_cached(hash('sha256', 'amazon-identity-v2|' . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
+  floor_ai_cached(hash('sha256', 'amazon-identity-v3|' . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
     $response = floor_ai_request($request, $key);
     if (($response['status'] ?? '') === 'completed') foreach ($response['output'] ?? [] as $message) {
       foreach ($message['content'] ?? [] as $part) {

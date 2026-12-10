@@ -120,6 +120,19 @@ try {
     if ($actual['decision'] !== $expected || ($expected === 'match' && (!str_contains($actual['evidence'],'MADDEN NFL 27')
         || !str_contains($actual['evidence'],'PS5') || $actual['source'] !== 'image'))) throw new RuntimeException('Cover verification regression ' . $i);
   }
+  foreach ([
+    ['Spiderman: Edge of Time','SPIDER-MAN: EDGE OF TIME','Spider-man: The Edge of Time - Nintendo Wii','Nintendo Wii','match'],
+    ['Spiderman: Edge of Time','Spider Man: The Edge of Time','Spider-man: The Edge of Time - Nintendo Wii','Wii','match'],
+    ['PacMan World 3','Pac-Man World 3','Pac-Man World 3','Wii','match'],
+    ['PacMan World 3','Pac-Man World 2','Pac-Man World 3','Wii','unclear'],
+    ['Spiderman: Edge of Time','Spider-Man: Edge of Time','Spider-Man: Edge of Time','Wii U','unclear'],
+    ['Spiderman: Edge of Time','Spider-Man: Edge of Time Limited Edition','Spider-Man: Edge of Time','Wii','unclear'],
+    ['Nowhere','Now Here','Nowhere','Wii','unclear'],
+  ] as [$wanted, $read, $catalog, $banner, $expected]) {
+    $row = array_replace($cover, ['coverGame'=>$read, 'coverPlatform'=>$banner]);
+    $decision = floor_ai_amazon_decision($row, ['title'=>$catalog], $amazonPhotos, ['game'=>$wanted,'platform'=>'Wii']);
+    if ($decision['decision'] !== $expected) throw new RuntimeException("Cover title comparison failed for $wanted / $read / $banner");
+  }
   $ps1 = ['game'=>'WWF Wrestlemania The Arcade Game','platform'=>'Playstation','asin'=>'B000000901'];
   $answer = array_merge($cover, ['ps1Case'=>'long_box','coverGame'=>$ps1['game'],'coverPlatform'=>'PlayStation']);
   $boxed = review_fixture($ps1, 200, 'floor_ai_amazon');
