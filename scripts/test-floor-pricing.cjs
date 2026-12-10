@@ -145,6 +145,19 @@ test('Lunar photo audits recover exact collector listings without bypassing sold
   }
 });
 
+test('named editions retain discovery terms and publisher credits preserve the exact game', () => {
+  const sith = {'product-name':'Star Wars: The Force Unleashed [Ultimate Sith Edition]', 'console-name':'Xbox 360'};
+  assert.equal(invoke('floorEbaySearchQuery',sith),'Force Unleashed Sith Xbox 360');
+  const title = 'Star Wars The Force Unleashed Ultimate Sith Edition Xbox 360';
+  for (const sale of ['LucasArts '+title+' CIB', 'Xbox 360 Star Wars: The Force Unleashed [Ultimate Sith Edition] With Cards'])
+    assert.equal(invoke('floorListingMismatch',sale,sith), null, sale);
+  for (const sale of ['LucasArts Star Wars The Force Unleashed Xbox 360 CIB', title+' PAL', 'LucasArts '+title+' + Force Unleashed 2'])
+    assert.ok(invoke('floorListingMismatch',sale,sith),sale);
+  const game = {'product-name':'Thrillville', 'console-name':'Playstation 2'};
+  assert.equal(invoke('floorListingMismatch','LucasArts Thrillville PS2 CIB',game),null);
+  assert.ok(invoke('floorListingMismatch','LucasArts Thrillville Off the Rails PS2 CIB',game));
+});
+
 test('short eBay discovery queries retain full matching and recognize the original Xbox Scarface name', () => {
   const p={'product-name':'Scarface the World is Yours','console-name':'Xbox','cib-price':3500};
   assert.equal(invoke('floorEbaySearchQuery',p),'Scarface Xbox');

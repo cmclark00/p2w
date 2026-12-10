@@ -5036,7 +5036,14 @@ function floorEbaySearchQuery(product) {
       // A multiword or numbered main title remains a useful query. Preserve
       // short franchise-only prefixes such as "Halo: Reach" or "F1: 2026".
       const main = title.split(/:\s*|\s+[–—]\s+/)[0].trim();
-      if (main !== title && floorTitleWords(main).length >= 2) title = main;
+      if (main !== title && floorTitleWords(main).length >= 2) {
+        // A named edition supplies a more selective query than a franchise alone.
+        // Keep the game subtitle and distinctive edition words, e.g. Force Unleashed Sith.
+        const label = String(product['product-name']).match(/\[([^\]]+?)\s+edition\]/i)?.[1] || '';
+        const edition = label.replace(/\b(?:ultimate|limited|special|deluxe|collector['’]?s?|standard|game of the year|complete|anniversary|definitive|premium|legendary|signature|gold)\b/gi, ' ').trim();
+        const subtitle = title.slice(main.length).replace(/^\s*[:–—]\s*/, '');
+        title = edition && floorTitleWords(subtitle).length ? subtitle + ' ' + edition : main;
+      }
     }
     title = title.replace(/^the\s+/i, '');
   }
@@ -6562,6 +6569,7 @@ function floorListingMetadataTitle(title, product) {
   }
   if (!/^110 Industries\b/i.test(name)) title = String(title).replace(/^\s*110 Industries\b\s*[-:–]?\s*/i, '');
   if (!/\bWarner Bros\b/i.test(name)) title = String(title).replace(/\bWarner\s+Bros\.?(?:\s+Interactive\s+Entertainment)?\b/gi, '');
+  if (!/\blucas\s*arts\b/i.test(name)) title = String(title).replace(/^\s*lucas\s*arts\b\s*[-:–]?\s*/i, '');
   if (!/\bWHV Games\b/i.test(name)) title = String(title).replace(/\bWHV\s+Games\b/gi, '');
   if (!/\bAtlus\b/i.test(name)) title = String(title).replace(/\bAtlus\b/gi, '');
   // Publisher followed by an ESRB/feature string is catalog metadata. Keep
