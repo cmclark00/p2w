@@ -5783,11 +5783,14 @@ function floorBasis(cur = floorCur) {
   const topHold = photoHolds.reduce((top, sale) => !top || top.price < sale.price ? sale : top, null);
   const photoWarning = topHold && (!b.basis || topHold.price > b.basis)
     ? money(topHold.price) + ' excluded · ' + (topHold.verification.photoIssue || 'photos inconclusive') : '';
-  const skipped = checkedSales.some(s => s.verification?.skipped && (!b.basis || s.price >= b.basis));
+  const skipped = checkedSales.find(s => s.verification?.skipped && (!b.basis || s.price >= b.basis));
+  const itemWarning = state?.unavailable && driver && !['sold','multi-sold'].includes(driver.sale.verification?.state)
+    ? 'Helper disconnected · ' + money(driver.sale.price) + ' unverified'
+    : skipped && skipped.price > b.basis ? money(skipped.price) + ' skipped · item page unverified' : '';
   const exhausted = state?.attempts > 0 && !driver && (b.from === 'pricecharting' || b.need);
   if (cur.typed != null) return b;
   const searchReview = cur.directEbay && !cur.directEbay.loading && [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial);
-  const review = multiSold || historical || searchReview || photoReview || skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
+  const review = multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
   if (!review && !checking) return b;
   const message = checking ? `Checking eBay sales (${state.attempts} checked or in progress); historical references do not stop checks of the next eligible sales.`
     : photoReview ? 'A higher eBay sale was set aside after two photo checks. Review its pictured edition in the excluded listings.'
@@ -5795,7 +5798,7 @@ function floorBasis(cur = floorCur) {
     : searchReview ? floorSearchReviewWarnings(cur).map(w => w.detail).join(' ')
     : historical ? 'Historical PriceCharting sale retained. Its date is highlighted; current eBay sold status is unavailable. Review the evidence or Product Research before labeling.'
     : 'Price needs review: some eBay evidence could not be verified. Recent unreadable checked listings are skipped, not treated as sold. Review the marked listings or Product Research before labeling.';
-  return { ...b, ebayReview: review, photoWarning, multiSoldReview: multiSold, searchReview, ebayChecking: checking, checks: [...b.checks, message, ...(state?.unavailable ? ['Automatic eBay check needs Chrome Market Helper 1.1.4 or later. Reload the updated helper and refresh the pricing tool; review the sale manually until connected.'] : [])] };
+  return { ...b, ebayReview: review, photoWarning: photoWarning || itemWarning, multiSoldReview: multiSold, searchReview, ebayChecking: checking, checks: [...b.checks, message, ...(state?.unavailable ? ['Automatic eBay check needs Chrome Market Helper 1.1.4 or later. Reload the updated helper and refresh the pricing tool; review the sale manually until connected.'] : [])] };
 }
 // Predict only the next possible driver if the current one is rejected. All
 // hypothetical exclusions stay in a copy, never in the actual pricing evidence.
@@ -5875,6 +5878,14 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
           }
           const result = await state.checked.get(key);
           if (stopped()) return;
+          if (result?.reason === 'helper-disconnected' || result?.reason === 'helper-update-required') {
+            // Leave this candidate available for the bounded recovery pass.
+            // Do not reuse a failed connection as a cached item verdict.
+            state.checked.delete(key);
+            delete holder.ebayChecks.results[key];
+            state.unavailable = true;
+            return;
+          }
           value = await reviewFloorEbaySale(cur, target, sale, result);
         } catch (_) { value = { state: 'unknown' }; }
         if (stopped()) return;
@@ -5883,6 +5894,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
         holder.ebayChecks.results[key] = value.state === 'unknown' ? { ...value, price: sale.price, skipped: true } : value;
         progress();
       }));
+      if (state.unavailable) break;
       // Re-plan after every pair. Verified drivers and other market sources stop
       // the search; excluded IDs cannot be scheduled again on subsequent renders.
       // Cached helper results can resolve immediately. Give clicks, scrolling and

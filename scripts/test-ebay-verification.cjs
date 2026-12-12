@@ -430,6 +430,21 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   assert.equal(recovered.targetedEbay.recoveryAttempted,true);
   assert.equal(result(recovered).b.ebayReview,true,'Unreadable search cards still require review after item verification');
   const staysUnavailable=cur(recovered.product,[]);staysUnavailable.directEbay=recovered.directEbay;
+  const disconnected=old([3000,2900,2500]);
+  disconnected.directEbay={result:{state:'ready',sales:[],partial:true}};
+  const lostIds=[];
+  const flaky={targetedAvailable:async()=>true, checkTargeted:async url=>{
+    const id=url.split('/').pop(); lostIds.push(id);
+    return lostIds.length===1 ? {state:'unknown',reason:'helper-disconnected'} : verified(id,3000);
+  }};
+  await invoke('runFloorTargetedEbay',disconnected,()=>{},()=>false,flaky);
+  assert.equal(lostIds.length,1,'No cascade of rejected listings on a disconnected bridge');
+  assert.equal(disconnected.ebayChecks.results[lostIds[0]],undefined);
+  assert.match(invoke('floorBasis',disconnected).photoWarning,/Helper disconnected/);
+  disconnected.targetedEbay.unavailable=false;
+  await invoke('runFloorTargetedEbay',disconnected,()=>{},()=>false,flaky);
+  assert.equal(lostIds[1],lostIds[0],'Resume starts with the same top item');
+  assert.equal(disconnected.ebayChecks.results[lostIds[0]].state,'sold');
   let unavailableProbes=0;
   for(let i=0;i<5;i++) await invoke('runFloorTargetedEbay',staysUnavailable,()=>{},()=>false,{
     targetedAvailable:async()=>{unavailableProbes++;return false;},checkTargeted:async()=>{throw Error('must not open tabs');}

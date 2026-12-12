@@ -54,10 +54,16 @@ window.P2WEbayHelper = {
     return ebayHelperRequest('P2W_EBAY_SEARCH_REQUEST', undefined, 'search', query, page, true, 'recent');
   },
   status: () => ebayHelperRequest('P2W_EBAY_PING'), // Capability/version only; never opens a listing tab.
-  targetedAvailable: async () => { const h = await ebayHelperRequest('P2W_EBAY_PING'); return !!h?.available && h.protocol === 2 && h.targeted === 1; },
+  targetedAvailable: async () => { const h = await ebaySearchCapabilities(); return !!h?.available && h.protocol === 2 && h.targeted === 1; },
   async checkTargeted(url) {
-    if (!await window.P2WEbayHelper.targetedAvailable()) return { state: 'unknown', reason: 'helper-update-required' };
-    return ebayHelperRequest('P2W_EBAY_REQUEST', url, 'targeted');
+    const h = await ebaySearchCapabilities();
+    if (!h?.available) return { state: 'unknown', reason: 'helper-disconnected' };
+    if (h.protocol !== 2 || h.targeted !== 1) return { state: 'unknown', reason: 'helper-update-required' };
+    const item = await ebayHelperRequest('P2W_EBAY_REQUEST', url, 'targeted');
+    // A real unreadable listing carries the worker's source. Missing bridge
+    // replies say nothing about the sale and must not exhaust the whole list.
+    return item && (item.state !== 'unknown' || item.source || item.id)
+      ? item : { state: 'unknown', reason: 'helper-disconnected' };
   },
   available: async () => { const helper = await ebayHelperRequest('P2W_EBAY_PING'); return !!helper?.available && helper.protocol === 2; },
   async check(url) {

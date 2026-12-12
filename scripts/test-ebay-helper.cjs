@@ -190,6 +190,15 @@ const result = (job, extra = {}) => ({ id: job.message.id, title: 'Example Game 
   assert.equal((await pageWindow.P2WEbayHelper.checkTargeted(url('404870222598'))).state, 'offer');
   assert.equal((await pageWindow.P2WEbayHelper.check(url('404870222598'))).state, 'offer');
   assert.equal(listeners.size, 2, 'Request listeners cleaned up');
+  let pingCount = 0;
+  bridge.chrome.runtime.sendMessage = async message => {
+    if (message.type === 'P2W_EBAY_CAPABILITY' && ++pingCount === 1) return { state:'unknown' };
+    return send(message);
+  };
+  assert.equal((await pageWindow.P2WEbayHelper.checkTargeted(url('404870222598'))).state, 'offer');
+  assert.equal(pingCount, 2, 'A missed capability check gets one retry');
+  bridge.chrome.runtime.sendMessage = async () => ({state:'unknown'});
+  assert.equal((await pageWindow.P2WEbayHelper.checkTargeted(url('404870222598'))).reason, 'helper-disconnected');
   let oldRequests = 0;
   bridge.chrome.runtime.sendMessage = async message => {
     if (message.type === 'P2W_EBAY_CAPABILITY') return { available: true, version: '1.1.0' };
