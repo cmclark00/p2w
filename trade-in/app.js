@@ -5550,6 +5550,7 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
   const photos = Array.isArray(result.photos) ? result.photos : [];
   const requirePhoto = !floorIsHardware(target.product) && checkDescription && floorSaleCouldRaisePrice(cur, target, sale);
   if (!ambiguous && !photos.length && !checkDescription) return original;
+  let photoIssue, detail;
   for (let attempt = 0; attempt <= Number(requirePhoto); attempt++) {
     try {
       const body = { game: target.product['product-name'], platform: target.product['console-name'], condition,
@@ -5561,7 +5562,11 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
       const havePhotos = photos.length > 0 || review.photosRead === true;
       if (havePhotos && review.photo === 'mismatch' && review.observation)
         return { ...original, state:'mismatch', aiNote:`AI photo mismatch · ${review.observation}` };
-      if (requirePhoto && (!havePhotos || review.photo !== 'consistent' || !review.observation)) continue;
+      if (requirePhoto && (!havePhotos || review.photo !== 'consistent' || !review.observation)) {
+        photoIssue = havePhotos ? 'photos inconclusive' : 'no original photos available';
+        detail = havePhotos && review.observation ? String(review.observation).slice(0, 240) : '';
+        continue;
+      }
       const value = ambiguous && review.saleConfirmed === true ? candidate : original;
       const notes = [];
       if (checkDescription) notes.push(review.descriptionRead ? 'AI checked seller description' : 'Seller description unavailable');
@@ -5570,11 +5575,14 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
       return { ...value, aiNote: notes.join(' · ') };
     } catch (err) {
       if (requirePhoto && attempt === 1 && err.status === 429 && err.message === 'Daily AI request limit reached.')
-        return { ...original, state:'photo-unclear', dailyPhotoLimit:true, aiNote:'Photo retry reached the daily AI limit. Edition unconfirmed.' };
+        return { ...original, state:'photo-unclear', dailyPhotoLimit:true, photoIssue:'daily photo limit', aiNote:'Photo retry reached the daily AI limit. Edition unconfirmed.' };
       if (!requirePhoto) return { ...original, aiNote:'AI original-listing check unavailable' };
+      photoIssue = err.name === 'TimeoutError' ? 'photo check timed out' : 'photo check unavailable';
+      detail = /^AI pricing unavailable \(provider HTTP \d{3}\)\.?$/.test(err.message) ? err.message : '';
     }
   }
-  return { ...original, state:'photo-unclear', aiNote:'Photo check inconclusive after one retry. Excluded from automatic pricing.' };
+  return { ...original, state:'photo-unclear', photoIssue,
+    aiNote:'Excluded after one retry · ' + photoIssue + (detail ? ' · ' + detail : '') };
 }
 
 async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = () => false,
@@ -5770,7 +5778,11 @@ function floorBasis(cur = floorCur) {
   const multiSold = driver?.sale.verification?.state === 'multi-sold';
   const checking = !!(driver && state?.running && !['sold', 'multi-sold'].includes(driver.sale.verification?.state));
   const checkedSales = [cur, b.standardReference?.cur].filter(Boolean).flatMap(c => floorSales(c));
-  const photoReview = checkedSales.some(s => s.verification?.state === 'photo-unclear');
+  const photoHolds = checkedSales.filter(s => s.verification?.state === 'photo-unclear');
+  const photoReview = photoHolds.length > 0;
+  const topHold = photoHolds.reduce((top, sale) => !top || top.price < sale.price ? sale : top, null);
+  const photoWarning = topHold && (!b.basis || topHold.price > b.basis)
+    ? money(topHold.price) + ' excluded · ' + (topHold.verification.photoIssue || 'photos inconclusive') : '';
   const skipped = checkedSales.some(s => s.verification?.skipped && (!b.basis || s.price >= b.basis));
   const exhausted = state?.attempts > 0 && !driver && (b.from === 'pricecharting' || b.need);
   if (cur.typed != null) return b;
@@ -5783,7 +5795,7 @@ function floorBasis(cur = floorCur) {
     : searchReview ? floorSearchReviewWarnings(cur).map(w => w.detail).join(' ')
     : historical ? 'Historical PriceCharting sale retained. Its date is highlighted; current eBay sold status is unavailable. Review the evidence or Product Research before labeling.'
     : 'Price needs review: some eBay evidence could not be verified. Recent unreadable checked listings are skipped, not treated as sold. Review the marked listings or Product Research before labeling.';
-  return { ...b, ebayReview: review, multiSoldReview: multiSold, searchReview, ebayChecking: checking, checks: [...b.checks, message, ...(state?.unavailable ? ['Automatic eBay check needs Chrome Market Helper 1.1.4 or later. Reload the updated helper and refresh the pricing tool; review the sale manually until connected.'] : [])] };
+  return { ...b, ebayReview: review, photoWarning, multiSoldReview: multiSold, searchReview, ebayChecking: checking, checks: [...b.checks, message, ...(state?.unavailable ? ['Automatic eBay check needs Chrome Market Helper 1.1.4 or later. Reload the updated helper and refresh the pricing tool; review the sale manually until connected.'] : [])] };
 }
 // Predict only the next possible driver if the current one is rejected. All
 // hypothetical exclusions stay in a copy, never in the actual pricing evidence.
@@ -6560,6 +6572,8 @@ function floorListingMetadataTitle(title, product) {
   const name = product?.['product-name'] || '';
   if (floorToyFamily(product) || floorIsHardware(product)) return title;
   const phrases = [/\blibrary\s+discard\b/gi, /\badult\s+owned\b/gi,
+    /\bsony\s+computer\s+entertainment\b/gi, /\bpolyphony\s+digital\b/gi,
+    /\b(?:ESRB\s+)?E\s*[-–]\s*Everyone\b/gi,
     /\btelltale(?:\s+games)?\b/gi, /\b(?:ESRB\s+)?E10\+(?=\s|$|[),.])/gi, /\bEX\+NM\b/gi,
     /\b(?:free\s+)?same\s+day\s+dispatch(?:\s+T48)?\b/gi,
     /\blightly\s+used\b/gi, /\bexpertly\s+refurbished\s+product\b/gi,
@@ -6570,6 +6584,11 @@ function floorListingMetadataTitle(title, product) {
     /\bsurvival\s+horror\b/gi, /\bshoot\s*['’]?em\s+up\b/gi,
     /\bsave\s*[£$€](?:s|\d+(?:\.\d{2})?)\b/gi);
   if (/\bxbox\b/i.test(title)) phrases.push(/\bsmart\s+delivery(?:\s*[,\-]?\s*E\b)?/gi);
+  // Strip a trailing genre label, never an installment, bundle or part of the selected name.
+  if (!/\b(?:racing|driving)\s+(?:video\s+)?(?:game|simulator|simulation)\b/i.test(name)
+    && !/(?:[+&/]|\band|\bwith)\s*(?:racing|driving)\b/i.test(title))
+    title = title.replace(/\s+(?:racing|driving)\s+(?:video\s+)?(?:game|simulator|simulation)\b[.! ]*$/i, '');
+  title = title.replace(/\banniversary\s+ed\b\.?/gi, 'Anniversary Edition');
   for (const re of phrases) if (!new RegExp(re.source, 'i').test(name)) title = String(title).replace(re, ' ');
   // The sale check already requires generation evidence. Expand shorthand
   // for the identity check without creating a match on a conflicting system.
@@ -7846,7 +7865,7 @@ function renderFloorPricer() {
           ${b.aiReviewed ? '<span class="badge info">AI checked listing titles</span>' : ''}
           ${b.aiUnavailable ? '<span class="badge warn">AI unavailable · store rules used</span>' : ''}
           ${b.msrpReview ? '<span class="badge info">Automatic price · MSRP review later</span>' : ''}
-          ${b.ebayReview ? `<span class="badge warn">Price needs review · ${b.multiSoldReview ? 'eBay multi-quantity price' : b.searchReview ? esc(floorSearchReviewWarnings(cur).map(w => w.label).join(' · ')) : 'eBay sale unverified'}</span>` : ''}
+          ${b.ebayReview ? `<span class="badge warn">Price needs review · ${b.photoWarning ? esc(b.photoWarning) : b.multiSoldReview ? 'eBay multi-quantity price' : b.searchReview ? esc(floorSearchReviewWarnings(cur).map(w => w.label).join(' · ')) : 'eBay sale unverified'}</span>` : ''}
           ${b.renewedReference ? '<span class="badge info">Renewed reference</span>' : ''}
           ${b.renewedReferenceOnly ? '<span class="badge info">Renewed above 2× PriceCharting + $2 · reference only</span>' : ''}
           ${b.expensiveGameBasis ? '<span class="badge info">$500+ game · Amazon reference only</span>' : ''}

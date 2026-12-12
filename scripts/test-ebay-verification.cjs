@@ -113,6 +113,40 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     assert.equal(calls.length,count,'rerender does not retry again');
     assert.equal(game.ebayChecks.results[page.id].state,({consistent:'sold',unclear:'photo-unclear',mismatch:'mismatch'})[retryVerdict]);
   }
+  // Reproduce the register's two possible outcomes using the actual sold title.
+  const gt = {'product-name':'Gran Turismo 6 Anniversary Edition','console-name':'Playstation 3','cib-price':2250};
+  const gtTitle = 'Gran Turismo 6 Anniversary Edition PlayStation 3 PS3 Racing Game';
+  const matches = (title,p=gt) => invoke('floorSaleListingMismatch',{title},p);
+  for (const title of [gtTitle,'Sony Computer Entertainment Gran Turismo 6 Anniversary Edition PS3 Disc & Case',
+    'Gran Turismo 6 Anniversary Edition PS3 Polyphony Digital','Gran Turismo 6 Anniversary Ed. PS3 Racing Simulator',
+    'Gran Turismo 6 Anniversary Edition PS3 E-Everyone NTSC-U/C Case & Disc']) assert.equal(matches(title),null,title);
+  for (const title of ['Gran Turismo 6 PS3 Racing Game', 'Gran Turismo 5 Anniversary Edition PS3 Racing Game',
+    'Gran Turismo 6 Anniversary Edition PS3 + Racing Game',gtTitle + ' PAL']) assert.ok(matches(title),title);
+  const forza = {'product-name':'Forza Motorsport 4','console-name':'Xbox 360'};
+  assert.equal(matches('Forza Motorsport 4 Xbox 360 Racing Game',forza),null);
+  assert.ok(matches('Forza Motorsport 4 Limited Edition Xbox 360 Racing Game',forza));
+  for (const retry of ['consistent','unclear']) {
+    const game=cur(gt,[sale(5988,'318756451646',gtTitle),sale(1500,'407413124036','Gran Turismo 6 Anniversary Edition Sony PlayStation 3, 2013')]
+      .map(s=>({...s,date:recentDate})));
+    game.quickPricingEnabled=true;
+    const attempts=[];
+    ctx.photoApi=async (route,{body})=>{
+      if(body.item==='318756451646') {
+        attempts.push(body.retryPhoto);
+        if(!body.retryPhoto) throw new Error('unavailable');
+        return {photo:retry,observation:'PS3 case and ESRB rating'};
+      }
+      return {photo:'consistent',observation:'PS3 case and ESRB rating'};
+    };
+    vm.runInContext('api=photoApi',ctx);
+    await invoke('runFloorTargetedEbay',game,()=>{},()=>false,{targetedAvailable:async()=>true,checkTargeted:async url=>{
+      const s=game.sales.cib.find(row=>row.url===url);
+      return {...verified(url.split('/').pop(),s.price,s.title),photos:page.photos};
+    }});
+    assert.deepEqual(attempts,[false,true]);
+    assert.equal(result(game).r.price,retry==='consistent'?6000:1500);
+    if(retry==='unclear') assert.match(invoke('floorBasis',game).photoWarning,/\$59\.88 excluded/);
+  }
   const capped=cur(product,[50,40,25].map((n,i)=>({...sale(n*100,String(111111111111+i)),date:recentDate})));
   capped.quickPricingEnabled=true;
   capped.ebayChecks={results:{'111111111113':{state:'sold'}}};

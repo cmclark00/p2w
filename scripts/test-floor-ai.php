@@ -38,6 +38,7 @@ function amazon_catalog_items($keys, $upc, $query, $asin): array {
 }
 function cut_text(string $s, int $n): string { return substr($s, 0, $n); }
 function http_get(string $url, bool $follow, int $timeout): array {
+  if ($url === $GLOBALS['photo'] && !$follow && $timeout <= 2) return [200, $GLOBALS['imageBytes'] ?? '<html>Unavailable</html>'];
   if ($url === 'https://www.ebay.com/itm/286469968834' && !$follow && $timeout <= 4)
     return [200, '<link rel="canonical" href="' . $url . '"><main id="mainContent"><div class="ux-image-carousel-item"><img src="' . $GLOBALS['photo'] . '"></div></main>'];
   if ($url !== 'https://itm.ebaydesc.com/itmdesc/286469968834' || $follow || $timeout > 3) throw new RuntimeException('Wrong description request');
@@ -87,6 +88,14 @@ try {
   if (!$decision['photosRead'] || $decision['photo'] !== 'mismatch'
       || end($sent)['input'][0]['content'][1] !== ['type'=>'input_image','image_url'=>$photo,'detail'=>'high'])
     throw new RuntimeException('Retry did not recover the original photo for a fresh detailed review');
+  $imageBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZUAAAAASUVORK5CYII=');
+  $retry = array_merge($input, ['photos'=>[$photo], 'retryPhoto'=>true]);
+  $answer['photo'] = 'unclear';
+  review_fixture($retry);
+  if (end($sent)['input'][0]['content'][1]['image_url'] !== 'data:image/png;base64,' . base64_encode($imageBytes))
+    throw new RuntimeException('Retry did not provide the image bytes');
+  $answer['photo'] = 'consistent';
+  if (review_fixture($retry)['photo'] !== 'consistent') throw new RuntimeException('Inconclusive review persisted across scans');
   foreach (['https://other.example/photo.jpg',$photo . '?redirect=x'] as $bad) {
     $input['photos'] = [$bad];
     review_fixture($input,400);
