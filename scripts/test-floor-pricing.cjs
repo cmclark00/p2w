@@ -42,6 +42,39 @@ let checks = 0;
   }
 }
 function test(name, fn) { fn(); checks++; console.log(`PASS ${name}`); }
+test('Broader discovery preserves platform, release, episode and sequel checks', () => {
+  const p = {'product-name':'Minecraft: Story Mode Complete Adventure','console-name':'Xbox 360'};
+  assert.equal(invoke('floorEbaySearchQuery', p), 'Minecraft Adventure 360');
+  assert.equal(invoke('floorShortQuery', p, [0]), 'Minecraft 360');
+  const check = title => invoke('floorSaleListingMismatch', {title}, p);
+  for (const title of [
+    'Telltale Games Minecraft Story Mode - The Complete Adventure for Xbox 360',
+    'Minecraft Story Mode Telltale Games - The Complete Adventure Xbox 360',
+    'Minecraft Story Mode The Complete Adventure Microsoft Xbox 360 EX+NM COMPLETE!',
+    'Microsoft Minecraft Story Mode Complete Adventure Xbox 360 E10+ Complete',
+    'Microsoft Minecraft: Story Mode - The Complete Adventure Edition Xbox 360',
+    'Minecraft: Story Mode The Complete Adventure Xbox 360 Complete Edition',
+    'Minecraft Story Mode Complete Adventure XB360 CIB',
+    'Minecraft Story Mode Complete Adventure 360 CIB',
+    'Xbox 360 Minecraft Story Mode The Complete Adventure Episodes 1-8 Game'
+  ]) assert.equal(check(title), null, title);
+  for (const title of [
+    'Minecraft Story Mode Xbox 360', 'Minecraft Story Mode Season Pass Xbox 360',
+    'Minecraft Story Mode Complete Adventure Xbox One', 'Minecraft Adventure 360',
+    'Minecraft Story Mode The Complete Adventure Xbox 360 Episodes 1-5',
+    'Minecraft Story Mode The Complete Adventure Xbox 360 Special Edition',
+    'Xbox 360 Minecraft Story Mode The Complete Adventure & Season 2',
+    'Minecraft Story Mode The Complete Adventure Xbox 360 Game Season Two',
+    'Minecraft Story Mode Complete Adventure Xbox 360 Game Season Pass'
+  ]) assert.ok(check(title), title);
+  const wolf = {'product-name':'The Wolf Among Us','console-name':'Playstation 3'};
+  assert.equal(invoke('floorSaleListingMismatch',{title:'Telltale Games The Wolf Among Us PS3 CIB'},wolf),null);
+  assert.ok(invoke('floorSaleListingMismatch',{title:'Telltale Games The Wolf Among Us Complete Edition PS3'},wolf));
+  const subtitle = {'product-name':'Naruto: Ultimate Ninja Storm Connections','console-name':'Playstation 4'};
+  assert.equal(invoke('floorEbaySearchQuery', subtitle), 'Naruto Connections PS4');
+  const long = {'product-name':'Naruto: Ultimate Ninja Storm 4 Road to Boruto','console-name':'Xbox 360'};
+  assert.match(invoke('floorEbaySearchQuery',long), /Storm 4 Road to Boruto 360$/);
+});
 test('PS1 long-box sales stay with the selected packaging across full and quick pricing', () => {
   const p = { id:'4924', 'product-name':'WWF Wrestlemania The Arcade Game', 'console-name':'Playstation', 'cib-price':2699 };
   const long = { ...p, id:'38504', 'product-name':p['product-name'] + ' [Long Box]' };
@@ -147,7 +180,7 @@ test('Lunar photo audits recover exact collector listings without bypassing sold
 
 test('named editions retain discovery terms and publisher credits preserve the exact game', () => {
   const sith = {'product-name':'Star Wars: The Force Unleashed [Ultimate Sith Edition]', 'console-name':'Xbox 360'};
-  assert.equal(invoke('floorEbaySearchQuery',sith),'Force Unleashed Sith Xbox 360');
+  assert.equal(invoke('floorEbaySearchQuery',sith),'Force Unleashed Sith 360');
   const title = 'Star Wars The Force Unleashed Ultimate Sith Edition Xbox 360';
   for (const sale of ['LucasArts '+title+' CIB', 'Xbox 360 Star Wars: The Force Unleashed [Ultimate Sith Edition] With Cards'])
     assert.equal(invoke('floorListingMismatch',sale,sith), null, sale);
@@ -173,7 +206,7 @@ test('short eBay discovery queries retain full matching and recognize the origin
   const skyrim={'product-name':'Elder Scrolls V: Skyrim [Special Edition]','console-name':'Playstation 4'};
   assert.equal(invoke('floorEbaySearchQuery',skyrim),'Elder Scrolls V PS4');
   assert.ok(invoke('floorListingMismatch','Elder Scrolls V Skyrim Special Edition Steelbook PS4',skyrim));
-  assert.equal(invoke('floorEbaySearchQuery',{'product-name':'Halo: Reach','console-name':'Xbox 360'}),'Halo Reach Xbox 360');
+  assert.equal(invoke('floorEbaySearchQuery',{'product-name':'Halo: Reach','console-name':'Xbox 360'}),'Halo Reach 360');
 });
 
 test('standard PSP Liberty City Stories excludes the unpatched UMD but retains normal black labels', () => {

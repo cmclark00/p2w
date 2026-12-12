@@ -101,6 +101,24 @@ assert.equal(invoke(ctx,'floorEbayResult',matchedCrash,crash,{...crashSale,state
 for (const title of [crashTitle+' Greatest Hits',crashTitle+' & Crash Bandicoot 2',crashTitle.replace('3 Warped','2 Cortex Strikes Back')]) {
   assert.ok(invoke(ctx,'floorSaleListingMismatch', {...crashSale,title}, crash), title);
 }
+// Ranked discovery can be broad. Compare only the original game and platform,
+// merge the same PC item once and keep delivery in the candidate total.
+{
+  const p = {id:'37057','product-name':'Minecraft: Story Mode Complete Adventure','console-name':'Xbox 360','cib-price':2872};
+  const listing = parse({title:'Minecraft: Story Mode The Complete Adventure Microsoft Xbox 360 EX+NM COMPLETE!',
+    price:'$33.99', shipping:'+$9.35 delivery', condition:'Pre-Owned', url:'https://www.ebay.com/itm/206711842833'});
+  const candidate = parse({title:'💿REFURBISHED Minecraft: Story Mode: The Complete Adventure (Xbox 360) CIB💿',
+    price:'$55.95', shipping:'Free delivery', condition:'Excellent - Refurbished',url:'https://www.ebay.com/itm/336919997054'});
+  const others = ['Minecraft Story Mode Complete Adventure Xbox One', 'Minecraft Xbox 360 Edition',
+    'Xbox 360 Minecraft Story Mode The Complete Adventure & Season 2'].map((title,i) =>
+      ({...listing,title,id:String(900000000000+i),url:'https://www.ebay.com/itm/'+(900000000000+i),price:7999}));
+  const cur = {...base(), product:p, sales:{cib:[{url:listing.url,title:listing.title,price:3399,date:listing.date}]},
+    directEbay:{result:ready([...others,candidate,listing])}};
+  assert.equal(new URL(invoke(ctx,'floorLinks',p,'cib').ebay).searchParams.get('_nkw'),'Minecraft Adventure 360');
+  const eligible = rows(cur).filter(s => !s.odd);
+  assert.deepEqual(Array.from(eligible,s => s.price),[5595,4334]);
+  assert.equal(eligible[0].verification.state,'search');
+}
 // Urban Chaos: a matching $99.88 CIB sale was lost because eBay labels it refurbished.
 const urbanProduct = { id: 'urban-chaos', 'product-name': 'Urban Chaos Riot Response', 'console-name': 'Playstation 2', 'cib-price': 4400, 'loose-price': 3000 };
 const refurbishedSale = parse({ title: 'Urban Chaos Riot Response PS2 Complete CIB', price: '$99.88',

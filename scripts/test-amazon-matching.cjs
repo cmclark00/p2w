@@ -421,7 +421,7 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
     }
     e.ctx.sale={title:'Elder Scrolls IV Oblivion Game of the Year Edition Xbox 360 CIB'};
     assert.equal(e.run('floorSaleListingMismatch(sale,p)'),null);
-    assert.ok(e.run('floorEbaySearchQuery(p)').endsWith('Xbox 360'));
+    assert.equal(e.run('floorEbaySearchQuery(p)'), 'Elder Scrolls IV 360');
   });
   await test('Xbox One-boxed 360 reissues search both labels and retain exact edition/condition checks', async () => {
     const p={id:'1268070','product-name':'Elder Scrolls IV: Oblivion [Game of the Year Edition]','console-name':'Xbox One','cib-price':1348};

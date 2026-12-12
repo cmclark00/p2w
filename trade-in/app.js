@@ -5015,6 +5015,10 @@ function floorOutsideEbayWindow(sale, now = Date.now()) {
 }
 const floorEbayExcluded = (verification) => ['ended', 'offer', 'price', 'mismatch', 'location', 'photo-unclear', 'photo-deferred'].includes(verification?.state) || !!verification?.skipped;
 function floorEbaySystem(product) {
+  // eBay may drop the number from "Xbox 360" and fill the ranked page with
+  // Xbox One games. Keep the generation as the search term; verify it again
+  // on each sale. Hardware still needs the full system name.
+  if (/^xbox 360$/i.test(product['console-name']) && !floorIsHardware(product) && !floorToyFamily(product)) return '360';
   return String(product['console-name'] || '').replace(/playstation\s*([1-5])/i, 'PS$1')
     .replace(/^playstation$/i, 'PS1').replace(/playstation vita/i, 'PS Vita')
     .replace(/game\s*boy advance/i, 'GBA').replace(/super nintendo/i, 'SNES')
@@ -5036,7 +5040,14 @@ function floorEbaySearchQuery(product) {
       // A multiword or numbered main title remains a useful query. Preserve
       // short franchise-only prefixes such as "Halo: Reach" or "F1: 2026".
       const main = title.split(/:\s*|\s+[–—]\s+/)[0].trim();
-      if (main !== title && floorTitleWords(main).length >= 2) {
+      // Long subtitles: keep the franchise and a distinctive final word
+      // rather than requiring every intervening word. Never lose a number.
+      const anchor = title.match(/\b([a-z]{5,})$/i)?.[1];
+      if (main !== title && floorTitleWords(main).length === 1 && floorTitleWords(title).length >= 5
+        && anchor && !/^(?:edition|series|collection|season|trilogy|bundle|complete|remastered|deluxe|special|games)$/i.test(anchor)
+        && !floorTitleWords(title.slice(main.length)).some(w => /\d/.test(w))) {
+        title = main + ' ' + anchor;
+      } else if (main !== title && floorTitleWords(main).length >= 2) {
         // A named edition supplies a more selective query than a franchise alone.
         // Keep the game subtitle and distinctive edition words, e.g. Force Unleashed Sith.
         const label = String(product['product-name']).match(/\[([^\]]+?)\s+edition\]/i)?.[1] || '';
@@ -6549,6 +6560,7 @@ function floorListingMetadataTitle(title, product) {
   const name = product?.['product-name'] || '';
   if (floorToyFamily(product) || floorIsHardware(product)) return title;
   const phrases = [/\blibrary\s+discard\b/gi, /\badult\s+owned\b/gi,
+    /\btelltale(?:\s+games)?\b/gi, /\b(?:ESRB\s+)?E10\+(?=\s|$|[),.])/gi, /\bEX\+NM\b/gi,
     /\b(?:free\s+)?same\s+day\s+dispatch(?:\s+T48)?\b/gi,
     /\blightly\s+used\b/gi, /\bexpertly\s+refurbished\s+product\b/gi,
     /\b(?:shooter|action|simulation|strategy|rpg)\s*,\s*(?:E10\+|E|T|M)(?=\s*[,(-]|$)/gi,
@@ -6559,6 +6571,26 @@ function floorListingMetadataTitle(title, product) {
     /\bsave\s*[£$€](?:s|\d+(?:\.\d{2})?)\b/gi);
   if (/\bxbox\b/i.test(title)) phrases.push(/\bsmart\s+delivery(?:\s*[,\-]?\s*E\b)?/gi);
   for (const re of phrases) if (!new RegExp(re.source, 'i').test(name)) title = String(title).replace(re, ' ');
+  // The sale check already requires generation evidence. Expand shorthand
+  // for the identity check without creating a match on a conflicting system.
+  if (floorGamePlatform(product) === 'xbox 360' && /\b(?:xbox|xb|x)?360\b/i.test(title)
+    && !FLOOR_PLATFORMS.some(re => re.test(norm(title)))) {
+    title = title.replace(/\b(?:xbox|xb|x)?360\b(?!\s*(?:gb|mb|degrees?)\b)/gi, 'Xbox 360');
+  }
+  // Sellers append "Edition" to an already named Complete release. Require
+  // the exact release phrase, optionally followed by its platform.
+  const release = floorVariantName(product).match(/\bcomplete\s+([a-z]{4,})$/i);
+  if (release && !/\bedition\b/i.test(name)) {
+    const label = new RegExp('\\bcomplete\\s+' + release[1] + '\\b', 'i');
+    if (label.test(title)) {
+      const platform = FLOOR_PLATFORMS.find(re => re.test(floorGamePlatform(product)));
+      const system = platform ? '(?:\\s+(?:(?:microsoft|sony|nintendo)\\s+)?(?:' + platform.source + '))?' : '';
+      title = title.replace(new RegExp('(' + label.source + system + ')\\s+(?:complete\\s+)?edition\\b', 'gi'), '$1');
+      // Only the documented full contents of the Complete Adventure
+      // release qualify. Never discard arbitrary episode ranges.
+      if (/^adventure$/i.test(release[1])) title = title.replace(/\bepisodes\s+1\s*[-–—]\s*8\b/gi, ' ');
+    }
+  }
   // A clearly labelled language list is packaging metadata, not a list of
   // games. Retain the language names for region/language checks below.
   title = String(title).replace(/\b(game\s+in|languages?)\s+((?:english|fran[cç]ais|french|german|de|spanish|es|italian|it)(?:\s*[/,|]\s*(?:english|fran[cç]ais|french|german|de|spanish|es|italian|it))+)(?=\s|[).]|$)/gi,
@@ -6831,6 +6863,9 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   if (!reviewedIdentity && floorTitleIdentityMismatch(title, product) === 'Listing does not confirm the selected game or product') return 'Listing does not confirm the selected game or product';
   const regionMismatch = floorRegionMismatch(title, product, sourceConsole);
   if (regionMismatch) return regionMismatch;
+  if (/\bcomplete\s+\w+$/i.test(name) && !/\bseason\b/i.test(name)
+    && /\bseason\s*(?:pass|two|[2-9]|ii)\b/i.test(title)) return 'Different season or season pass';
+  if (/\bcomplete adventure$/i.test(name) && /\bepisodes?\s+\d/i.test(title)) return 'Unconfirmed episode contents';
   const contentPackMismatch = floorNamedContentPackMismatch(title, product);
   if (contentPackMismatch) return contentPackMismatch;
   // Marketing "limited edition" on an already verified special figure is not
