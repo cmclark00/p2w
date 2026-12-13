@@ -8868,8 +8868,22 @@ function floorAmazonDescriptionMismatch(amazon, product, condition) {
   }
   return null;
 }
+// A book can name the exact platform and even say "console" in its subtitle.
+// Check the product title only. Real hardware often lists a guide in the box.
+function floorAmazonStandaloneGuide(title, product) {
+  const guide = /\b(?:(?:user|owner|beginner|player)(?: s|s)?|instruction|setup|quick start|how to|strategy|walkthrough|unofficial|step by step|repair|reference)\s+(?:guides?|manuals?|handbooks?)\b|\b(?:guide|manual|handbook) (?:for|to|only)\b/;
+  if (guide.test(norm(product?.['product-name']))) return false;
+  const label = norm(title);
+  const match = guide.exec(label);
+  if (!match) return false;
+  // A bundled strategy guide is still subject to the normal game rules.
+  const before = label.slice(0,match.index).trim();
+  return !/\s(?:with|w|includes?|including|comes with|and|plus|without|no|missing)(?: (?:a|the|original|printed|its))*$/.test(before)
+    && !/^(?:is )?(?:included|missing|not included)\b/.test(label.slice(match.index + match[0].length).trim());
+}
 function floorAmazonMismatch(cur, catalogPreview = false) {
   if (!cur.amazon?.found) return null;
+  if (floorAmazonStandaloneGuide(cur.amazon.title, cur.product)) return 'Standalone guide or manual';
   const identity = cur.amazon.amazonIdentity;
   if (identity?.decision === 'mismatch') return identity.evidence || 'Different Amazon release';
   // A partially retained review is not a fresh match. Recheck the actual

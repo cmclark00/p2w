@@ -23,6 +23,37 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Standalone Amazon guides cannot displace real hardware, even with a matching barcode or platform', async () => {
+    const system = 'Nintendo Switch 2';
+    const p = { ...product, 'product-name':system+' Console', 'console-name':system, genre:'Systems', 'cib-price':44750 };
+    const book = candidate('B0HS87YVPB', 'Nintendo Switch 2 latest user guide: Learn to Set Up, Play Games, Explore Hidden Features, and Get the Best from Your Console', [system]);
+    const consoleItem = candidate('B0F3GWXLTS', 'Nintendo Switch 2 Console', [system]);
+    const requests = [];
+    const e = engine(async (route, params) => {
+      if (route === 'amazon/catalog') return { candidates:params.upc ? [book] : [book,consoleItem] };
+      requests.push(params.asin);
+      return params.asin === book.asin ? offer(book,1299) : offer(consoleItem,params.cond === 'new' ? 49999 : 47405);
+    });
+    const match = await e.fetch(p,'cib');
+    assert.ok(!requests.includes(book.asin), 'skip guide before requesting any offers');
+    assert.equal(match.references.new.asin,consoleItem.asin);
+    assert.equal(match.asin,consoleItem.asin);
+    assert.match(match.rejected.find(row => row.asin === book.asin).reason,/guide/i);
+    for (const [name,platform,title] of [
+      ['PlayStation 5 Console','PlayStation 5',"PlayStation 5 Console Owner's Manual"],
+      ['Xbox Series X Console','Xbox Series X','Complete Beginners Guide to the Xbox Series X Console'],
+      ['Final Fight','Super Nintendo','Final Fight User Handbook for Super Nintendo']
+    ]) {
+      e.ctx.target = { 'product-name':name, 'console-name':platform };
+      e.ctx.listing = { ...offer(candidate('B000000014',title,[platform]),1299),amazonIdentity:{decision:'match'} };
+      assert.match(e.run("floorAmazonMismatch({product:target,condition:'new',amazon:listing})"),/guide/i);
+      assert.equal(e.run("floorAmazonLowest({product:target,condition:'new',amazon:listing})"),null);
+    }
+    for (const title of ['Nintendo Switch 2 Console with Quick Start Guide','Nintendo Switch 2 Console - Includes User Manual']) {
+      e.ctx.item = { ...consoleItem,title };
+      assert.equal(e.run("floorAmazonCandidateMismatch(item,p,'cib',true)"),null);
+    }
+  });
   await test('Independent Amazon searches and checked images survive a different failed lookup without pricing partial results', async()=>{
     for(const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Eternal Sonata','Xbox 360'],
       ['Freedom Wars','Playstation Vita'],['Folklore','Playstation 3']]) {
