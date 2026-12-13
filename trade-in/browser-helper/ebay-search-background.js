@@ -23,17 +23,15 @@ async function finishEbaySearch(job, result) {
     page: job.page, sorted: true, order: job.order, more: !!result.more, skipped: Math.max(0, Number(result.skipped) || 0), reason: String(result.reason || '').slice(0, 250) }
     : ebaySearchUnknown(result?.state === 'unknown' && result.reason ? String(result.reason).slice(0, 250) : undefined);
   value.url = ebaySearchUrl(job.query, job.page, job.order); value.checkedAt = Math.floor(Date.now() / 1000);
-  ebaySearchCache.set(job.key, value);
+  if (result?.state === 'unknown' && result.serviceError === true) value.serviceError = true;
+  else if (job.waiters.length) ebaySearchCache.set(job.key, value);
   if (ebaySearchCache.size > 40) ebaySearchCache.delete(ebaySearchCache.keys().next().value);
   for (const w of job.waiters) w.respond(value);
   if (job.tabId != null) try { await chrome.tabs.remove(job.tabId); } catch (_) {}
   pumpEbaySearch();
 }
-async function readEbaySearchJob(job) {
-  if (job.reading || job.done || job.tabId == null) return;
-  job.reading = true;
-  try { await finishEbaySearch(job, await chrome.tabs.sendMessage(job.tabId, { type: 'P2W_EBAY_SEARCH_READ', query: job.query, page: job.page, order: job.order })); }
-  catch (_) { job.reading = false; }
+function readEbaySearchJob(job) {
+  return readEbayTab(job, { type: 'P2W_EBAY_SEARCH_READ', query: job.query, page: job.page, order: job.order }, finishEbaySearch);
 }
 function pumpEbaySearch() {
   if ([...ebaySearchJobs.values()].some(j => j.running)) return;
@@ -48,6 +46,7 @@ function pumpEbaySearch() {
   }).catch(() => finishEbaySearch(job, ebaySearchUnknown('Chrome could not open the eBay search tab.')));
 }
 chrome.runtime.onMessage.addListener((m, sender, respond) => {
+  if (m?.type === 'P2W_EBAY_CANCEL') { cancelEbayWaiter(m, sender, ebaySearchJobs, finishEbaySearch); return false; }
   if (m?.type === 'P2W_EBAY_SEARCH' && pricingSender(sender)) {
     const query = ebaySearchQuery(m.query), page = m.page ?? 1, order = m.order ?? 'price';
     if (m.protocol !== 2 || !query || !Number.isInteger(page) || page < 1 || page > 50 || !['price', 'recent'].includes(order)) { respond(ebaySearchUnknown()); return false; }
@@ -55,9 +54,9 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
     const cached = ebaySearchCache.get(key);
     if (m.refresh !== true && cached && Date.now() / 1000 - cached.checkedAt < (cached.state === 'ready' ? 300 : 20)) { respond(cached); return false; }
     const existing = ebaySearchJobs.get(key);
-    if (existing) { existing.waiters.push({ owner: sender.tab.id, respond }); return true; }
+    if (existing) { existing.waiters.push({ owner: sender.tab.id, nonce: m.nonce, respond }); return true; }
     if (ebaySearchJobs.size >= 3) { respond(ebaySearchUnknown('The helper is busy with other eBay searches.')); return false; }
-    const job = { query, page, order, key, waiters: [{ owner: sender.tab.id, respond }] };
+    const job = { query, page, order, key, waiters: [{ owner: sender.tab.id, nonce: m.nonce, respond }] };
     // Includes time in queue so callers never abandon a still-running job silently.
     job.timer = setTimeout(() => finishEbaySearch(job, ebaySearchUnknown('The eBay search exceeded the helper time limit.')), 24000);
     ebaySearchJobs.set(key, job); pumpEbaySearch(); return true;
@@ -65,10 +64,26 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
   if (m?.type === 'P2W_EBAY_SEARCH_READY' && sender.frameId === 0) {
     let u;
     try { u = new URL(sender.url); } catch (_) { return false; }
-    for (const job of ebaySearchJobs.values()) if (job.tabId === sender.tab?.id && u.protocol === 'https:'
-      && ['www.ebay.com', 'ebay.com'].includes(u.hostname) && u.pathname === '/sch/i.html'
-      && Number(u.searchParams.get('_pgn') || 1) === job.page && u.searchParams.get('_sop') === (job.order === 'recent' ? '13' : '16')
-      && u.searchParams.get('_nkw') === job.query && u.searchParams.get('LH_Sold') === '1' && u.searchParams.get('LH_Complete') === '1') readEbaySearchJob(job);
+    if (u.protocol !== 'https:' || u.port || u.username || u.password
+      || !['www.ebay.com', 'ebay.com'].includes(u.hostname) || u.pathname !== '/sch/i.html') return false;
+    for (const job of ebaySearchJobs.values()) {
+      if (!job.running || job.tabId == null || job.tabId !== sender.tab?.id) continue;
+      const terms = u.searchParams.getAll('_nkw');
+      if (terms.length > 1 || (terms[0] && terms[0] !== job.query)) continue;
+      // An error redirect can strip the entire query. On that exact owned
+      // tab ask only for the service-error flag, never any listings.
+      const expected = terms[0] === job.query && Number(u.searchParams.get('_pgn') || 1) === job.page
+        && u.searchParams.get('_sop') === (job.order === 'recent' ? '13' : '16')
+        && u.searchParams.get('LH_Sold') === '1' && u.searchParams.get('LH_Complete') === '1';
+      if (expected) readEbaySearchJob(job);
+      else if (!job.statusRequested) {
+        job.statusRequested = true;
+        chrome.tabs.sendMessage(job.tabId, { type:'P2W_EBAY_SEARCH_STATUS', query:terms[0] || '' }).then(status => {
+          if (!job.done && status?.serviceError === true)
+            finishEbaySearch(job, { ...ebaySearchUnknown('eBay returned its temporary error page. Sold results unavailable.'), serviceError:true });
+        }).catch(() => {}); // Normal timeout still applies on navigation.
+      }
+    }
   }
   return false;
 });

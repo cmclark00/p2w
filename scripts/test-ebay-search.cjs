@@ -10,6 +10,16 @@ const parse = values => invoke(reader, 'parseEbaySearchCard', { ...card, ...valu
 assert.equal(parse().price, 4000); assert.equal(parse().shipping, 612); assert.equal(parse().date, '2026-09-12');
 assert.equal(parse().state, 'sold', 'Offering negotiation is not proof an offer was accepted');
 assert.equal(parse().sellerCountry,'United States');
+assert.equal(parse({price:'US $ 1,290.75'}).price,129075);
+for (const price of ['$1,20.00','$1,2,3.00','US $4.0','$12,95']) assert.equal(parse({price}),null,price);
+assert.equal(parse({sold:'Sold Feb 30, 2026'}),null);
+assert.equal(parse({sold:'Sold Feb 29, 2024'}).date,'2024-02-29');
+for (const shipping of ['+ $5.57 shipping','+US $5.57 delivery','+ US $ 5.57 delivery','+\u00a0$5.57 Shipping'])
+  assert.equal(parse({shipping}).shipping,557);
+for (const shipping of ['+C $5.57 delivery','+$4,99 shipping','+$5.57 to $12.00 delivery','Free shipping for members','+$2.00 off'])
+  assert.equal(parse({shipping}).shipping,null);
+assert.equal(invoke(reader,'ebayDeliveryLine',['Free shipping','+$7.00 delivery']),'');
+
 assert.equal(parse({sold:'SOLD DEC 2, 2026'}).date,'2026-12-02');
 assert.equal(parse({location:'Located in: Canada'}).sellerCountry,'Canada');
 assert.equal(parse({location:'Located in Italy'}).locationSource,'ebay-located-in');
@@ -31,7 +41,34 @@ const row = el('', { querySelector(selector) {
 const query = 'The Order 1886 Steelbook PS4', href = 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=16';
 const doc = { querySelector: selector => selector === '#srp-results-heading' ? el('1 result for ' + query) : null,
   querySelectorAll: selector => selector.split(', ').includes('#srp-river-results li.s-card') ? [row] : [], defaultView: { getComputedStyle: () => ({ textDecorationLine: '' }) } };
+const outageDoc={...doc,querySelector:()=>null,body:{innerText:'SORRY\nSomething went wrong on our end\n0.ref.123\nPlease go back and try again.'}};
+const outageResult=invoke(reader,'readEbaySearch',outageDoc,href,query);
+assert.equal(outageResult.state,'unknown');
+assert.equal(outageResult.serviceError,true);
+assert.equal(outageResult.sales.length,0);
+for(const changed of [href+'&_nkw=another',href.replace('www.ebay.com','www.ebay.com:81'),
+  href.replace('_nkw=', '_missing=')]) {
+  assert.equal(invoke(reader,'readEbaySearch',doc,changed,query).state,'unknown');
+}
+const wrappedError={...outageDoc,body:{innerText:'SORRY!\nSomething went\nwrong on our end\n0.ref.123\nPlease go back and\ntry again.'}};
+assert.equal(invoke(reader,'ebaySearchErrorPage',wrappedError),true);
+assert.equal(invoke(reader,'ebaySearchErrorPage',{...doc,body:wrappedError.body}),false,'Do not use a seller quote on a results page');
+assert.equal(invoke(reader,'ebaySearchErrorPage',{...outageDoc,body:{innerText:'Sorry, try again'}}),false);
+const reports=[], readers=[];
+const content=vm.createContext({URL, Date, location:{href},document:wrappedError, chrome:{runtime:{id:'helper',onMessage:{addListener(fn){readers.push(fn);}},sendMessage:async m=>reports.push(m)}}});
+vm.runInContext(fs.readFileSync('trade-in/browser-helper/ebay-search-reader.js','utf8'),content);
+assert.deepEqual(JSON.parse(JSON.stringify(reports)),[{type:'P2W_EBAY_SEARCH_READY'}]);
+const statusQuery={type:'P2W_EBAY_SEARCH_STATUS',query};
+for(const [request,who] of [[statusQuery,'other'],[{...statusQuery,query:'different query'},'helper']])
+  readers[0](request,{id:who},()=>assert.fail('Unrelated request'));
+readers[0](statusQuery,{id:'helper'},r=>reports.push(r));
+assert.deepEqual(JSON.parse(JSON.stringify(reports[1])),{serviceError:true});
+assert.equal(JSON.stringify(reports).includes('0.ref'),false);
 assert.equal(invoke(reader, 'readEbaySearch', doc, href, query).sales[0].price, 4000);
+const paidCard = {...row, querySelectorAll: s => s === '.s-card__attribute-row' ? [el('+ $5.57 shipping')] : row.querySelectorAll(s)};
+const paidDoc = {...doc,querySelectorAll:()=>[paidCard]};
+assert.equal(invoke(reader,'readEbaySearch',paidDoc,href,query).sales[0].shipping,557);
+
 assert.equal(invoke(reader, 'readEbaySearch', doc, href, query).sales[0].sellerCountry,'United States');
 const accessibleOnly = {...doc,querySelector:s=>s==='#srp-results-heading'
   ? el('7 results for '+query,{closest:q=>q.includes('.s-clipped')?{}:null}) : null};
@@ -85,6 +122,15 @@ for (const [title, price] of [[crashTitle, '$42.95'], ['Sorcery Saga: Curse of t
   const sale = render(carouselResult(title, price)).sales[0];
   assert.equal(sale.title, title); assert.equal(sale.price, Math.round(Number(price.slice(1))*100));
   assert.equal(sale.shipping, 0); assert.equal(sale.conditionText, 'Excellent - Refurbished');
+  const paid=carouselResult(title,price);
+  paid.innerText=paid.innerText.replace('Free delivery','+ US $ 5.57 delivery');
+  assert.equal(render(paid).sales[0].shipping,557);
+  paid.innerText+='\n+$9.00 shipping';
+  assert.equal(render(paid).sales[0].shipping,null,'Conflicting delivery lines have no known charge');
+  const otherCurrency=carouselResult(title,price);
+  otherCurrency.innerText=otherCurrency.innerText.replace('Free delivery','+C $5.57 shipping');
+  assert.equal(render(otherCurrency).state,'unknown','Never promote a foreign amount as US delivery or price');
+
   assert.equal(render(carouselResult(title, price, 'Ended Nov 17, 2026')).state, 'unknown');
   assert.equal(render(carouselResult(title, price + ' to $99.95')).state, 'unknown');
   const offer = carouselResult(title, price);
@@ -198,6 +244,33 @@ const unknown = base(); unknown.product = { ...product, 'product-name': 'The Ord
 assert.equal(rows(unknown)[0].conditionUnknown, false); assert.equal(rows(unknown)[0].odd, false, 'Generic used evidence can support CIB pricing');
 unknown.sales.cib[0] = { ...sold, title: 'The Order 1886 Playstation 4 CIB' };
 assert.equal(rows(unknown)[0].conditionUnknown, false, 'A duplicate keeps valid PC condition evidence when the eBay grade is only generic used');
+// Duplicate sold cards can complement the same item's shipping or
+// location. Never borrow from a different transaction of a reusable ID.
+for(const [name,platform] of [['Pikmin 1 + 2','Nintendo Switch'],['Silent Hill 2','Playstation 2'],['Pokemon Stadium','Nintendo 64']]) {
+  const p={id:'102','product-name':name,'console-name':platform,'cib-price':4600};
+  const original={...sold,title:name+' '+platform+' CIB',conditionText:'Pre-Owned',date:new Date().toISOString().slice(0,10),
+    price:3500,shipping:null,sellerCountry:null,locationSource:null};
+  const other={...original,shipping:1040,sellerCountry:'Canada',locationSource:'ebay-located-in'};
+  const c={...base(),product:p,sales:{cib:[]},directEbay:{result:ready([original]),shortSearch:{sales:[other]}},
+    ebayChecks:{results:{[original.id]:{state:'sold',price:3500}}}};
+  assert.equal(rows(c).length,1);
+  assert.equal(rows(c)[0].price,4540);
+  assert.equal(rows(c)[0].verification.state,'sold');
+  assert.equal(result(c).r.price,name==='Pokemon Stadium'?5500:4500,'Normal premiums and rounding on delivered total');
+  assert.equal(original.shipping,null,'The shared primary card stays unmodified');
+  for(const change of [{date:'2022-10-09'},{title:original.title+' PAL'},{conditionText:'Brand New'},{price:3700}]) {
+    c.directEbay.shortSearch.sales=[{...other,...change}];
+    assert.equal(rows(c)[0].shipping,null);
+    assert.equal(rows(c)[0].sellerCountry,null);
+  }
+  c.directEbay.shortSearch.sales=[{...other,sellerCountry:'Japan'}];
+  assert.equal(rows(c)[0].odd,true,'A missing primary location cannot conceal overseas evidence');
+  c.directEbay.shortSearch.sales=[{...other,state:'offer'}];
+  assert.equal(rows(c)[0].verification.state,'offer');
+  c.directEbay.shortSearch.sales=[other];
+  c.directEbay.result.sales=[{...original,shipping:0}];
+  assert.equal(rows(c)[0].price,3500,'Explicit free shipping is known evidence');
+}
 const wwe = { id: '456', 'product-name': 'WWE 2K20', 'console-name': 'Playstation 4', 'cib-price': 1000 };
 const delivered={...base(),product:wwe,sales:{cib:[]},directEbay:{result:ready([
   {...sold,title:'WWE 2K20 PS4 CIB',conditionText:'Pre-Owned',price:1070,shipping:1173},
@@ -291,6 +364,132 @@ async function checkScarfaceShortSearch() {
   assert.equal(proposals,1);
   assert.deepEqual(Array.from(rows(cScar).filter(s=>!s.odd && !s.outlier),s=>s.id).sort(),[primarySale.id,recovered.id]);
   assert.equal(rows(cScar).find(s=>s.id===recovered.id).price,6000);
+  // A shorter search can invalidate the item that stopped the main
+  // search. A different extra row must not block continuation on page 2.
+  for(const change of [{state:'offer'},{sellerCountry:'Japan',locationSource:'ebay-located-in'}]){
+    const overlap=makeScar(), pages=[];
+    const ambiguous={...primarySale,sellerCountry:null,locationSource:null};
+    const alternate={...recovered,price:2200};
+    const scanOverlap=()=>invoke(ctx,'runFloorEbaySearch',overlap,()=>{},()=>false,{
+      search:async(q,page)=>{
+        const short=q==='Scarface PS2';
+        pages.push(short?'short':page);
+        if(short)return ready([{...ambiguous,...change},alternate]);
+        return {...ready([page===1?ambiguous:scarRow(30,primarySale.title)]),page,more:page===1};
+      }
+    },null,async()=>({keep:[0]}));
+    await scanOverlap();
+    assert.equal(rows(overlap).find(s=>s.id===primarySale.id).odd,true);
+    await scanOverlap();await scanOverlap();
+    assert.deepEqual(pages,[1,'short',2]);
+    assert.equal(overlap.directEbay.result.sales.length,2,'Keep the short-only sale out of ranked progress');
+    assert.equal(rows(overlap).length,3);
+    assert.equal(rows(overlap).find(s=>!s.odd).id,scarRow(30,'').id);
+  }
+  for(const missing of [false,true]) {
+    const c=makeScar();
+    const incomplete={...primarySale,shipping:null,sellerCountry:null,locationSource:null};
+    const full={...primarySale,shipping:1040,sellerCountry:'Canada',locationSource:'ebay-located-in'};
+    await invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{
+      search:async q=>q==='Scarface PS2'
+        ? {...ready([missing?incomplete:full]),partial:missing}
+        : ready(missing?[]:[incomplete])
+    },null,async()=>({keep:[0]}));
+    const warnings=Array.from(invoke(ctx,'floorSearchReviewWarnings',c),w=>w.label);
+    assert.deepEqual(warnings,missing
+      ? ['Short search: Some results unreadable','Short search: Shipping unknown','Short search: Seller location unknown'] : []);
+    assert.equal(rows(c)[0].shipping,missing?null:1040);
+    assert.equal(!!result(c).b.searchReview,missing);
+  }
+  const unavailableScar = makeScar();
+  const pageRequests = [];
+  const partialHelper = {search:async (q,p,refresh) => {
+    pageRequests.push([p,!!refresh]);
+    return refresh ? outageResult : {...ready([primarySale]), partial:true, skipped:2, more:true};
+  }};
+  for (let i=0;i<2;i++) await invoke(ctx,'runFloorEbaySearch',unavailableScar,()=>{},()=>false,partialHelper,null,propose);
+  assert.deepEqual(pageRequests,[[1,false],[1,true]],'Preserve evidence on a failed retry without starting a second query');
+  assert.equal(unavailableScar.directEbay.result.sales[0].id,primarySale.id);
+  assert.ok(unavailableScar.directEbay.result.issues.some(issue=>issue.code==='service-error'));
+  assert.equal(proposals,1,'A failed request is not a sparse query');
+  const firstStarted=unavailableScar.directEbay.result.rankedStart;
+  const manualPages=[];
+  for(const restored of [false,true]){
+    invoke(ctx,'prepareFloorSearchRetry',unavailableScar);
+    await invoke(ctx,'runFloorEbaySearch',unavailableScar,()=>{},()=>false,{search:async(q,page)=>{
+      manualPages.push(page);
+      return restored?ready([recovered]):outageResult;
+    }},null,null);
+    const r=unavailableScar.directEbay.result;
+    assert.equal(r.sales.length,1);
+    assert.equal(r.sales[0].id,restored?recovered.id:primarySale.id);
+    assert.equal(r.partial,!restored);
+    assert.equal(r.rankedStart,firstStarted);
+    assert.equal(r.interruptedAt,restored?undefined:1);
+  }
+  assert.deepEqual(manualPages,[1,1,1],'Reread a partial first page, never skip it');
+  const interruptedScar = makeScar();
+  const visits = [];
+  await invoke(ctx,'runFloorEbaySearch',interruptedScar,()=>{},()=>false,{search:async(q,page,refresh)=>{
+    visits.push([page,!!refresh]);
+    return page===1 ? {...ready([other[0]]),more:true} : outageResult;
+  }},null,propose);
+  assert.deepEqual(visits,[[1,false],[2,false],[2,true]]);
+  assert.equal(interruptedScar.directEbay.result.interruptedAt,2);
+  assert.equal(interruptedScar.directEbay.result.sales[0].id,other[0].id);
+  assert.equal(proposals,1);
+  // A retry on this card may have no working shared progress service.
+  // Page one is still valid. Never start the clock over or save stale rows.
+  const retryScan = async (item, cache=null) => {
+    const pages=[];
+    invoke(ctx,'prepareFloorSearchRetry',item);
+    await invoke(ctx,'runFloorEbaySearch',item,()=>{},()=>false,{search:async(q,page)=>{
+      pages.push(page);
+      return {...ready([primarySale]),page};
+    }},cache,null);
+    return pages;
+  };
+  const prefix = interruptedScar.directEbay.prefix;
+  const cloneRetry = () => ({...interruptedScar,directEbay:{...interruptedScar.directEbay,prefix}});
+  const expired=cloneRetry(), renamed=cloneRetry(), changed=cloneRetry(), changedId=cloneRetry();
+  const writes=[];
+  assert.deepEqual(await retryScan(interruptedScar,async(route,opts)=>{
+    if(opts.method==='POST') writes.push(route);
+    return {now:Math.floor(Date.now()/1000),entry:null};
+  }),[2]);
+  assert.deepEqual(writes,[],'Browser recovery cannot refresh a shared timestamp');
+  assert.equal(interruptedScar.directEbay.result.sales.length,2);
+  assert.equal(interruptedScar.directEbay.result.resumedPages,1);
+  assert.equal(interruptedScar.directEbay.result.issues.some(i=>i.code==='service-error'),false);
+  assert.equal(interruptedScar.directEbay.result.partial,false);
+  assert.equal(interruptedScar.directEbay.result.rankedStart,prefix.page.rankedStart);
+  assert.deepEqual(await retryScan(interruptedScar),[1],'Optional refresh restarts a completed scan');
+  expired.directEbay.prefix={...prefix,page:{...prefix.page,rankedStart:Date.now()-300001}};
+  renamed.product={...scarface,'product-name':'God of War'};
+  changed.condition='loose';
+  changedId.product={...scarface,id:'902'};
+  for(const item of [expired,renamed,changed,changedId])
+    assert.deepEqual(await retryScan(item),[1],'Never borrow progress for another search, product, grade or expired window');
+  // A disconnect on the baseline search must leave the edition alone.
+  const edition={...base(),sales:{cib:[]},directEbay:null};
+  const comparePages=[];
+  const comparisonHelper={search:async(q,page)=>{
+    comparePages.push(page);
+    if(comparePages.length===1) return ready([sold]);
+    if(comparePages.length===2) return {...ready([other[0]]),more:true};
+    if(comparePages.length===3) return {state:'unavailable',sales:[]};
+    return {...ready([scarRow(99,'The Order 1886 PS4 CIB')]),page};
+  }};
+  const compare=()=>invoke(ctx,'runFloorEbaySearch',edition,()=>{},()=>false,comparisonHelper,null,null);
+  await compare();
+  const completedEdition=edition.directEbay.result;
+  assert.equal(edition.directEbay.standard.result.interruptedAt,2);
+  invoke(ctx,'prepareFloorSearchRetry',edition);
+  await compare();
+  assert.deepEqual(comparePages,[1,1,2,2]);
+  assert.equal(edition.directEbay.result,completedEdition);
+  assert.equal(edition.directEbay.standard.result.sales.length,2);
+  assert.equal(edition.directEbay.standard.result.interruptedAt,undefined);
   const xbox=makeScar({...scarface,'console-name':'Xbox'});
   await scanScar(xbox);
   assert.equal(scarQueries.at(-1),'Scarface Xbox');
@@ -302,6 +501,83 @@ async function checkScarfaceShortSearch() {
   const numbered={...scarface,'product-name':'Metal Gear Solid 3: Snake Eater'};
   assert.equal(invoke(ctx,'floorShortQuery',numbered,[0,1]),'');
   assert.equal(invoke(ctx,'floorShortQuery',scarface,[0,99]),'');
+  // A staff refresh that gets no valid page must not erase the last
+  // checked sale or forget evidence from a secondary query. New evidence
+  // always wins, including a genuine empty result and a hidden offer.
+  for (const [name, platform] of [['Pikmin 1 + 2','Nintendo Switch'],['Gravity Rush','Playstation Vita'],
+    ['Skies of Arcadia','Sega Dreamcast']]) {
+    const p={id:'823','product-name':name,'console-name':platform,'cib-price':4600};
+    const card={...primarySale,title:name+' '+platform+' CIB',price:3500,shipping:1040};
+    const c=makeScar(p);
+    c.sales.cib=[{title:card.title,date:card.date,price:3500,url:'https://www.ebay.com/itm/180000000779'}];
+    c.ebayChecks={results:{[card.id]:{state:'sold',price:3500},'180000000779':{state:'sold',price:3500}}};
+    const read=helper=>invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,helper,null,null);
+    const refresh=helper=>{invoke(ctx,'prepareFloorSearchRetry',c);return read(helper);};
+    await read({search:async()=>({...ready([card]),partial:true,skipped:1})});
+    assert.equal(rows(c)[0].verification.state,'sold',name);
+    assert.equal(result(c).r.price,4500,name);
+    assert.equal(c.directEbay.result.url,invoke(ctx,'floorLinks',p,'cib').ebay);
+    const start=c.directEbay.openedAt;
+    let calls=0;
+    await refresh({search:async(q,page,retry)=>{calls++;return retry?outageResult:{...ready([]),page:3};}});
+    assert.equal(calls,2);
+    assert.equal(result(c).r.price,4500,name);
+    assert.equal(rows(c)[0].verification.state,'sold');
+    assert.equal(result(c).b.searchReview,true);
+    assert.match(invoke(ctx,'floorDirectSearchHtml',c),/Earlier results retained/);
+    assert.match(invoke(ctx,'floorDirectSearchHtml',c),/eBay error page/);
+    await refresh(null);
+    assert.equal(c.directEbay.openedAt,start);
+    assert.equal(rows(c)[0].price,4540);
+    let done;
+    const late=refresh({search:()=>new Promise(resolve=>{done=resolve;})});
+    await flush();
+    const win=c.marketWindow={condition:'cib',expired:false,controller:new AbortController(),ebayController:new AbortController()};
+    invoke(ctx,'expireFloorMarket',c,win);
+    done(ready([{...card,state:'offer'}]));
+    await late;
+    assert.equal(rows(c)[0].price,4540);
+    assert.equal(rows(c)[0].verification.state,'sold');
+    assert.equal(c.directEbay.openedAt,start);
+    c.marketWindow=null;
+    await refresh({search:async()=>ready([{...card,state:'offer'}])});
+    assert.ok(rows(c).find(s=>s.id===card.id).odd,'A successful update replaces prior evidence');
+    assert.doesNotMatch(invoke(ctx,'floorDirectSearchHtml',c),/Earlier results retained/);
+    await refresh({search:async()=>ready([])});
+    assert.equal(rows(c).some(s=>s.directEbay),false);
+    assert.equal(result(c).r.price,3500,'A verified empty result may return to the lower catalog sale');
+    for (const why of ['expired','id','title','condition']) {
+      const change=makeScar(p);
+      const scan=answer=>invoke(ctx,'runFloorEbaySearch',change,()=>{},()=>false,{search:async()=>answer},null,null);
+      await scan(ready([card]));
+      if (why==='expired') change.directEbay.openedAt=Date.now()-300001;
+      if (why==='id') change.product={...p,id:'822'};
+      if (why==='title') change.product={...p,'product-name':name+' [Limited Edition]'};
+      if (why==='condition') change.condition='loose';
+      invoke(ctx,'prepareFloorSearchRetry',change);
+      await scan({state:'unavailable',sales:[]});
+      assert.equal(change.directEbay.result.sales.length,0,why);
+    }
+  }
+  {
+    const c=makeScar();
+    const hidden={...primarySale,state:'offer'};
+    await invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{
+      search:async q=>ready(q==='Scarface PS2'?[hidden,recovered]:[primarySale])
+    },null,async()=>({keep:[0]}));
+    invoke(ctx,'prepareFloorSearchRetry',c);
+    await invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{search:async()=>({state:'unavailable',sales:[]})},null,null);
+    assert.ok(rows(c).find(s=>s.id===primarySale.id).odd);
+    assert.equal(rows(c).find(s=>s.id===recovered.id).price,6000);
+  }
+  const failedShort=makeScar();
+  await invoke(ctx,'runFloorEbaySearch',failedShort,()=>{},()=>false,{
+    search:async q=>q==='Scarface PS2' ? outageResult : ready([primarySale])
+  },null,propose);
+  assert.equal(failedShort.directEbay.shortSearch.serviceError,true);
+  assert.equal(failedShort.directEbay.result.sales[0].id,primarySale.id);
+  assert.equal(invoke(ctx,'floorSearchReviewWarnings',failedShort)[0].label,'Short search: eBay error page');
+  assert.equal(invoke(ctx,'floorResult',failedShort).b.searchReview,true);
   const stale=makeScar();
   stale.directEbay={condition:'cib',result:ready([])};
   await invoke(ctx,'runFloorEbaySearch',stale,()=>{},()=>false,{search:async()=>{stale.condition='loose';return ready([recovered]);}},null,propose);
@@ -309,6 +585,51 @@ async function checkScarfaceShortSearch() {
   vm.runInContext('floorAiSet = false',ctx);
 }
 (async () => {
+  // Stagger the readers so the helper's in-flight dedupe cannot conceal
+  // duplicate New/CIB requests. An eBay service page is never cached there.
+  const originalTimer=ctx.setTimeout;
+  ctx.setTimeout=(fn,ms)=>ms===1500 ? setImmediate(fn) : originalTimer(fn,ms);
+  for(const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Mischief Makers','Nintendo 64'],['Puppeteer','Playstation 3']]) {
+    const makeNew=()=>({product:{id:'453','product-name':name,'console-name':system,'cib-price':4600,'new-price':8000},
+      condition:'new',sales:{cib:[],new:[]},amazon:{found:false},marketWindow:{condition:'new'}});
+    const grade=(id,price,conditionText)=>({...sold,id,price,conditionText,date:new Date().toISOString().slice(0,10),
+      url:'https://www.ebay.com/itm/'+id,shipping:0,title:name+' '+system+(conditionText==='Pre-Owned'?' CIB':' Brand New Sealed')});
+    const items=[grade('123456789999',4500,'Pre-Owned'),grade('123456789888',8100,'Brand New')];
+    let outage=true;
+    const calls=[];
+    const helper={search:async(q,page,refresh)=>{calls.push(refresh);return outage?outageResult:ready(items);}};
+    const scan=c=>invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,helper,null,null);
+    const sealed=makeNew(),boxed=sealed.cibComparison=invoke(ctx,'floorCibCur',sealed);
+    await scan(boxed);await scan(sealed);
+    assert.deepEqual(calls,[false,true],name+' shares one delayed retry');
+    for(const c of [sealed,boxed])assert.ok(invoke(ctx,'floorSearchServiceError',c.directEbay.result));
+    outage=false;
+    for(const c of [sealed,boxed])invoke(ctx,'prepareFloorSearchRetry',c);
+    await scan(sealed);await scan(boxed);
+    assert.deepEqual(calls,[false,true,false]);
+    for(const [c,amount] of [[sealed,8100],[boxed,4500]]) {
+      const eligible=rows(c).filter(x=>!x.odd);
+      assert.equal(eligible.length,1);
+      assert.equal(eligible[0].price,amount,name);
+    }
+    const next=makeNew();
+    await scan(next);
+    assert.equal(calls.length,4,'Another scan gets a new window');
+    const companion=invoke(ctx,'floorCibCur',next);
+    invoke(ctx,'prepareFloorSearchRetry',companion);
+    await scan(companion);
+    assert.equal(calls.length,5,'An explicit retry bypasses the earlier read');
+    const separate=makeNew();
+    const first=invoke(ctx,'floorComparisonReader',separate,helper);
+    const second=invoke(ctx,'floorComparisonReader',invoke(ctx,'floorCibCur',separate),helper);
+    await first.search('test',1,false);
+    await second.search('test',2,false);
+    await second.search('different',1,false);
+    assert.equal(calls.length,8,'Both page and query must match');
+    await second.search('test',1,false);
+    assert.equal(calls.length,8);
+  }
+  ctx.setTimeout=originalTimer;
   await checkScarfaceShortSearch();
   const recent={product:{id:'12','product-name':'Example Adventure','console-name':'Nintendo Switch','release-date':new Date().toISOString().slice(0,10)},condition:'cib',amazon:{loading:true}};
   let fixedSearchCalls=0;
@@ -319,6 +640,15 @@ async function checkScarfaceShortSearch() {
   assert.equal(fixedSearchCalls,1,'Unavailable MSRP automatically resumes normal sold search instead of requiring staff input');
 
   const searchCur=()=>({...base(),product:{...wwe,'cib-price':3000},sales:{cib:[]},directEbay:undefined});
+  const erroredSearch=searchCur(), outageCalls=[];
+  await invoke(ctx,'runFloorEbaySearch',erroredSearch,()=>{},()=>false,{search:async(q,p,refresh)=>{
+    outageCalls.push(!!refresh);
+    return outageResult;
+  }});
+  assert.deepEqual(outageCalls,[false,true]);
+  assert.equal(erroredSearch.directEbay.result.partial,true);
+  assert.equal(erroredSearch.directEbay.result.issues.at(-1).code,'service-error');
+  assert.match(invoke(ctx,'floorSearchWarnings',erroredSearch.directEbay.result,wwe)[0].label,/eBay error page/);
   const comp=(n,grade,title)=>({...sold,id:String(100000000000+n),url:`https://www.ebay.com/itm/${100000000000+n}`,title,conditionText:grade,price:5000-n*100,shipping:0});
   const day = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
   const anchor = { ...comp(10, 'Pre-Owned', 'WWE 2K20 PS4 CIB'), date: day(-8) };
@@ -328,6 +658,51 @@ async function checkScarfaceShortSearch() {
   const sameDaySale = { ...comp(13, 'Pre-Owned', 'WWE 2K20 PS4 CIB'), date: day(-2) };
   let now = Math.floor(Date.now() / 1000), entry = null;
   const ranked = [], recentPages = [], writes = [];
+  // Partial pages, a deadline and repeated disconnects do not silently
+  // erase earlier rows or remove their warnings on an explicit retry.
+  const earlyTimeout=searchCur();
+  let finishEarly;
+  const earlyFlight=invoke(ctx,'runFloorEbaySearch',earlyTimeout,()=>{},()=>false,{
+    search:async(q,p,refresh)=>refresh?new Promise(resolve=>{finishEarly=resolve;}):{...ready([anchor]),partial:true,skipped:1}
+  },null,null);
+  await flush();
+  const earlyDeadline=earlyTimeout.marketWindow={condition:'cib',expired:false};
+  assert.equal(invoke(ctx,'expireFloorMarket',earlyTimeout,earlyDeadline),true);
+  finishEarly(ready([removedSale]));
+  await earlyFlight;
+  assert.equal(earlyTimeout.directEbay.result.sales[0].id,anchor.id,'A timeout during the retry retains the first readable cards');
+  assert.equal(earlyTimeout.directEbay.prefix.page.pages,0);
+  assert.equal(earlyTimeout.directEbay.result.partial,true);
+  const waiting=searchCur(), waitingPages=[];
+  let finish, restored=false;
+  const waitHelper={search:async(q,page)=>{
+    waitingPages.push(page);
+    if(page===1) return {...ready([comp(1,'Pre-Owned','WWE 2K21 PS4 CIB')]),partial:true,more:true};
+    if(!finish) return new Promise(resolve=>{finish=resolve;});
+    return restored ? {...ready([anchor]),page} : {state:'unavailable',sales:[]};
+  }};
+  const waitScan=()=>invoke(ctx,'runFloorEbaySearch',waiting,()=>{},()=>false,waitHelper,null,null);
+  const waitingFlight=waitScan();
+  await flush();
+  const deadline=waiting.marketWindow={condition:'cib',expired:false,controller:new AbortController(),ebayController:new AbortController()};
+  assert.equal(invoke(ctx,'expireFloorMarket',waiting,deadline),true);
+  finish({...ready([removedSale]),page:2});
+  await waitingFlight;
+  assert.equal(waiting.directEbay.result.sales.length,1);
+  waiting.marketWindow=null;
+  const started=waiting.directEbay.prefix.page.rankedStart;
+  for(const up of [false,true]) {
+    restored=up;
+    invoke(ctx,'prepareFloorSearchRetry',waiting);
+    await waitScan();
+    assert.equal(waiting.directEbay.result.rankedStart,started);
+    assert.equal(waiting.directEbay.result.sales.length,up?2:1);
+    assert.ok(waiting.directEbay.result.partial);
+    assert.ok(waiting.directEbay.result.issues.some(i=>i.page===1 && i.code==='unspecified'));
+    assert.equal(waiting.directEbay.result.issues.some(i=>i.code==='helper'),!up);
+  }
+  assert.deepEqual(waitingPages,[1,1,2,2,2]);
+  assert.equal(waiting.directEbay.result.sales.some(s=>s.id===removedSale.id),false,'late result ignored');
   const checkpointReads = [];
   const requestCache = async (route, options) => {
     if (route === 'ebay/search-progress') {
@@ -364,6 +739,43 @@ async function checkScarfaceShortSearch() {
   assert.equal(checkpointReads.length, 1, 'A fast fresh hit skips the extra checkpoint read');
   assert.ok(invoke(ctx, 'floorEbayCandidates', warm, 2).some(candidate => candidate.key === anchor.id), 'Cached drivers still receive original-item verification');
 
+  // A stalled shared host cannot take five seconds of the 15-second staff
+  // window before Chrome even opens. The real API passes this signal to fetch.
+  const timeoutSignals = [], lookupSignals = [];
+  const blocked = { ...searchCur(), marketWindow: { seconds: 15 } };
+  let rankedStarts = 0;
+  ctx.AbortSignal = { timeout(ms) {
+    const timer = new AbortController();
+    timeoutSignals.push({ms,timer});
+    return timer.signal;
+  }};
+  try {
+    const lookupRun = cachedScan(blocked, {search:async()=>{
+      rankedStarts++; return ready([anchor]);
+    }}, async (route, options) => {
+      const signal = options.signal;
+      lookupSignals.push(signal);
+      await new Promise(resolve => signal.addEventListener('abort',resolve,{once:true}));
+      // Ignore even a late successful response after the common deadline.
+      return {now,entry,fresh:true};
+    });
+    await new Promise(resolve=>setTimeout(resolve,220));
+    assert.equal(lookupSignals.length,3);
+    assert.equal(new Set(lookupSignals).size,1);
+    assert.equal(timeoutSignals[0].ms,1500);
+    assert.equal(rankedStarts,0);
+    timeoutSignals[0].timer.abort();
+    await lookupRun;
+    assert.equal(rankedStarts,1);
+    assert.equal(blocked.directEbay.result.sharedCache,undefined);
+    assert.equal(blocked.directEbay.result.sales[0].id,anchor.id);
+    assert.match(blocked.directEbay.cacheNote,/lookup unavailable/);
+    const manual = {...searchCur(),marketWindow:{seconds:45}};
+    await cachedScan(manual,cacheHelper,requestCache);
+    assert.equal(manual.directEbay.result.sharedCache,'fresh');
+    assert.deepEqual(timeoutSignals.slice(1).map(t=>t.ms),[5000,5000]);
+  } finally { ctx.AbortSignal = AbortSignal; }
+
   // Hold both snapshot reads, then the final write, independently of the helper.
   const slow = searchCur();
   const { promise: snapshotsReady, resolve: releaseSnapshots } = Promise.withResolvers();
@@ -387,6 +799,31 @@ async function checkScarfaceShortSearch() {
   releaseWrite();
   await slowScan;
   now += 320;
+  // An error page while checking a stale snapshot is already a failed
+  // request. A fresh ranked page is the retry, not another pair of tabs.
+  for (const recover of [false,true]) {
+    const failedCache = searchCur(), attempts = [];
+    const snapshot = async (route, options) => {
+      if (options.method === 'POST') {
+        assert.ok(recover,'A failed refresh must not be saved as new evidence');
+        return {};
+      }
+      if (route === 'ebay/search-progress') return {now,entry:null,fresh:false};
+      return {now,entry:options.params.query.startsWith('[') ? null : entry,fresh:false};
+    };
+    await cachedScan(failedCache,{
+      searchRecent:async () => { attempts.push('recent'); return outageResult; },
+      search:async (q,page,refresh) => {
+        attempts.push([page,refresh]);
+        return recover ? ready([anchor]) : {state:'unknown',sales:[]};
+      },
+    },snapshot);
+    assert.deepEqual(attempts,['recent',[1,true]]);
+    const found = failedCache.directEbay.result;
+    assert.equal(found.sharedCache,undefined);
+    assert.equal(found.sales.length,recover ? 1 : 0);
+    assert.equal(found.issues.some(issue=>issue.code==='service-error'),!recover);
+  }
   const updated = searchCur();
   await cachedScan(updated);
   assert.deepEqual(recentPages, [1, 2], 'The cutoff day is fully read before stopping');
@@ -706,6 +1143,10 @@ async function checkScarfaceShortSearch() {
     const details=invoke(ctx,'floorSearchReviewWarnings',c).map(w=>w.detail).join(' ');
     assert.equal(details.includes('Retried once'),mode!=='unsupported','Old helpers never claim fresh reads');
   }
+  const duplicates=searchCur();
+  await invoke(ctx,'runFloorEbaySearch',duplicates,()=>{},()=>false,{search:async()=>ready([anchor,{...anchor,state:'offer'}])},null,null);
+  assert.equal(rows(duplicates).length,1);
+  assert.equal(rows(duplicates)[0].verification.state,'offer','Same-page accepted offer wins');
   const retryCancelled=searchCur();let retryCalls=0;
   const changedEvidence=searchCur();
   await invoke(ctx,'runFloorEbaySearch',changedEvidence,()=>{},()=>false,{search:async(q,page,refresh)=>({
@@ -755,6 +1196,88 @@ async function checkScarfaceShortSearch() {
   const reason = 'The helper could not identify the sold-results heading on the eBay page.';
   requests.at(-1).resolve({state:'unknown',sales:[],reason});
   assert.equal((await badLayout).reason,reason);
+  const delayed = send('Pikmin 1 + 2 Nintendo Switch'); await flush();
+  const firstRead=requests.at(-1), firstLength=requests.length, tabCount=created.length;
+  const announce={type:'P2W_EBAY_SEARCH_READY'};
+  const searchTab={tab:{id:firstRead.id},frameId:0,url:created.at(-1).url};
+  listeners[1](announce,searchTab,()=>{});
+  listeners[1](announce,searchTab,()=>{});
+  firstRead.resolve(undefined); await flush();
+  assert.equal(requests.length,firstLength+1,'Readiness during a failed send must reach the reader once');
+  assert.equal(requests.at(-1).id,firstRead.id);
+  assert.equal(created.length,tabCount,'Do not open another search tab');
+  listeners[1](announce,searchTab,()=>{});
+  requests.at(-1).resolve(outageResult);
+  assert.equal((await delayed).serviceError,true,'Never turn a service page into a new search');
+  await flush();
+  assert.equal(requests.length,firstLength+1);
+  assert.equal(timers.size,0);
+  const unrelated = send('Lost Odyssey 360'); await flush();
+  const otherRead=requests.at(-1), beforeUnrelated=requests.length;
+  const targetTab={tab:{id:otherRead.id},frameId:0,url:created.at(-1).url};
+  listeners[1](announce,{...targetTab,url:searchTab.url},()=>{});
+  listeners[1](announce,{...targetTab,frameId:1},()=>{});
+  otherRead.resolve(undefined); await flush();
+  assert.equal(requests.length,beforeUnrelated,'Wrong query and child frames do not qualify');
+  listeners[1](announce,targetTab,()=>{}); await flush();
+  requests.at(-1).resolve(ready([]));
+  assert.equal((await unrelated).state,'ready');
+  for (const q of ['Pikmin 1 + 2 Nintendo Switch','Chrono Trigger DS']) {
+    const altered=send(q); await flush();
+    const req=requests.at(-1), size=requests.length;
+    req.resolve(undefined); await flush();
+    const owner={tab:{id:req.id},frameId:0,url:'https://www.ebay.com/sch/i.html?_nkw='+encodeURIComponent(q)+'&_from=R40'};
+    for(const other of [{...owner,frameId:1},{...owner,tab:{id:1}},{...owner,url:owner.url.replace('_nkw=','_nkw=x')},
+        {...owner,url:owner.url.replace('www.ebay.com','unrelated.example')}])
+      listeners[1](reports[0],other,()=>{});
+    assert.equal(requests.length,size);
+    listeners[1](announce,owner,()=>{});
+    assert.equal(removed.includes(req.id),false);
+    listeners[1](announce,owner,()=>{});
+    assert.equal(requests.at(-1).m.type,'P2W_EBAY_SEARCH_STATUS');
+    assert.equal(requests.at(-1).id,req.id);
+    content.location.href=owner.url;
+    readers[0](requests.at(-1).m,{id:'helper'},status=>requests.at(-1).resolve({...status,state:'ready',sales:[sold]}));
+    const failed=await altered;
+    assert.equal(failed.state,'unknown');
+    assert.equal(failed.serviceError,true);
+    assert.equal(failed.sales.length,0);
+    assert.equal(requests.length,size+1);
+    assert.ok(removed.includes(req.id));
+    const retry=send(q); await flush();
+    assert.equal(requests.length,size+2,'No cached outage');
+    requests.at(-1).resolve(ready([]));
+    assert.equal((await retry).state,'ready');
+    await flush();
+  }
+  // A same-tab redirect can lose the entire query. Only the outage
+  // boolean can return, never unrelated cards or error reference text.
+  for (const [q,tail] of [['Puppeteer PS3',''],['Jeanne d Arc PSP','?_nkw=&amp=0']]) {
+    const pending=send(q); await flush();
+    const initial=requests.at(-1),size=requests.length;
+    initial.resolve(undefined);await flush();
+    const owner={tab:{id:initial.id},frameId:0,url:'https://www.ebay.com/sch/i.html'+tail};
+    for(const wrong of [{...owner,frameId:1},{...owner,tab:{id:1}},
+      {...owner,url:'https://www.ebay.com/sch/i.html?_nkw=&_nkw=other'},
+      {...owner,url:'https://www.ebay.com/sch/i.html?_nkw=unrelated'},
+      {...owner,url:owner.url.replace('www.ebay.com','other.example')}])listeners[1](announce,wrong,()=>{});
+    assert.equal(requests.length,size);
+    listeners[1](announce,owner,()=>{});
+    const status=requests.at(-1);
+    assert.equal(status.m.type,'P2W_EBAY_SEARCH_STATUS');
+    assert.equal(status.m.query,'');
+    content.location.href=owner.url;
+    content.document=doc;
+    readers[0](status.m,{id:'helper'},reply=>assert.deepEqual(JSON.parse(JSON.stringify(reply)),{serviceError:false}));
+    content.document=outageDoc;
+    readers[0](status.m,{id:'helper'},reply=>status.resolve({...reply,sales:[sold]}));
+    const failed=await pending;
+    assert.equal(failed.serviceError,true);
+    assert.equal(failed.sales.length,0);
+    assert.equal(requests.length,size+1);
+    assert.ok(removed.includes(initial.id));
+    assert.equal(timers.size,0);
+  }
   const pageListeners = new Set(), messages = [];
   const pageWindow = { addEventListener: (t, f) => pageListeners.add(f), removeEventListener: (t, f) => pageListeners.delete(f),
     postMessage: data => queueMicrotask(() => { for (const f of [...pageListeners]) f({ data, source: pageWindow, origin: 'https://play2wingames.com' }); }) };
@@ -786,6 +1309,38 @@ async function checkScarfaceShortSearch() {
   requests.at(-1).resolve({...ready([sold]),page:2});await fresh;await sharedFresh;
   const afterFresh=created.length;await pageWindow.P2WEbayHelper.search(query,2);
   assert.equal(created.length,afterFresh,'Successful retry refreshes cache for normal requests');
+  const abortRanked=new AbortController(), abortRecent=new AbortController();
+  const opened=created.length;
+  const currentPage=pageWindow.P2WEbayHelper.search('Pikmin 1 2 Switch',1,false,abortRanked.signal);
+  const waitingPage=pageWindow.P2WEbayHelper.searchRecent('Mario Kart 8 Deluxe Switch',1,abortRecent.signal);
+  await flush();
+  const staleSearch=requests.at(-1);
+  assert.equal(created.length,opened+1,'Second page queued while first tab is running');
+  abortRecent.abort(); await flush();
+  assert.equal((await waitingPage).reason,'cancelled');
+  abortRanked.abort(); await flush();
+  assert.equal((await currentPage).reason,'cancelled');
+  assert.ok(removed.includes(staleSearch.id));
+  assert.equal(created.length,opened+1,'No tab for abandoned queued page');
+  assert.equal(timers.size,0);
+  staleSearch.resolve(ready([sold])); await flush();
+  const activePage=pageWindow.P2WEbayHelper.search('Pikmin 1 2 Switch');
+  await flush();
+  assert.equal(created.length,opened+2,'Rescan has no cached cancellation');
+  requests.at(-1).resolve(ready([sold])); assert.equal((await activePage).state,'ready');
+  await flush();
+  assert.equal(pageListeners.size,2);
+  const serviceQuery = 'Final Fantasy VII PS1';
+  const failedPage = pageWindow.P2WEbayHelper.search(serviceQuery,2);
+  await flush();
+  requests.at(-1).resolve(outageResult);
+  assert.equal((await failedPage).serviceError,true,'The helper bridge preserves service failures');
+  const afterFailure = created.length;
+  const nextRun = pageWindow.P2WEbayHelper.search(serviceQuery,2);
+  await flush();
+  assert.equal(created.length,afterFailure+1,'A service failure must not poison the search cache');
+  requests.at(-1).resolve({...ready([]),page:2});
+  assert.equal((await nextRun).state,'ready');
   const recentRequest = pageWindow.P2WEbayHelper.searchRecent(query, 2);
   await flush();
   assert.equal(new URL(created.at(-1).url).searchParams.get('_sop'), '13', 'Newest-first mode crosses the client and worker boundary');

@@ -4183,14 +4183,22 @@ const floor = Object.assign({ id: null, name: '', staff: '', items: [], dirty: f
 const saveFloorLocal = () => store.set('p2w-floor', floor);
 // The game being priced right now: { product, condition, manualMissing, sales, salesError, pick, typed }.
 let floorCur = null;
+function releaseFloorCard() {
+  floorCur?.quickLooseController?.abort();
+  floorCur?.marketWindow?.ebayController?.abort();
+  floorCur = null;
+}
 const floorSearch = { q: '', results: null, loading: false, error: null, seq: 0, variantProduct: null, note: '' };
-const floorAmazonCache = new Map(); // product identity + condition -> verified Amazon lookup promise
+// Bound reuse in long-running register tabs to the server's offer-cache
+// interval. A rescan after this point must ask the server again.
+const FLOOR_AMAZON_TTL = 6 * 60 * 60 * 1000;
+const floorAmazonCache = new Map(); // product identity + condition -> { pending, started }
 const floorAmazonProgress = new Map(); // successful request results retained only while a search is unfinished
 // The API has Used/New buckets; game subconditions distinguish Loose from CIB.
 const amazonCond = (condition) => (condition === 'new' ? 'new' : 'used');
 const AMZ_SUB = { new: 'New', mint: 'Mint', like_new: 'Like new', very_good: 'Very good', good: 'Good', acceptable: 'Acceptable', poor: 'Poor', club: 'Club', oem: 'OEM', warranty: 'Warranty', refurbished_warranty: 'Refurbished', refurbished: 'Refurbished', open_box: 'Open box', other: 'Other' };
 
-const FLOOR_HELPER_RECOMMENDED = '1.1.17';
+const FLOOR_HELPER_RECOMMENDED = '1.1.18';
 function floorHelperStatusInfo(helper) {
   if (!helper?.available) return { state: 'missing', text: 'Not connected', hint: 'Enable the helper in this Chrome profile, then refresh the page. No response does not prove it is uninstalled.' };
   const version = typeof helper.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(helper.version) ? helper.version : null;
@@ -4265,7 +4273,7 @@ async function runFloorSearch(q) {
 async function floorScanUpc(upc) {
   closeFloorResults();
   const seq = floorSearch.seq;
-  floorCur = null;
+  releaseFloorCard();
   renderFloorPricer();
   floorSearch.loading = true;
   renderFloorResults();
@@ -4284,7 +4292,7 @@ async function floorScanUpc(upc) {
 // preserving title/condition checks and a separate standard-game baseline.
 const floorVariantName = (product) => String(product?.['product-name'] || '').replace(/\[[^\]]*\]|\([^)]*\)/g, ' ').replace(/\s+/g, ' ').trim();
 const NINTENDO_SELECTS_EDITION = /\bnintendo selects\b/i;
-const FLOOR_BUDGET_REPRINT_LABEL = String.raw`(?:(?:greatest|playstation|platinum) hits|player['’]?s choice|nintendo selects)`;
+const FLOOR_BUDGET_REPRINT_LABEL = String.raw`(?:(?:greatest|playstation|platinum) hits|player['’]?s choice|nintendo selects|sega all[ -]?stars)`;
 function floorBudgetReprint(product) {
   const labels = String(product?.['product-name'] || '').match(/\[[^\]]*\]|\([^)]*\)/g) || [];
   return labels.length > 0 && labels.every(label => new RegExp(`^${FLOOR_BUDGET_REPRINT_LABEL}$`, 'i').test(label.slice(1, -1).trim()))
@@ -4419,6 +4427,7 @@ function renderFloorResults() {
 function pickFloorGame(product) {
   $('#floorScan').value = '';
   closeFloorResults();
+  releaseFloorCard();
   floorCur = { product, quickPricingEnabled: true, condition: floorToyFamily(product) ? 'loose' : 'cib', manualMissing: false, sales: null, salesError: null, pick: null, typed: null, showAll: false };
   void syncFloorAiOnScan(floorCur);
   startFloorResearch();
@@ -4445,7 +4454,11 @@ function floorQuickPricing(cur) {
 // use their own workflows. Re-renders never extend the deadline.
 function floorMarketWindow(cur, retry = false) {
   if (!retry && cur.marketWindow && cur.marketWindow.condition === cur.condition) return cur.marketWindow;
+  cur.marketWindow?.ebayController?.abort();
   const win = cur.marketWindow = { condition: cur.condition, seconds: retry ? 45 : 15,
+    // The New and CIB comparisons share the staff deadline. Cancel only
+    // eBay reads when the card changes, not shared in-flight Amazon work.
+    ebayController: typeof AbortController === 'function' ? new AbortController() : null,
     controller: typeof AbortController === 'function' ? new AbortController() : null };
   if (typeof setTimeout === 'function') {
     const timer = setTimeout(() => {
@@ -4460,24 +4473,45 @@ function floorMarketWindow(cur, retry = false) {
 function expireFloorMarket(cur, win) {
   if (cur.marketWindow !== win || cur.condition !== win.condition || win.expired || floorQuickPricing(cur)) return false;
   const holders = [cur, cur.cibComparison].filter(Boolean);
-  const scope = floorAiScope(cur, false), ai = cur.aiReviews?.[scope];
+  // A CIB title pass may still be pricing the minimum after switching
+  // to New. Its completion and deadline must release the same card.
+  const scopes = [floorAiScope(cur, false)];
+  if (floorNeedsCibFloor(cur)) scopes.push(floorAiScope(floorCibCur(cur), false));
+  const pending = scopes.filter(scope => cur.aiReviews?.[scope]?.pending);
   const amazon = amazonSet && (!cur.amazon || cur.amazon.loading);
   const stock = cur.gamestopStock?.state === 'loading';
-  if (!amazon && !stock && !ai?.pending && !holders.some(c => c.directEbay?.loading || c.targetedEbay?.running)) return false;
+  if (!amazon && !stock && !pending.length && !holders.some(c => c.directEbay?.loading || c.targetedEbay?.running)) return false;
   win.expired = true;
   win.controller?.abort();
+  win.ebayController?.abort();
   if (amazon) {
     cur.amazonLoadId = (cur.amazonLoadId || 0) + 1;
-    cur.amazon = { timedOut: true, error: 'Amazon time limit reached. No incomplete offer used.' };
+    // Each condition/edition has an independent search. Only whole,
+    // fully checked searches may survive a slower comparison's deadline.
+    const done = cur.amazon?.completed || {};
+    const missed = { error: 'Amazon time limit reached. No incomplete offer used.' };
+    const base = floorStandardGame(cur.product);
+    cur.amazon = { ...(done.own || missed), timedOut: true };
+    if (base) cur.amazon.standard = done.standard || { ...missed };
+    if (floorNeedsCibFloor(cur)) {
+      cur.amazon.cibComparison = { ...(done.cib || missed) };
+      if (base) cur.amazon.cibComparison.standard = done.standardCib || { ...missed };
+    }
   }
   if (stock) cur.gamestopStock = { state: 'unknown', timedOut: true };
-  if (ai?.pending) cur.aiReviews[scope] = { ...ai, pending: false, failed: true, timedOut: true };
+  for (const key of pending) cur.aiReviews[key] = { ...cur.aiReviews[key], pending: false, failed: true, timedOut: true };
   for (const c of holders) {
     // Replace in-flight objects so late helper replies cannot revise the card.
     const search = c.directEbay;
     if (search?.loading) {
-      const page = search.result || search.lastPage;
-      c.directEbay = { condition: c.condition, loading: false, timedOut: true,
+      let page = search.result || search.lastPage;
+      if (!page && restoreFloorSearch(search, c, {})) page = search.result;
+      // A completed secondary search may already contain the verified
+      // price (including shipping) when a different request runs out of time.
+      c.directEbay = { condition: c.condition, loading: false, timedOut: true, prefix: search.prefix,
+        evidenceKey: search.evidenceKey, openedAt: search.openedAt,
+        ...(search.standard?.result ? { standard: { result: search.standard.result } } : {}),
+        ...(search.shortSearch?.sales ? { shortSearch: { ...search.shortSearch, pending: false } } : {}),
         result: { state: 'ready', sales: [], ...page, partial: true, stoppedAtMatch: false,
           issues: [...(page?.issues || []), { code: 'timeout' }] } };
     }
@@ -4492,12 +4526,75 @@ function expireFloorMarket(cur, win) {
   return true;
 }
 
+// New pricing has an independent CIB minimum. An error on just that
+// comparison must be recoverable without discarding the New checks.
+function floorCibEbayFailure(cur) {
+  if (!floorNeedsCibFloor(cur) || floorQuickPricing(cur)) return null;
+  const c = cur.cibComparison, search = c?.directEbay, checks = c?.targetedEbay;
+  if (!c || search?.loading || checks?.running) return null;
+  const retrySearch = !!(search?.result?.interruptedAt || search?.standard?.result?.interruptedAt
+    || search?.result && search.result.state !== 'ready' && !search.result.sales?.length);
+  const retryItems = !!(checks?.serviceError || checks?.unavailable);
+  return retrySearch || retryItems ? { retrySearch, retryItems } : null;
+}
+function resetFailedCibEbay(cur) {
+  const failed = floorCibEbayFailure(cur);
+  if (failed?.retrySearch) prepareFloorSearchRetry(cur.cibComparison);
+  if (failed?.retryItems) cur.cibComparison.targetedEbay = null;
+}
+// Keep a ranked prefix on this card only. The shared cache can be
+// unavailable at the same time as eBay. Never advance past a failed page.
+// A manual refresh can fail before its first usable page. Keep the last
+// successful search on this card only, including shorter-query conflicts,
+// without treating it as fresh coverage or writing it back to shared storage.
+function floorSearchEvidenceKey(cur) {
+  const p = cur.product;
+  return JSON.stringify([String(p.id),p['product-name'],p['console-name'],cur.condition,floorEbaySearchQuery(p)]);
+}
+function floorRecentSearch(search, cur) {
+  const elapsed = Date.now() - search?.openedAt;
+  return elapsed >= 0 && elapsed < 300000 && search.evidenceKey === floorSearchEvidenceKey(cur)
+    && search.result?.state === 'ready' && (search.result.sales?.length || search.shortSearch?.sales?.length);
+}
+function restoreFloorSearch(state, cur, failure) {
+  const prior = state.backup;
+  delete state.backup;
+  if (!floorRecentSearch(prior, cur)) return false;
+  const result = prior.result;
+  const issues = (result.issues || []).filter(i => i.code !== 'previous-results');
+  for (const issue of failure.issues || []) {
+    if (!issues.some(i => i.code === issue.code && i.page === issue.page)) issues.push(issue);
+  }
+  Object.assign(state, { openedAt:prior.openedAt, shortSearch:prior.shortSearch, standard:prior.standard,
+    result:{ ...result, stoppedAtMatch:false, partial:true, interruptedAt:1,
+      issues:[...issues,{code:'previous-results'}] } });
+  return true;
+}
+function prepareFloorSearchRetry(cur) {
+  // Staff explicitly requested fresh evidence, even within the same window.
+  floorComparisonPages.delete(cur.marketWindow);
+  floorComparisonItems.delete(cur.marketWindow);
+  const search = cur.directEbay;
+  const interrupted = search?.result?.interruptedAt || search?.standard?.result?.interruptedAt || search?.timedOut;
+  const resume = interrupted && search.condition === cur.condition && search.prefix;
+  const keep = !resume && floorRecentSearch(search, cur);
+  cur.forceRankedEbaySearch = !interrupted || !!keep;
+  cur.directEbay = resume || keep ? { ...search, retryInterrupted:true } : null;
+}
 function retryFloorMarket(cur) {
+  resetFailedCibEbay(cur);
   floorMarketWindow(cur, true);
   const scope = floorAiScope(cur, false);
   if (cur.aiReviews?.[scope]?.timedOut) delete cur.aiReviews[scope];
+  if (floorNeedsCibFloor(cur)) {
+    const comparison = floorCibCur(cur), key = floorAiScope(comparison, false);
+    if (cur.aiReviews?.[key]?.timedOut) {
+      delete cur.aiReviews[key];
+      void runFloorAi(comparison, cur);
+    }
+  }
   for (const c of [cur, cur.cibComparison].filter(Boolean)) {
-    if (c.directEbay?.timedOut) c.directEbay = null;
+    if (c.directEbay?.timedOut) prepareFloorSearchRetry(c);
     if (c.targetedEbay?.timedOut) c.targetedEbay = null;
   }
   if (cur.gamestopStock?.timedOut) void loadFloorGameStopStock(cur);
@@ -5141,14 +5238,14 @@ async function loadFloorSales(product) {
 }
 
 const FLOOR_EBAY_LABELS = { search: 'Sold shown in search — item not checked', sold: 'Sold price verified', 'multi-sold': 'Sold search + units sold — review price', ended: 'Ended — not a confirmed sale', offer: 'Accepted offer — price hidden',
-  price: 'Sale price differs — review', mismatch: 'eBay item does not match', location: 'Seller outside North America', 'photo-unclear': 'Edition unconfirmed from photos · review', 'photo-deferred': 'Photo review unavailable · daily limit', timeout: 'Time limit reached — unverified', unknown: 'Unverified — review manually', pending: 'Checking sale…', historical: 'Historical evidence — not verified' };
+  changed: 'Sale details changed - previous check no longer applies', price: 'Sale price differs — review', mismatch: 'eBay item does not match', location: 'Seller outside North America', 'photo-unclear': 'Edition unconfirmed from photos · review', 'photo-deferred': 'Photo review unavailable · daily limit', 'service-error': 'eBay unavailable — unverified', timeout: 'Time limit reached — unverified', unknown: 'Unverified — review manually', pending: 'Checking sale…', historical: 'Historical evidence — not verified' };
 function floorOutsideEbayWindow(sale, now = Date.now()) {
   const date = sale?.date;
   return /^\d{4}-\d{2}-\d{2}$/.test(date || '') && Number.isFinite(Date.parse(date))
     && new Date(date).toISOString().slice(0, 10) === date
     && date < new Date(now - 90 * 864e5).toISOString().slice(0, 10);
 }
-const floorEbayExcluded = (verification) => ['ended', 'offer', 'price', 'mismatch', 'location', 'photo-unclear', 'photo-deferred'].includes(verification?.state) || !!verification?.skipped;
+const floorEbayExcluded = (verification) => ['ended', 'offer', 'price', 'changed', 'mismatch', 'location', 'photo-unclear', 'photo-deferred'].includes(verification?.state) || !!verification?.skipped;
 function floorEbaySystem(product) {
   // eBay may drop the number from "Xbox 360" and fill the ranked page with
   // Xbox One games. Keep the generation as the search term; verify it again
@@ -5200,7 +5297,7 @@ function floorEbayUsedCondition(value) {
   // Refurbished grades describe used merchandise, not factory-sealed stock.
   // Packaging still comes from the listing title and existing condition checks.
   const grade = String(value || '').trim().replace(/[\u2010-\u2015]/g, '-').replace(/\s+/g, ' ');
-  return /^(?:Pre-Owned|Used|New \(Other\)|Open box|Refurbished|(?:Certified|Excellent|Very Good|Good|Seller|Manufacturer)(?:\s*-\s*|\s+)Refurbished)$/i.test(grade);
+  return /^(?:Pre-Owned|Used|Like New|Very Good|Good|Acceptable|New \(Other\)|Open box|Refurbished|(?:Certified|Excellent|Very Good|Good|Seller|Manufacturer)(?:\s*-\s*|\s+)Refurbished)$/i.test(grade);
 }
 function floorDirectCondition(sale, product) {
   const grade = sale.conditionText || '', title = sale.title || '';
@@ -5213,6 +5310,32 @@ function floorDirectCondition(sale, product) {
   // A generic Pre-Owned/New (Other) label does not establish included packaging.
   return floorIsHardware(product) ? 'loose' : null;
 }
+// The same item can appear in ranked, short and partial reads. A
+// hidden accepted offer must stay hidden. Only fill gaps when both
+// cards describe the same transaction, never another sale of that ID.
+function addFloorSearchCard(rows, card) {
+  const prior = rows.get(card.id);
+  if (!prior || card.state === 'offer') {
+    rows.set(card.id, card);
+    return;
+  }
+  if (prior.state !== 'sold' || card.state !== 'sold' || prior.price !== card.price
+    || prior.date !== card.date || prior.conditionText !== card.conditionText || prior.title !== card.title) return;
+  const delivery = prior.shipping == null && Number.isSafeInteger(card.shipping) && card.shipping >= 0;
+  const location = floorSaleLocation(prior) === 'unknown'
+    && card.locationSource === 'ebay-located-in' && floorSaleLocation(card) !== 'unknown';
+  if (delivery || location) rows.set(card.id, { ...prior,
+    ...(delivery ? { shipping: card.shipping } : {}),
+    ...(location ? { sellerCountry: card.sellerCountry, locationSource: card.locationSource } : {}) });
+}
+// Shorter queries can reveal an accepted offer or foreign origin for
+// a ranked item. Only overlapping IDs affect how far the ranked scan
+// must go. Short-only matches cannot attest to ranked-page coverage.
+function floorRankedEvidence(result, shortSearch) {
+  if (!shortSearch?.sales?.length) return { result };
+  const ids = new Set(result.sales.map(s => s.id));
+  return { result, shortSearch: { sales: shortSearch.sales.filter(s => ids.has(s.id)) } };
+}
 function floorMergedSales(cur, pool) {
   const result = cur.directEbay?.result;
   if (result?.state !== 'ready') return pool;
@@ -5221,9 +5344,7 @@ function floorMergedSales(cur, pool) {
   const merged = new Map(pool.map(s => [floorSaleKey(s), s]));
   // Primary evidence wins duplicates, and a hidden accepted offer always stays hidden.
   const direct = new Map();
-  for (const s of [...result.sales, ...extra]) {
-    if (!direct.has(s.id) || s.state === 'offer') direct.set(s.id, s);
-  }
+  for (const s of [...result.sales, ...extra]) addFloorSearchCard(direct, s);
   for (const s of direct.values()) {
     const previous = merged.get(s.id);
     let condition = floorDirectCondition(s, cur.product);
@@ -5264,7 +5385,7 @@ function floorEbayPageSales(value) {
 function floorEbaySearchMatches(sale) {
   return !sale.odd && !sale.outlier && ['search', 'sold', 'multi-sold', 'pending'].includes(sale.verification?.state);
 }
-async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadable) {
+async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadable, signal) {
   // Sold cards have day precision. Overlap two days and read through the entire cutoff day.
   const cutoff = new Date((since - 2 * 86400) * 1000).toISOString().slice(0, 10);
   const sales = new Map();
@@ -5272,7 +5393,8 @@ async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadab
   const seen = new Set();
   for (let page = 1; page <= 5 && !stopped(); page++) {
     let value;
-    try { value = await helper.searchRecent(query, page); } catch (_) { return null; }
+    try { value = await helper.searchRecent(query, page, signal); } catch (_) { return null; }
+    if (value?.state === 'unknown' && value.serviceError === true) return value;
     if (stopped() || !floorEbayPageReady(value, page) || value.order !== 'recent'
       || ((value.partial || value.skipped) && !(allowUnreadable && value.skipped > 0))
       || typeof value.more !== 'boolean') return null;
@@ -5311,8 +5433,11 @@ function floorRecentMatchingCount(sales) {
     && /^\d{4}-\d{2}-\d{2}$/.test(s.date) && Number.isFinite(Date.parse(s.date))
     && new Date(s.date).toISOString().slice(0,10) === s.date).map(floorSaleKey)).size;
 }
+// A temporary error isn't evidence that the query was too specific.
+const floorSearchServiceError = result => result?.issues?.some(issue => issue.code === 'service-error');
 async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   const state = cur.directEbay;
+  if ([state.result, state.standard?.result].some(r => r?.interruptedAt || floorSearchServiceError(r))) return;
   if (!request || !helper?.search || !floorAiGame(cur) || state.loading || state.shortSearch || state.result?.state !== 'ready'
     || cur.fullLoading || cur.salesLoading || (!cur.sales && !cur.salesError)) return;
   const words = floorSearchTitleWords(cur.product);
@@ -5328,11 +5453,31 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
     const query = floorShortQuery(cur.product, proposal?.keep);
     if (!query) return;
     attempt.query = query;
-    const page = await helper.search(query, 1);
+    const page = await helper.search(query, 1, false, cur.marketWindow?.ebayController?.signal);
     if (stopped()) return;
-    if (!floorEbayPageReady(page, 1) || (page.order || 'price') !== 'price') { attempt.failed = true; return; }
+    if (!floorEbayPageReady(page, 1) || (page.order || 'price') !== 'price') {
+      attempt.failed = true;
+      if (page?.serviceError === true) attempt.serviceError = true;
+      return;
+    }
     attempt.sales = floorEbayPageSales(page);
     attempt.partial = !!(page.partial || page.skipped || attempt.sales.length !== page.sales.length);
+    // Reassess the matched card after merging. A shorter query can
+    // supply the missing postage or introduce a higher, incomplete row.
+    const driver = floorSales(cur).find(s => s.directEbay && floorEbaySearchMatches(s));
+    const primary = state.result;
+    if (primary.issues?.some(i => i.code === 'shipping' || i.code === 'location')) {
+      const issues = primary.issues.filter(i => i.code !== 'shipping' && i.code !== 'location');
+      if (driver && primary.sales.some(s => s.id === driver.id)) {
+        if (driver.shipping == null) issues.push({ code:'shipping' });
+        if (floorSaleLocation(driver) === 'unknown') issues.push({ code:'location' });
+      }
+      state.result = { ...primary, issues, partial: !!issues.length };
+    }
+    if (driver && !primary.sales.some(s => s.id === driver.id)) {
+      attempt.missingShipping = driver.shipping == null;
+      attempt.missingLocation = floorSaleLocation(driver) === 'unknown';
+    }
   } catch (_) { attempt.failed = true; }
   finally {
     attempt.pending = false;
@@ -5341,41 +5486,119 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
     if (cur.directEbay === state && !cancelled()) progress();
   }
 }
+// New and its independent CIB minimum read identical, unfiltered pages.
+// The helper joins simultaneous reads but deliberately doesn't cache eBay
+// errors. Staggered reads must also share a single page and its one retry.
+// Keep only raw pages for the other condition, never its matching decisions.
+const floorComparisonPages = new WeakMap(), floorComparisonItems = new WeakMap();
+function floorComparisonRead(cur, cache, parts, fetchRaw, reusable) {
+  const win = cur.marketWindow, condition = cur.condition;
+  if (win?.condition !== 'new' || win.finished || win.expired || !['new','cib'].includes(condition)) return fetchRaw();
+  let entries = cache.get(win);
+  if (!entries) cache.set(win, entries = new Map());
+  const key = JSON.stringify([cur.product.id, ...parts]);
+  const prior = entries.get(key);
+  if (prior && prior.condition !== condition) {
+    entries.delete(key);
+    return prior.pending;
+  }
+  const pending = Promise.resolve(fetchRaw());
+  entries.set(key, { condition, pending });
+  if (entries.size > 10) entries.delete(entries.keys().next().value);
+  const discard = () => { if (entries.get(key)?.pending === pending) entries.delete(key); };
+  pending.then(value => { if (!reusable(value)) discard(); }, discard);
+  return pending;
+}
+function floorComparisonReader(cur, helper) {
+  if (!helper?.search) return helper;
+  const lookup = { product:cur.product, condition:cur.condition, marketWindow:cur.marketWindow };
+  const read = (method, args) => floorComparisonRead(lookup, floorComparisonPages, [method, ...args.slice(0, -1)],
+    () => helper[method](...args), value => value?.state === 'ready' || value?.serviceError);
+  return {
+    search: (query, page, refresh, signal) => read('search', [query, page, refresh, signal]),
+    searchRecent: helper.searchRecent && ((query, page, signal) => read('searchRecent', [query, page, signal]))
+  };
+}
+// Catalog rows in two grades can point to one original. Reuse the exact
+// URL and attempt only within this scan. Re-evaluate grade, item price,
+// photos and description separately. A manual read never uses this map.
+function floorComparisonItem(cur, helper, url, retry) {
+  return floorComparisonRead(cur, floorComparisonItems, [url, retry],
+    () => helper.checkTargeted(url, cur.marketWindow?.ebayController?.signal),
+    value => value?.reason === 'ebay-service-error' || !!value?.id);
+}
 async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => false,
   helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null, cacheRequest = auth.enabled ? api : null, aiRequest = api) {
   if (cur.marketWindow?.expired || floorQuickPricing(cur) || floorSwitchGsBasis(cur) || floorSwitchMsrpBasis(cur)) return; // Quick/fixed prices do not need sold-search tabs.
   const previous = cur.directEbay;
-  const resume = (result, evidence) => result?.state === 'ready' && result.stoppedAtMatch && (result.more || result.sharedCache)
-    && !floorSales({ ...evidence, condition: cur.condition, directEbay: { result } })
+  const resume = (result, evidence) => result?.state === 'ready' && !floorSearchServiceError(result)
+    && !previous?.shortSearch?.serviceError && result.stoppedAtMatch && (result.more || result.sharedCache)
+    && !floorSales({ ...evidence, condition: cur.condition,
+      directEbay: floorRankedEvidence(result, evidence === cur ? previous.shortSearch : null) })
       .some(s => s.directEbay && floorEbaySearchMatches(s) && (!result.sharedCache || s.id === result.coverageId));
-  const same = previous?.condition === cur.condition;
+  const same = !previous?.retryInterrupted && previous?.condition === cur.condition;
   const resumeOwn = same && !previous.loading && resume(previous.result, cur);
   const resumeStandard = same && !previous.loading && cur.standardGame && resume(previous.standard?.result, cur.standardGame);
   if (cancelled() || cur.typed != null || !/^\d+$/.test(String(cur.product.id))) return;
+  helper = floorComparisonReader(cur, helper);
   if (same && !resumeOwn && !resumeStandard) return floorTryShortSearch(cur, progress, cancelled, helper, aiRequest);
-  if (!helper?.search) { cur.directEbay = { condition: cur.condition, loading: false, result: { state: 'unavailable', sales: [], reason: 'Direct sold search needs Chrome helper 1.1.8.' } }; return; }
+  const pending = previous?.retryInterrupted && previous.condition === cur.condition ? previous.prefix : null;
+  const keyFor = p => JSON.stringify([String(p.id), floorEbaySearchQuery(p), cur.condition]);
+  const ownKey = keyFor(cur.product);
+  const standard = floorStandardGame(cur.product);
+  const age = Date.now() - pending?.page?.rankedStart;
+  const retry = age >= 0 && age < 300000 && pending.ownKey === ownKey
+    && (pending.key === ownKey || standard && pending.key === keyFor(standard)) ? pending : null;
+  if (!helper?.search && retry) {
+    delete previous.retryInterrupted;
+    return;
+  }
+  const backup = previous?.retryInterrupted && !pending && floorRecentSearch(previous, cur) ? previous : null;
+  if (!helper?.search) {
+    const fallback = { condition:cur.condition, loading:false, evidenceKey:floorSearchEvidenceKey(cur), backup };
+    if (!restoreFloorSearch(fallback, cur, { issues:[{code:'helper'}] }))
+      fallback.result = { state:'unavailable', sales:[], reason:'Direct sold search needs Chrome helper 1.1.8.' };
+    cur.directEbay = fallback;
+    return;
+  }
   const condition = cur.condition;
   const forceRankedSearch = cur.forceRankedEbaySearch === true;
   delete cur.forceRankedEbaySearch;
-  const state = cur.directEbay = { ...(same ? previous : {}), condition, loading: true };
+  const state = cur.directEbay = { evidenceKey:floorSearchEvidenceKey(cur), openedAt:Date.now(),
+    ...(same ? previous : {}), condition, loading:true, backup };
+  if (retry) {
+    state.prefix = retry;
+    state.lastPage = retry.key === ownKey ? retry.retained || retry.page : retry.primary;
+  }
   const stopped = () => cancelled() || cur.directEbay !== state || cur.condition !== condition || cur.typed != null || floorQuickPricing(cur);
   const cacheWrites = [];
+  let comparing = false;
   progress();
   const read = async (product, evidence = {}, seed = null) => {
     delete state.resumedPages;
     const query = floorEbaySearchQuery(product);
     const params = { id: String(product.id), query, condition };
+    const scanKey = product === cur.product ? ownKey : keyFor(product);
+    // Keep coverage that depended on an alternate query local to this card.
+    const supplemental = product === cur.product && state.shortSearch?.sales?.length ? state.shortSearch : null;
+    let rankedStart = seed?.rankedStart ?? Date.now();
     // Brackets are stripped from real search queries. Keep readable rows from a
     // scan with skipped cards isolated from complete evidence, including for older clients.
     const reviewParams = { ...params, query: '[unreadable cards] ' + query };
+    // Reserve the staff window for the ranked page and original listings.
+    // Both snapshots and the offset share one grace period, even if the
+    // offset starts later. Leave manual retries and batch reads unchanged.
+    const useCache = cacheRequest && /^\d{1,10}$/.test(params.id) && query.length >= 3;
+    const lookupWindow = useCache && cur.marketWindow?.seconds === 15 ? AbortSignal.timeout(1500) : null;
     const lookup = async (key, route = FLOOR_EBAY_CACHE_ROUTE) => {
+      if (lookupWindow?.aborted) return null;
       try {
-        const value = await cacheRequest(route, { params: key, signal: AbortSignal.timeout(5000) });
+        const value = await cacheRequest(route, { params: key, signal: lookupWindow || AbortSignal.timeout(5000) });
+        if (lookupWindow?.aborted) return null;
         if (Number.isSafeInteger(value?.now) && value.now > 0) return value;
       } catch (_) { /* A cache miss or outage never blocks the ranked search. */ }
       return null;
     };
-    const useCache = cacheRequest && /^\d{1,10}$/.test(params.id) && query.length >= 3;
     // A fast complete snapshot needs no checkpoint. For slow lookups, overlap
     // the independent checkpoint read so a cache outage costs one timeout.
     let checkpointRequest;
@@ -5390,7 +5613,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     let startAt = seed?.searchStartedAt ?? cache?.now ?? reviewCache?.now;
     const save = async (sales, coverageId, more, mode, unreadable = false) => {
       const destination = unreadable ? reviewCache : cleanCache;
-      if (!destination || stopped() || sales.length > FLOOR_EBAY_CACHE_MAX_ROWS || startAt == null) return;
+      if (supplemental || seed?.localResume || !destination || stopped() || sales.length > FLOOR_EBAY_CACHE_MAX_ROWS || startAt == null) return;
       try {
         await cacheRequest(FLOOR_EBAY_CACHE_ROUTE, { method: 'POST', params: unreadable ? reviewParams : params, signal: AbortSignal.timeout(5000),
           body: { revision: destination.entry?.revision ?? null, startedAt: startAt, mode, sales, coverageId, more } });
@@ -5400,15 +5623,17 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     };
     // If either lookup failed, we cannot tell which snapshot is newer.
     const entry = cleanCache && reviewCache ? cache?.entry : null;
-    const url = floorEbaySearchUrl(query);
+    let recentOutage;
+    const url = floorEbaySearchUrl(query, condition);
     if (!stopped() && !seed && !forceRankedSearch && Array.isArray(entry?.sales)
       && Number.isSafeInteger(entry.checkedAt) && entry.checkedAt > 0 && entry.checkedAt <= cache.now) {
       let sales = entry.sales;
       let refreshed = false;
       if (!cache.fresh && helper.searchRecent) {
         state.phase = 'recent'; progress();
-        const update = await floorEbayRecentSales(helper, query, entry.checkedAt, stopped, needsReview);
-        if (update) {
+        const update = await floorEbayRecentSales(helper, query, entry.checkedAt, stopped, needsReview, cur.marketWindow?.ebayController?.signal);
+        if (update?.serviceError) recentOutage = update;
+        else if (update) {
           // Rows missing from the covered date range may have disappeared or changed.
           sales = sales.filter(sale => sale.date < update.cutoff && !update.sales.has(sale.id)).concat([...update.sales.values()]);
           refreshed = true;
@@ -5448,47 +5673,85 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       if (age >= 0 && age < 300 && (!entry || entry.checkedAt <= startAt - age)) {
         seed = { pages: saved.pages, sales: saved.sales, issues: saved.issues, retriedPages: saved.retriedPages,
           partial: saved.issues.length > 0, more: true };
+        rankedStart -= age * 1000;
         progressStartedAt = saved.fullAt;
         if (startAt != null) startAt -= age;
         state.resumedPages = saved.pages;
       }
+    }
+    // A usable completed snapshot or server checkpoint still wins. The
+    // fallback has no authoritative server start time, so never publish it.
+    if (!seed && !forceRankedSearch && retry?.key === scanKey && !entry && !recentOutage
+        && Date.now() >= retry.page.rankedStart && Date.now() - retry.page.rankedStart < 300000) {
+      seed = { ...retry.page, localResume: true };
+      rankedStart = seed.rankedStart;
+      state.resumedPages = seed.pages;
+      state.prefix = retry;
+      if (product === cur.product) state.lastPage = retry.retained || seed;
     }
     if (seed?.sharedCache) seed = null;
     state.phase = 'ranked'; state.page = (seed?.pages || 0) + 1;
     if (useCache && !stopped()) progress();
     const rows = new Map((seed?.sales || []).map(s => [s.id, s])); let partial = !!seed?.partial;
     const result = { state: 'ready', sales: [], pages: 0, issues: [], retriedPages: [], url,
-      ...seed, searchStartedAt: startAt, progressStartedAt, issues: [...(seed?.issues || [])], retriedPages: [...(seed?.retriedPages || [])] };
+      ...seed, rankedStart, searchStartedAt: startAt, progressStartedAt, issues: [...(seed?.issues || [])], retriedPages: [...(seed?.retriedPages || [])] };
     if (state.resumedPages) result.resumedPages = state.resumedPages;
     delete result.stoppedAtMatch;
+    const snapshot = () => ({ key: scanKey, ownKey, primary: product === cur.product ? null : state.result,
+      page: { ...result, issues: [...result.issues], retriedPages: [...result.retriedPages] } });
+    const remember = partialPage => {
+      if (product === cur.product) state.lastPage = partialPage;
+      else state.standard = { result: partialPage };
+    };
     const validPage = (value, page) => floorEbayPageReady(value, page) && (value.order ?? 'price') === 'price';
     const validSales = floorEbayPageSales;
     const unreadable = value => !!value.partial || value.skipped > 0 || validSales(value).length !== value.sales.length;
     for (let page = (seed?.pages || 0) + 1; page <= 50 && !stopped(); page++) {
       let value, recoveredSales;
-      try { value = await helper.search(query, page); } catch (_) { value = null; }
+      // A failed incremental refresh uses the same single delayed retry
+      // as a ranked error page. Do not open two more pages after an outage.
+      if (recentOutage) { value = recentOutage; recentOutage = null; }
+      else try { value = await helper.search(query, page, false, cur.marketWindow?.ebayController?.signal); } catch (_) { value = null; }
       if (stopped()) return result;
       if (value?.state !== 'unavailable' && (!validPage(value, page) || unreadable(value))) {
         const first = value;
+        // Protect readable cards even if the staff deadline expires while
+        // waiting for the refresh. Keep the cursor BEFORE this partial page.
+        if (validPage(first, page) && rows.size <= FLOOR_EBAY_CACHE_MAX_ROWS) {
+          const readable = validSales(first);
+          if (readable.length && rows.size + readable.length <= FLOOR_EBAY_CACHE_MAX_ROWS) {
+            const provisional = new Map(rows);
+            for (const sale of readable) addFloorSearchCard(provisional, sale);
+            const prefix = snapshot();
+            prefix.retained = { ...prefix.page, pages: page, sales: [...provisional.values()],
+              checkedAt: first.checkedAt, more: !!first.more, partial: true,
+              issues: [...prefix.page.issues, { code:'unreadable', page }] };
+            state.prefix = prefix;
+            remember(prefix.retained);
+          }
+        }
         state.retryPage = page; progress();
+        if (first?.serviceError) await delay(1500);
         if (stopped()) return result;
-        try { value = await helper.search(query, page, true); } catch (_) { value = null; }
+        try { value = await helper.search(query, page, true, cur.marketWindow?.ebayController?.signal); } catch (_) { value = null; }
         delete state.retryPage;
         if (stopped()) return result;
         if (value?.retryUnsupported) {
           result.issues.push({ code: 'helper', page }); value = first;
         } else {
           result.retriedPages.push(page);
+          if (first?.serviceError && !validPage(value, page) && value?.state !== 'unavailable') value = first;
           if (!validPage(value, page) && validPage(first, page)) {
             // Keep the first readable sales when the fresh page fails, with review.
-            result.issues.push({ code: value?.state === 'ready' ? 'page-unverified' : 'page-failed', page });
+            result.issues.push({ code: value?.serviceError ? 'service-error' : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page });
             value = first;
           } else if (validPage(value, page) && unreadable(value) && validPage(first, page)) {
             // A second partial read may recover additional cards. Prefer its
             // evidence for duplicate IDs; never turn two partial reads into success.
-            const recovered = new Map(validSales(first).map(s => [s.id, s]));
+            const recovered = new Map();
             const secondSales = validSales(value);
-            for (const sale of secondSales) recovered.set(sale.id, sale);
+            for (const sale of secondSales) addFloorSearchCard(recovered, sale);
+            for (const sale of validSales(first)) addFloorSearchCard(recovered, sale);
             if (secondSales.length !== value.sales.length) result.issues.push({ code: 'unreadable', page });
             recoveredSales = [...recovered.values()];
             value = { ...value, sales: recoveredSales, partial: true };
@@ -5496,7 +5759,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         }
       }
       if (!validPage(value, page)) {
-        if (checkpoint && result.pages > 0 && result.more && rows.size > 0 && rows.size <= FLOOR_EBAY_CACHE_MAX_ROWS) {
+        if (!supplemental && !result.localResume && checkpoint && result.pages > 0 && result.more && rows.size > 0 && rows.size <= FLOOR_EBAY_CACHE_MAX_ROWS) {
           // Save only pages actually read. A failed page and its warning belong
           // to this attempt, so the next search retries that page.
           try {
@@ -5509,24 +5772,34 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
             if (error?.status !== 409) state.cacheNote = 'Could not save interrupted search progress';
           }
         }
-        result.issues.push({ code: value?.state === 'unavailable' ? 'helper' : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page });
-        return { ...result, interruptedAt: page, state: rows.size ? 'ready' : value?.state || 'unknown', partial: true,
+        result.issues.push({ code: value?.serviceError ? 'service-error' : value?.state === 'unavailable' ? 'helper' : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page });
+        // Falling back to the previous partial read never advances the
+        // cursor, refreshes its age, or converts a failed page into a sale.
+        const fallback = result.localResume && retry?.key === scanKey && retry.retained?.pages === page
+          ? retry.retained : null;
+        if (fallback) result.issues.push({ code:'unreadable', page });
+        return { ...result, ...(fallback ? { sales:fallback.sales, pages:page, checkedAt:fallback.checkedAt, more:fallback.more } : {}),
+          interruptedAt: page, state: rows.size || fallback ? 'ready' : value?.state || 'unknown', partial: true,
           reason: value?.reason === 'Direct eBay search unavailable. Sign in to eBay in Chrome, then retry.'
             ? 'The helper could not read the sold-results page. Update the helper for a specific failure reason.'
             : value?.reason || 'The next sold-results page could not be verified. Review or retry the search.' };
       }
       const sales = recoveredSales || validSales(value);
       const before = rows.size;
-      for (const sale of sales) if (!rows.has(sale.id)) rows.set(sale.id, sale);
+      for (const sale of sales) addFloorSearchCard(rows, sale);
       partial ||= !!value.partial || value.skipped > 0 || sales.length !== value.sales.length;
       // Diagnostics only: retain the existing partial flag and pricing decisions.
       if (value.skipped > 0 || sales.length !== value.sales.length) result.issues.push({ code: 'unreadable', page });
       else if (value.partial) result.issues.push({ code: 'unspecified', page });
       Object.assign(result, { sales: [...rows.values()], pages: page, checkedAt: value.checkedAt, more: !!value.more, partial });
-      if (product === cur.product) state.lastPage = { ...result };
+      remember({ ...result });
+      // A partial first read can be useful even when the repeat hits the
+      // error page. Keep those rows without opening more tabs on this run.
+      if (floorSearchServiceError(result))
+        return { ...result, interruptedAt: page, partial: true, reason: 'eBay returned an error on retry. Earlier results retained.' };
       // Use the same identity, condition, offer and outlier rules as pricing.
       // Do not stop for a mismatched bundle, hidden offer, or unreadable condition.
-      const candidates = floorSales({ ...evidence, product, condition, directEbay: { result } });
+      const candidates = floorSales({ ...evidence, product, condition, directEbay: floorRankedEvidence(result, supplemental) });
       const matched = candidates.find(s => !s.odd && !s.outlier && ['search', 'sold', 'multi-sold'].includes(s.verification?.state));
       // Do not infer a slow seller just because its first, highest-price page
       // has old listings. Continue until recent evidence or pagination resolves it.
@@ -5551,25 +5824,44 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         result.issues.push({ code: 'no-progress', page });
         return { ...result, partial: true, reason: 'eBay repeated a page or returned unreadable results. Review the remaining pages manually.' };
       }
+      // Only snapshot after we actually decide to continue. Copy warning
+      // arrays before a later failed attempt can append its own diagnostics.
+      state.prefix = page < 50 && rows.size <= FLOOR_EBAY_CACHE_MAX_ROWS ? snapshot() : null;
       state.page = page + 1; progress();
     }
     result.issues.push({ code: 'limit' });
     return { ...result, partial: true, reason: 'Search stopped at the pagination safety limit or was cancelled. Review remaining results.' };
   };
   try {
-    const found = same && !resumeOwn ? previous.result : await read(cur.product, cur, resumeOwn ? previous.result : null);
+    const continuingStandard = retry && retry.key !== ownKey;
+    const found = continuingStandard ? retry.primary
+      : same && !resumeOwn ? previous.result : await read(cur.product, cur, resumeOwn ? previous.result : null);
     if (stopped()) return;
     const selected = cur.pick == null ? null : floorSales(cur).find(s => s.i === cur.pick);
     state.result = found;
+    if (!found.interruptedAt && !continuingStandard) delete state.prefix;
     if (selected) cur.pick = floorSales(cur).find(s => floorSaleKey(s) === floorSaleKey(selected))?.i ?? null;
     if (stopped()) return;
-    const standard = floorStandardGame(cur.product);
-    if (standard && state.result.state === 'ready' && (!same || resumeStandard)) {
+    if (standard && state.result.state === 'ready' && !state.result.interruptedAt
+      && !floorSearchServiceError(state.result) && (!same || resumeStandard)) {
+      comparing = true;
+      if (continuingStandard) state.standard = { result: retry.retained || retry.page };
       const base = await read(standard, cur.standardGame, resumeStandard ? previous.standard.result : null);
-      if (!stopped()) state.standard = { result: base };
+      if (!stopped()) {
+        state.standard = { result: base };
+        if (!base.interruptedAt) delete state.prefix;
+      }
     }
-  } catch (_) { state.result = { state: 'unknown', sales: [], reason: 'Direct eBay search failed. Retry or review eBay manually.' }; }
+  } catch (_) {
+    // A failed comparison must not discard the edition's completed search.
+    const failed = { state: 'unknown', sales: [], reason: 'Direct eBay search failed. Retry or review eBay manually.' };
+    if (comparing) state.standard = { result: failed };
+    else state.result = failed;
+  }
   finally {
+    if (!stopped() && state.backup && state.result?.state !== 'ready' && !state.result?.pages)
+      restoreFloorSearch(state, cur, state.result || { issues:[{code:'page-failed'}] });
+    delete state.backup;
     state.loading = false;
     if (!stopped()) await floorTryShortSearch(cur, progress, cancelled, helper, aiRequest);
     if (!stopped()) progress();
@@ -5590,6 +5882,8 @@ function floorSearchWarnings(result, product) {
     location: ['Seller location unknown', floorAllowsOverseasSellers(product)
       ? 'Seller location was not reported. Matching import copies can use sellers worldwide; check any unknown shipping charge.'
       : 'Open the matched sale and check where the seller is located. Only North American sellers qualify.'],
+    'previous-results': ['Earlier results retained', 'The refresh did not return a usable page. Earlier results for this game and condition are still shown.'],
+    'service-error': ['eBay error page', 'eBay returned a temporary error instead of search results. Retry the search later.'],
     'page-failed': ['Search page unavailable', 'Retry search. If eBay asks you to sign in, do so in Chrome; otherwise check that page manually.'],
     'page-unverified': ['Search page not verified', 'Retry search or open it and confirm the page and highest-price sorting.'],
     'no-progress': ['No new results on next page', 'Open search and review the remaining pages; the helper received duplicate or unreadable results.'],
@@ -5607,8 +5901,20 @@ function floorSearchWarnings(result, product) {
     return [{ label, detail: `${label}${pages.length ? ` (page${pages.length === 1 ? '' : 's'} ${pages.join(', ')})` : ''}. ${retried.length ? `Retried once on page${retried.length === 1 ? '' : 's'} ${retried.join(', ')}. ` : ''}${action}` }];
   });
 }
+function floorShortSearchIssues(short) {
+  if (!short?.query) return null;
+  const issues = [];
+  if (short.serviceError) issues.push({ code:'service-error' });
+  else if (short.failed) issues.push({ code:'page-failed' });
+  if (short.partial) issues.push({ code:'unreadable' });
+  if (short.missingShipping) issues.push({ code:'shipping' });
+  if (short.missingLocation) issues.push({ code:'location' });
+  return issues.length ? { state:'ready', partial:true, issues } : null;
+}
 function floorSearchReviewWarnings(cur) {
-  return [[cur.directEbay?.result, '', cur.product], [cur.directEbay?.standard?.result, 'Standard game: ', cur.standardGame?.product || cur.product]]
+  const shortError = floorShortSearchIssues(cur.directEbay?.shortSearch);
+  return [[cur.directEbay?.result, '', cur.product], [cur.directEbay?.standard?.result, 'Standard game: ', cur.standardGame?.product || cur.product],
+    [shortError, 'Short search: ', cur.product]]
     .flatMap(([result, prefix, product]) => floorSearchWarnings(result, product).map(w => ({ label: prefix + w.label, detail: prefix + w.detail })));
 }
 function floorDirectSearchHtml(cur) {
@@ -5634,18 +5940,30 @@ function floorDirectSearchHtml(cur) {
   const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query, cur.condition))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>${short.partial ? ' (some results unreadable)' : ''}` : '';
   return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(floorEbaySearchUrl(floorEbaySearchQuery(cur.product), cur.condition))}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${retryLabel}</button>` : ''}</p>`;
 }
-// Scope the new photo and text evidence to the listing actually reviewed.
-function floorPhotoEvidenceMatches(sale, checked) {
-  const item = checked.photoListing;
-  return item && item.direct === !!sale.directEbay && item.title === sale.title && item.date === sale.date
-    && item.conditionText === sale.conditionText && item.total === sale.price && checked.price === (sale.itemPrice ?? sale.price)
-    && sale.searchVerification?.state !== 'offer';
+// A reusable listing ID is not a transaction ID. Hold on to the card
+// actually reviewed, excluding shipping and location which can fill in later.
+function floorSaleEvidenceChanged(sale, checked) {
+  if (checked.state === 'multi-sold' && (!sale.directEbay || sale.searchVerification?.state !== 'search')) return true;
+  const card = checked.saleCard;
+  if (!card) return false;
+  if ((checked.photoMatched || checked.textSupport || checked.needsComparable)
+      && (card.direct !== !!sale.directEbay || card.total !== sale.price)) return true;
+  if (card.date && sale.date && card.date !== sale.date) return true;
+  // PriceCharting often abbreviates the name or omits the eBay grade.
+  return card.direct === !!sale.directEbay && (card.date !== sale.date
+    || card.title !== sale.title || card.conditionText !== sale.conditionText);
 }
 function floorEbayResult(sale, product, result, condition) {
   const id = floorSaleKey(sale);
   if (!result || result.id !== id || !['sold', 'multi-sold', 'ended', 'offer'].includes(result.state)) return { state: 'unknown' };
-  if (result.state === 'multi-sold' && (!sale.directEbay || sale.searchVerification?.state !== 'search'
-    || !Number.isSafeInteger(result.unitsSold) || result.unitsSold < 1)) return { state: 'unknown' };
+  // A catalog item can finish before its direct search card arrives. Remember
+  // only the original price needed for reconsideration, never a sold verdict.
+  const awaitingSearch = !sale.directEbay && Number.isSafeInteger(result.price) && result.price > 0
+    ? { awaitingSearchPrice: result.price } : {};
+  if (result.state === 'multi-sold') {
+    if (!Number.isSafeInteger(result.unitsSold) || result.unitsSold < 1) return { state: 'unknown' };
+    if (!sale.directEbay || sale.searchVerification?.state !== 'search') return { state: 'unknown', ...awaitingSearch };
+  }
   const reviewedTitle = !!sale.aiTitleMatch && result.title === sale.title;
   if (!result.title || floorSaleListingMismatch(sale, product, result.title, reviewedTitle)) return { state: 'mismatch' };
   if (!floorAllowsOverseasSellers(product) && floorSaleLocation(result) === 'outside-north-america') return { state: 'location', sellerCountry: result.sellerCountry, locationSource: result.locationSource };
@@ -5656,8 +5974,11 @@ function floorEbayResult(sale, product, result, condition) {
   if (condition && (floorOdd({ ...sale, title: result.title }, condition, rhythmKind(product['product-name']), product)
     || floorToyFamily(product) && floorFigureSaleCondition({ title: result.title }, condition) !== condition)) return { state: 'mismatch' };
   if (floorLooseConditionMismatch(result.title, condition, product)) return { state: 'unknown' };
-  if (['sold', 'multi-sold'].includes(result.state) && (!Number.isSafeInteger(result.price) || result.price !== (sale.itemPrice ?? sale.price))) return { state: 'price' };
+  if (['sold', 'multi-sold'].includes(result.state) && (!Number.isSafeInteger(result.price) || result.price !== (sale.itemPrice ?? sale.price))) return { state: 'price', ...awaitingSearch };
   return { state: result.state, price: result.price, checkedAt: result.checkedAt,
+    ...(['sold', 'multi-sold'].includes(result.state) ? { saleCard: {
+      direct: !!sale.directEbay, date: sale.date, title: sale.title, conditionText: sale.conditionText, total: sale.price
+    } } : {}),
     ...(result.state === 'multi-sold' ? { unitsSold: result.unitsSold } : {}),
     ...(result.state === 'ended' && result.confirmedUnsold === true ? { confirmedUnsold: true } : {}),
     ...(result.sellerCountry ? { sellerCountry: result.sellerCountry, locationSource: result.locationSource } : {}) };
@@ -5679,7 +6000,7 @@ function floorSaleCouldRaisePrice(cur, target, sale) {
   // A lower sale can displace a higher PriceCharting fallback once confirmed.
   return !confirmed.length && rows.some(s => s.price < sale.price && price([s]) < withSale);
 }
-async function reviewFloorEbaySale(cur, target, sale, result) {
+async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => false, signal = null) {
   const condition = floorCondition(target.product, target.condition);
   const original = floorEbayResult(sale, target.product, result, condition);
   if (!floorAiSet || !cur.quickPricingEnabled || cur.typed != null || floorQuickPricing(cur)
@@ -5690,17 +6011,23 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
   const candidate = ambiguous ? floorEbayResult(sale, target.product, { ...result, state: 'sold' }, condition) : original;
   if (!['sold','multi-sold'].includes(candidate.state)) return original;
   const basis = floorBasis(cur);
-  const photoListing = { direct: !!sale.directEbay, title: sale.title, date: sale.date, conditionText: sale.conditionText, total: sale.price };
   const checkDescription = !!sale.checkIsolated || !floorShelfSettled(cur, basis);
   const photos = Array.isArray(result.photos) ? result.photos : [];
   const requirePhoto = !floorIsHardware(target.product) && checkDescription && (sale.checkIsolated || floorSaleCouldRaisePrice(cur, target, sale));
   if (!ambiguous && !photos.length && !checkDescription) return original;
   let photoIssue, detail;
+  // Do not start another paid photo request for a discarded scan. A
+  // manual check has its own lifetime, even after the staff timer expires.
+  const abandoned = () => cancelled() || signal?.aborted;
   for (let attempt = 0; attempt <= Number(requirePhoto); attempt++) {
+    if (abandoned()) return { state:'unknown' };
     try {
       const body = { game: target.product['product-name'], platform: target.product['console-name'], condition,
         item: result.id, title: result.title, price: result.price, state: result.state, statusText: result.statusText || '', photos, checkDescription, retryPhoto: attempt === 1 };
-      const review = await api('floor/ai-sale', { method:'POST', body, signal:AbortSignal.timeout(25000) });
+      const timeout = AbortSignal.timeout(25000);
+      const review = await api('floor/ai-sale', { method:'POST', body,
+        signal: signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : timeout });
+      if (abandoned()) return { state:'unknown' };
       if (!floorAiSet) return original;
       if (checkDescription && review.descriptionConflict)
         return { ...original, state:'mismatch', aiNote:`AI seller description mismatch · “${review.descriptionConflict}”` };
@@ -5716,11 +6043,11 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
         && !floorSaleListingMismatch(sale, target.product)
         && floorAmazonPlatformConfirmed({ title: result.title }, target.product)) {
         if (review.descriptionRead === true && review.sellerSupported === true) {
-          return { ...original, photoListing, textSupport: 'seller',
+          return { ...original, textSupport: 'seller',
             aiNote:'No original photos \u00b7 AI matched title and seller description \u00b7 review' };
         }
         // Resolve against the final checked rows, independent of pair order.
-        return { ...original, state:'photo-unclear', photoListing, needsComparable:true,
+        return { ...original, state:'photo-unclear', needsComparable:true,
           photoIssue:'no original photos available',
           aiNote:'No original photos or independent confirmation after retry' };
       }
@@ -5735,8 +6062,9 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
       if (ambiguous && value === candidate) notes.push(`AI checked eBay status · ${result.statusText}`);
       if (photos.length || requirePhoto) notes.push(review.photo === 'consistent' ? 'AI checked listing photos' : 'Listing photos inconclusive');
       return { ...value, ...(original.state === 'sold' && havePhotos && review.photo === 'consistent'
-        && review.observation && checkDescription ? { photoMatched:true, photoListing } : {}), aiNote: notes.join(' · ') };
+        && review.observation && checkDescription ? { photoMatched:true } : {}), aiNote: notes.join(' · ') };
     } catch (err) {
+      if (abandoned()) return { state:'unknown' };
       if (requirePhoto && attempt === 1 && err.status === 429 && err.message === 'Daily AI request limit reached.')
         return { ...original, state:'photo-unclear', dailyPhotoLimit:true, photoIssue:'daily photo limit', aiNote:'Photo retry reached the daily AI limit. Edition unconfirmed.' };
       if (!requirePhoto) return { ...original, aiNote:'AI original-listing check unavailable' };
@@ -5762,7 +6090,12 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
     if (cancelled()) return checks;
     const result = await helper.check(sale.url);
     if (!cancelled()) {
-      const value = await reviewFloorEbaySale(cur, cur, sale, result);
+      if (result?.reason === 'ebay-service-error') {
+        checks.serviceError = true;
+        if (!previous) checks.results[key] = { state: 'service-error', skipped: true };
+        return checks;
+      }
+      const value = await reviewFloorEbaySale(cur, cur, sale, result, cancelled);
       if (!cancelled()) checks.results[key] = value.state === 'unknown' && previous ? previous : value;
     }
   } catch (_) { checks.unavailable = true; }
@@ -5951,15 +6284,22 @@ function floorBasis(cur = floorCur) {
   const photoWarning = topHold && (!b.basis || topHold.price > b.basis)
     ? money(topHold.price) + ' excluded · ' + (topHold.verification.photoIssue || 'photos inconclusive') : '';
   const skipped = checkedSales.find(s => s.verification?.skipped && (!b.basis || s.price >= b.basis));
-  const itemWarning = state?.unavailable && driver && !['sold','multi-sold'].includes(driver.sale.verification?.state)
+  // Show why a previously confirmed lower sale can still set the basis
+  // during an outage. Do not turn the skipped amount or guide into a floor.
+  const interrupted = state?.serviceError && checkedSales.reduce((best, sale) =>
+    sale.verification?.state === 'service-error' && sale.price > (best?.price || b.basis || 0) ? sale : best, null);
+  const itemWarning = interrupted ? 'eBay error page \u00b7 ' + money(interrupted.price) + ' unverified'
+    : state?.serviceError ? 'eBay error page · sale checks incomplete' : state?.unavailable && driver && !['sold','multi-sold'].includes(driver.sale.verification?.state)
     ? 'Helper disconnected · ' + money(driver.sale.price) + ' unverified'
     : skipped && skipped.price > b.basis ? money(skipped.price) + ' skipped · item page unverified' : '';
   const exhausted = state?.attempts > 0 && !driver && (b.from === 'pricecharting' || b.need);
   if (cur.typed != null) return b;
-  const searchReview = cur.directEbay && !cur.directEbay.loading && [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial);
-  const review = multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
+  const searchReview = cur.directEbay && !cur.directEbay.loading && (!!floorShortSearchIssues(cur.directEbay.shortSearch)
+    || [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial));
+  const review = !!state?.serviceError || multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
   if (!review && !checking) return b;
   const message = checking ? `Checking eBay sales (${state.attempts} checked or in progress); historical references do not stop checks of the next eligible sales.`
+    : state?.serviceError ? 'eBay returned its temporary error page. Unchecked listings are not confirmed sold or ended. Retry sale checks later.'
     : evidenceWarning ? evidenceWarning + '. Review the selected eBay sale before labeling.'
     : photoReview ? 'A higher eBay sale was set aside after two photo checks. Review its pictured edition in the excluded listings.'
     : multiSold ? 'Review multi-quantity eBay evidence: Sold appears in search and the original item shows units sold at the same displayed price. Individual transaction prices are not confirmed.'
@@ -5968,6 +6308,11 @@ function floorBasis(cur = floorCur) {
     : 'Price needs review: some eBay evidence could not be verified. Recent unreadable checked listings are skipped, not treated as sold. Review the marked listings or Product Research before labeling.';
   const checks = [...b.checks, message];
   if (highSale) checks.push('This sale is unusually high compared with the next match. The original sold price and listing evidence were checked.');
+  if (interrupted && b.from === 'sale' && b.sale?.verification?.state === 'sold' && b.basis === b.sale.price) {
+    const guide = Number(cur.product?.[PC_FIELDS.market[cur.condition]]);
+    checks.push('The confirmed ' + money(b.basis) + ' sale sets the basis. Higher listings up to '
+      + money(interrupted.price) + ' could not be verified.' + (guide > b.basis ? ' The ' + money(guide) + ' PriceCharting guide is a fallback when no sale qualifies.' : ''));
+  }
   return { ...b, ebayReview: review, photoWarning: photoWarning || itemWarning || evidenceWarning, multiSoldReview: multiSold, searchReview, ebayChecking: checking, checks: [...checks, ...(state?.unavailable ? ['Automatic eBay check needs Chrome Market Helper 1.1.4 or later. Reload the updated helper and refresh the pricing tool; review the sale manually until connected.'] : [])] };
 }
 // Predict only the next possible driver if the current one is rejected. All
@@ -6020,7 +6365,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
   const recover = previous?.unavailable && !previous.recoveryAttempted
     && cur.directEbay?.result?.state === 'ready' && (cur.directEbay.result.sales?.length || cur.directEbay.shortSearch?.sales?.length)
     && helper?.targetedAvailable;
-  if (previous?.unavailable && !recover) return;
+  if (previous?.serviceError || (previous?.unavailable && !recover)) return;
   // Reserve one slot for GameStop initially. Amazon/catalog work can keep loading
   // alongside the checks; each new source render re-evaluates the actual driver.
   const ready = () => cur.gamestopStock?.state !== 'loading';
@@ -6048,10 +6393,34 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
         try {
           if (!state.checked.has(key)) {
             // Same eBay item can appear under both the variant and standard page.
-            state.checked.set(key, sale.url ? Promise.resolve().then(() => helper.checkTargeted(sale.url)).catch(() => null) : Promise.resolve(null));
+            state.checked.set(key, sale.url ? Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, false)).catch(() => null) : Promise.resolve(null));
           }
-          const result = await state.checked.get(key);
+          let result = await state.checked.get(key);
           if (stopped()) return;
+          // One delayed retry per lookup, shared across sale pairs. A repeated
+          // service failure is a source outage, not evidence against the game.
+          if (result?.reason === 'ebay-service-error' && !state.serviceRetried) {
+            state.serviceRetried = true;
+            await delay(1500);
+            if (stopped()) return;
+            state.checked.set(key, Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, true))
+              .catch(() => ({ state:'unknown', reason:'ebay-service-error' })));
+            result = await state.checked.get(key);
+            if (stopped()) return;
+            // An error-page retry has to reach the same original. A
+            // bridge failure, timeout or another item's reply cannot clear
+            // the outage or schedule another automatic recovery request.
+            const missingHelper = result?.reason === 'helper-disconnected' || result?.reason === 'helper-update-required';
+            if (missingHelper) state.unavailable = true;
+            if (!result || result.id !== key || missingHelper)
+              result = { state:'unknown', reason:'ebay-service-error' };
+          }
+          if (result?.reason === 'ebay-service-error') {
+            state.checked.delete(key);
+            delete holder.ebayChecks.results[key];
+            state.serviceError = true;
+            return;
+          }
           if (result?.reason === 'helper-disconnected' || result?.reason === 'helper-update-required') {
             // Leave this candidate available for the bounded recovery pass.
             // Do not reuse a failed connection as a cached item verdict.
@@ -6060,7 +6429,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
             state.unavailable = true;
             return;
           }
-          value = await reviewFloorEbaySale(cur, target, sale, result);
+          value = await reviewFloorEbaySale(cur, target, sale, result, stopped, cur.marketWindow?.ebayController?.signal);
         } catch (_) { value = { state: 'unknown' }; }
         if (stopped()) return;
         // Unknown is not proof of an ended sale. Keep its honest label and review
@@ -6068,7 +6437,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
         holder.ebayChecks.results[key] = value.state === 'unknown' ? { ...value, price: sale.price, skipped: true } : value;
         progress();
       }));
-      if (state.unavailable) break;
+      if (state.unavailable || state.serviceError) break;
       // Re-plan after every pair. Verified drivers and other market sources stop
       // the search; excluded IDs cannot be scheduled again on subsequent renders.
       // Cached helper results can resolve immediately. Give clicks, scrolling and
@@ -6146,17 +6515,27 @@ function floorSales(cur = floorCur, previewMatches = false) {
     // A saved pre-policy location rejection needs a fresh sold/price check,
     // not automatic promotion to a verified sale.
     if (checked?.state === 'location' && floorAllowsOverseasSellers(cur.product)) checked = { ...checked, state: 'unknown' };
-    // Search cards discover candidates; the original item's check wins. In
-    // particular a SOLD search card cannot erase an ENDED or unreadable result.
+    // A direct card can replace a catalog row while the item check is in
+    // flight. Only reconsider known price/count gaps with a matching sold
+    // card. Run the normal checks again using the saved original response.
+    if (s.directEbay && s.searchVerification?.state === 'search'
+      && Number.isSafeInteger(checked?.awaitingSearchPrice) && checked.awaitingSearchPrice === s.itemPrice) checked = null;
+    // A verified ID cannot verify another price. A hidden offer in either
+    // source remains hidden. Shipping alone does not change the item price.
     let verification = !invalid ? checked || s.searchVerification : null;
-    if (verification?.photoListing && !floorPhotoEvidenceMatches(s, verification))
-      verification = {state:'unknown', skipped:true, aiNote:'Listing changed since photo review'};
+    if (!invalid && s.searchVerification?.state === 'offer' && !floorEbayExcluded(checked)) verification = s.searchVerification;
+    else if (!invalid && ['sold','multi-sold'].includes(checked?.state)) {
+      // A different sale must not inherit the previous location or AI note.
+      if (Number.isSafeInteger(checked.price) && checked.price !== (s.itemPrice ?? s.price)) checked = { state:'price' };
+      else if (floorSaleEvidenceChanged(s, checked)) checked = { state: 'changed' };
+      verification = checked;
+    }
     if (!invalid && dailyPhotoLimit && (!checked || checked.state === 'unknown')) verification = { state:'photo-deferred' };
     // A timed-out item check must not promote the next unchecked search
     // card. Keep confirmed sales and their ordinary review/price rules.
-    if (!invalid && (cur.targetedEbay?.timedOut || cur.directEbay?.timedOut)
+    if (!invalid && (cur.targetedEbay?.serviceError || cur.targetedEbay?.timedOut || cur.directEbay?.timedOut)
       && (!verification || ['search', 'unknown', 'pending'].includes(verification.state)))
-      verification = { state: 'timeout', skipped: true };
+      verification = { state: cur.targetedEbay?.serviceError ? 'service-error' : 'timeout', skipped: true };
     // Age cannot override an observed Ended result. Only untested/unreadable
     // history can remain a provisional reference; pending checks retain their
     // state so concurrent renders cannot schedule the same listing twice.
@@ -6186,7 +6565,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
   for (const row of sales) {
     const v = row.verification;
     if (!v?.needsComparable || v.state !== 'photo-unclear' || row.mismatch
-      || v.price !== (row.itemPrice ?? row.price) || !floorPhotoEvidenceMatches(row, v)
+      || v.price !== (row.itemPrice ?? row.price) || floorSaleEvidenceChanged(row, v)
       || row.searchVerification?.state === 'offer' || !(row.date >= cutoff && row.date <= today)
       || (!floorAllowsOverseasSellers(cur.product) && floorSaleLocation(row) === 'outside-north-america')) continue;
     // Compare to the higher delivered amount, so the threshold is symmetric.
@@ -6274,7 +6653,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
     && high.searchVerification?.state === 'search' && high.shipping != null
     && high.date >= cutoff && high.date <= today && !floorToyFamily(cur.product) && !floorIsHardware(cur.product)) {
     const proof = high.verification;
-    if (proof?.state === 'sold' && proof.photoListing?.direct && (proof.photoMatched || proof.textSupport === 'seller')) {
+    if (proof?.state === 'sold' && proof.saleCard?.direct && (proof.photoMatched || proof.textSupport === 'seller')) {
       high.confirmedHigh = true;
       delete high.outlier;
     } else if (cur.probeIsolated && proof?.state === 'search') {
@@ -6288,7 +6667,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
 // A sale of another edition filed under this game: PriceCharting lists those separately, but sellers' sales land on
 // the plain game too (The Last Guardian, PS4, CIB, Oct 2026: its top two sales were the Steelbook Edition at
 // $40 / $39.60; the game sells for ~$20). Odd when the title names an edition that this product's name doesn't.
-const EDITION_RES = [/\bsteel[ -]?book\b/i, /(?<!\bnot )\b(goty|g\.o\.t\.y\.?|game of the year)\b/i, /\bcollector'?s\b/i, /\blimited edition\b/i,
+const EDITION_RES = [/\bsteel[ -]?book\b/i, /(?<!\bnot )\b(goty|goy|g\.o\.t\.y\.?|game of (?:the )?year)\b/i, /\bcollector'?s\b/i, /\blimited edition\b/i,
   /\bdeluxe\b/i, /\bpremium( online)? edition\b/i, /\bspecial edition\b/i, /\blaunch edition\b/i, /\bday one\b/i, /\bgold edition\b/i,
   /\bultimate edition\b/i, /\blegendary edition\b/i, /\banniversary edition\b/i, /\bsignature edition\b/i, /\bcomplete edition\b/i,
   /\bdefinitive edition\b/i, /\b(?:greatest|playstation) hits\b/i, /\bplayer'?s choice\b/i, NINTENDO_SELECTS_EDITION,
@@ -7364,7 +7743,11 @@ function floorUnverifiedBasis(cur = floorCur) {
   }
   if (cur.typed != null || own.waiting || !floorStandardGame(cur.product)) return own;
   const standard = cur.standardGame || { product: floorStandardGame(cur.product), sales: {}, salesError: 'Standard catalog entry not available' };
-  const baseCur = { ...standard, condition: cur.condition, pick: null, typed: null, manualMissing: false, directEbay: cur.directEbay?.standard,
+  // A variant and its standard reference share the same item-check run.
+  // An unchecked standard sale cannot raise a price after that run stopped.
+  const baseCur = { ...standard, condition: cur.condition, pick: null, typed: null, manualMissing: false,
+    targetedEbay: cur.targetedEbay,
+    directEbay: cur.directEbay?.timedOut ? { ...cur.directEbay.standard, timedOut: true } : cur.directEbay?.standard,
     amazon: cur.amazon?.standard || (cur.amazon?.error ? { error: cur.amazon.error } : { found: false }) };
   const base = floorOwnBasis(baseCur);
   return floorCompareStandard(own, base, baseCur);
@@ -7636,7 +8019,7 @@ function floorResult(cur) {
   if (cib.b.waiting || cib.b.ebayChecking) {
     return { ...result, b: { ...b, waiting: true, cibWaiting: true }, r: null };
   }
-  const review = !!(cib.b.need || cib.b.ebayReview || !cib.b.quick && [cibCur.amazon, cibCur.amazon?.standard].some(a => a?.error || a?.incomplete));
+  const review = !!(cib.b.need || cib.b.ebayReview || cib.b.aiUnavailable || floorCibEbayFailure(cur) || !cib.b.quick && [cibCur.amazon, cibCur.amazon?.standard].some(a => a?.error || a?.incomplete));
   if (review) {
     b.cibReview = true;
     b.checks.push('CIB comparison needs review.', ...cib.b.checks.filter(Boolean).map(note => `CIB: ${note}`));
@@ -7690,7 +8073,7 @@ function floorNumberedSubtitle(title, product) {
   }
   return null;
 }
-function runFloorAi(cur) {
+function runFloorAi(cur, owner = cur) {
   if (!floorAiGame(cur)) return;
   if (floorSwitchGsBasis(cur)?.basis > 0 || floorSwitchMsrpBasis(cur)?.basis > 0) return;
   const quick = floorQuickPricing(cur);
@@ -7756,7 +8139,8 @@ function runFloorAi(cur) {
     fresh.forEach(item => state.checked.add(item.key));
   }).catch(() => { state.failed = true; }).finally(() => {
     state.pending = false;
-    if (floorCur === cur && cur.condition === evidence.condition) renderFloorPricer();
+    if (reviews[scope] === state && floorCur === owner && owner.aiReviews === reviews
+      && (owner.condition === evidence.condition || evidence.condition === 'cib' && floorNeedsCibFloor(owner))) renderFloorPricer();
   });
 }
 
@@ -7943,10 +8327,16 @@ function floorSaleDateHtml(s) {
     : s.historicalInfo?.retained ? 'Historical · not verified' : s.ageInfo?.retained ? 'Older · slow seller' : '';
   return label ? `<span class="floor-sale-date-old">${esc(s.date)} · ${label}</span>` : esc(s.date || '');
 }
+// Open the same archived item as the helper, even when the source row
+// uses a title slug or tracking parameters. Leave other sources unchanged.
+function floorOriginalSaleUrl(url) {
+  const id = String(url).match(/^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[^/?#]+\/)?(\d{9,15})\/?(?:[?#]|$)/i)?.[1];
+  return id ? 'https://www.ebay.com/itm/' + id + '?nordt=true&rt=nc' : url;
+}
 function floorSaleTable(rows, b, selectable = true) {
   return `<table class="floor-sales"><tbody>${rows.map(s => `<tr${selectable ? ` data-sale="${s.i}"` : ''} class="${['sale', 'pcsale'].includes(b.from) && b.sale?.i === s.i ? 'picked' : ''}${s.odd || s.outlier ? ' odd' : ''}">
     <td class="num">${money(s.price)}</td>
-    <td>${s.url ? `<a href="${esc(s.url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
+    <td>${s.url ? `<a href="${esc(floorOriginalSaleUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
     <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>Direct eBay · ${esc(s.conditionText)}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
 function floorSalesHtml(cur, sales, b) {
@@ -8112,7 +8502,9 @@ function renderFloorPricer() {
         ${result ? `<div class="floor-math muted">${esc(floorMath(b, result))}</div>` : ''}
         ${b.waiting ? `<p class="muted small-print"><span class="spinner"></span>${estimate ? 'Estimate may change · ' : ''}${b.checkingLoose ? 'Checking original listings for loose condition…' : b.cibWaiting ? 'Checking CIB comparison…' : b.aiChecking ? 'Checking listing titles…' : b.ebayChecking || cur.targetedEbay?.running ? 'Checking eBay sales…' : cur.fullLoading ? 'Checking product…' : b.from === 'msrp' ? 'Checking MSRP…' : !cur.sales && !cur.salesError ? 'Checking sold prices…' : cur.salesLoading ? 'Checking related editions…' : floorGs(cur.product) && cur.gamestopStock?.state === 'loading' ? 'Checking GameStop stock…' : cur.directEbay?.loading ? 'Searching eBay sold listings…' : 'Checking Amazon…'}</p>` : ''}
         ${b.need ? `<p class="floor-need">${b.ownerReview ? 'Set aside for owner review. See review notes.' : esc(b.need)}</p>` : ''}
-        ${b.cibReview ? '<p class="muted small-print">CIB comparison needs review · see review notes.</p>' : ''}
+        ${b.cibReview && !quick && !cur.marketWindow.expired && floorCibEbayFailure(cur)
+          ? '<p class="muted small-print">CIB eBay check incomplete. <button type="button" class="link" data-floor-act="retry-cib-ebay">Retry CIB check</button></p>'
+          : b.cibReview ? '<p class="muted small-print">CIB comparison needs review · see review notes.</p>' : ''}
         ${!quick && cur.marketWindow.expired ? `<p class="small-print">Marketplace checks incomplete after ${cur.marketWindow.seconds} seconds · <button type="button" class="link" data-floor-act="retry-market">Retry unfinished checks</button></p>` : ''}
         <div class="floor-review-summary">
           ${b.aiReviewed ? '<span class="badge info">AI checked listing titles</span>' : ''}
@@ -8151,7 +8543,7 @@ function renderFloorPricer() {
         ${floorQuickSalesHtml(cur, b)}` : `
         <div class="eyebrow">Recent ${esc(GAME_CONDITIONS[cur.condition])} eBay sales · PriceCharting + direct search</div>
         ${floorDirectSearchHtml(cur)}
-        <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Checks: first sale with GameStop, then pairs until verified. Select a sale for a manual check.`}${cur.ebayChecks?.unavailable ? ' Check unavailable: reload helper 1.1.2+ and refresh, or review the sale link manually.' : ''}</p>
+        <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.serviceError ? 'eBay returned an error page. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button>' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Checks: first sale with GameStop, then pairs until verified. Select a sale for a manual check.`}${cur.ebayChecks?.serviceError ? ' eBay returned an error page. No new verification.' : cur.ebayChecks?.unavailable ? ' Check unavailable: reload helper 1.1.2+ and refresh, or review the sale link manually.' : ''}</p>
         ${salesHtml}
         ${floorStandardHtml(b)}
         ${amazonSet && !floorIsHardware(cur.product) && !toy ? `<details class="floor-details floor-amazon-details">
@@ -8303,7 +8695,7 @@ function addFloorItem() {
   });
   floor.dirty = true;
   saveFloorLocal();
-  floorCur = null;
+  releaseFloorCard();
   renderFloorPricer();
   renderFloorList();
   $('#floorScan').focus();
@@ -8314,7 +8706,11 @@ function onFloorPricerClick(e) {
   const cond = e.target.closest('[data-floor-cond]')?.dataset.floorCond;
   if (cond) {
     const amazonChanged = cond !== floorCur.condition;
-    if (amazonChanged) floorCur.marketWindow = null;
+    if (amazonChanged) {
+      floorCur.quickLooseController?.abort();
+      floorCur.marketWindow?.ebayController?.abort();
+      floorCur.marketWindow = null;
+    }
     if (amazonChanged && floorCur.condition === 'new') floorCur.cibComparison = null;
     if (amazonChanged && floorCur.condition === 'cib') {
       // Preserve completed checks, not an employee's manual price or deduction.
@@ -8336,16 +8732,25 @@ function onFloorPricerClick(e) {
   }
   const act = e.target.closest('[data-floor-act]')?.dataset.floorAct;
   if (act === 'research') {
+    floorCur.quickLooseController?.abort();
     floorCur.researchRequested = true;
     startFloorResearch();
     renderFloorPricer();
     return;
   }
   if (act === 'variants') { runFloorVariants(floorCur.product); $('#floorScan').focus(); $('#floorScan').scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
-  if (act === 'close') { floorCur = null; renderFloorPricer(); $('#floorScan').focus(); return; }
+  if (act === 'close') { releaseFloorCard(); renderFloorPricer(); $('#floorScan').focus(); return; }
   if (act === 'add') { addFloorItem(); return; }
   if (act === 'all') { floorCur.showAll = !floorCur.showAll; renderFloorPricer(); return; }
   if (act === 'auto') { floorCur.typed = null; floorCur.pick = null; renderFloorPricer(); return; }
+  if (act === 'retry-cib-ebay') {
+    if (!floorCibEbayFailure(floorCur)) return;
+    if (floorCur.marketWindow?.expired) { retryFloorMarket(floorCur); return; }
+    if (floorCur.marketWindow?.finished) floorMarketWindow(floorCur, true);
+    resetFailedCibEbay(floorCur);
+    renderFloorPricer();
+    return;
+  }
   const manualMarket = ['amazon','ebay-search','ebay-resume'].includes(act);
   if (act === 'retry-market' || (floorCur.marketWindow?.expired && manualMarket
       && (act === 'amazon' ? floorCur.amazon?.timedOut : floorCur.directEbay?.timedOut || floorCur.targetedEbay?.timedOut))) {
@@ -8355,6 +8760,12 @@ function onFloorPricerClick(e) {
   if (manualMarket && floorCur.marketWindow?.finished) floorMarketWindow(floorCur, true);
   if (act === 'amazon') { loadFloorAmazon(); return; }
   if (act === 'ebay-resume') {
+    if (floorCur.targetedEbay?.serviceError && !floorCur.targetedEbay.running) {
+      floorComparisonItems.delete(floorCur.marketWindow);
+      floorCur.targetedEbay = null;
+      renderFloorPricer();
+      return;
+    }
     if (floorCur.targetedEbay?.unavailable && !floorCur.targetedEbay.running) {
       floorCur.targetedEbay.unavailable = false;
       floorCur.targetedEbay.recoveryAttempted = false;
@@ -8364,9 +8775,7 @@ function onFloorPricerClick(e) {
   }
   if (act === 'ebay-search') {
     if (!floorCur.directEbay?.loading) {
-      const search = floorCur.directEbay;
-      floorCur.forceRankedEbaySearch = ![search?.result, search?.standard?.result].some(r => r?.interruptedAt);
-      floorCur.directEbay = null;
+      prepareFloorSearchRetry(floorCur);
       renderFloorPricer();
     }
     return;
@@ -8661,7 +9070,7 @@ async function openFloorSession(id) {
     const s = await api('floor-sessions', { params: { id } });
     Object.assign(floor, { id: s.id, name: s.name, staff: s.staff || '', items: s.items || [], dirty: false, savedAt: s.updated });
     saveFloorLocal();
-    floorCur = null;
+    releaseFloorCard();
     showFloor();
   } catch (err) {
     toast(err.message, 'error');
@@ -8673,7 +9082,7 @@ function newFloorSession() {
   if (!floorUnsavedOk()) return;
   Object.assign(floor, { id: null, name: '', staff: '', items: [], dirty: false, savedAt: null });
   saveFloorLocal();
-  floorCur = null;
+  releaseFloorCard();
   showFloor();
   $('#floorName').focus();
 }

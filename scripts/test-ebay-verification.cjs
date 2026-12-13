@@ -15,6 +15,254 @@ const check = (c, index, helper, progress = () => {}, cancel = () => false) => i
 const result = c => invoke('floorResult', c);
 const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => ({ id, price, title, state });
 (async () => {
+  const errorPage={state:'unknown',reason:'ebay-service-error'};
+  const realTimer = ctx.setTimeout;
+  ctx.setTimeout = fn => setImmediate(fn);
+  // Recreate an interruption after a lower original had already been
+  // checked. These are synthetic IDs and helper replies, never live calls.
+  for (const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Bayonetta','Nintendo Switch'],['Ape Escape','Playstation']]) {
+    const game={...product,'product-name':name,'console-name':system,'cib-price':4600};
+    const make=()=>cur(game,[sale(4499,'123456789061',name+' '+system+' CIB'),sale(3700,'123456789062',name+' '+system+' CIB')]);
+    for (const prior of [false,true]) {
+      const c=make();
+      if (prior) c.ebayChecks={results:{'123456789062':{state:'sold',price:3700}}};
+      let reads=0;
+      const helper={targetedAvailable:async()=>true,checkTargeted:async()=>{reads++;return errorPage;}};
+      for(let i=0;i<2;i++) await invoke('runFloorTargetedEbay',c,()=>{},()=>false,helper);
+      const {b,r}=result(c);
+      assert.equal(reads,2,name);
+      assert.equal(b.ebayReview,true,name);
+      assert.equal(b.basis,prior?3700:4600,name);
+      assert.equal(r.price,prior?3500:4500,name);
+      assert.equal(b.checks.some(note=>note.includes('confirmed $37.00') && note.includes('$44.99') && note.includes('$46.00')),prior,name);
+      assert.equal(b.photoWarning.includes('$44.99 unverified'),prior,name);
+    }
+  }
+  for (const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Paper Mario: The Origami King','Nintendo Switch'],['MotorStorm','Playstation 3']]) {
+    const game={...product,id:'453','product-name':name,'console-name':system,'new-price':8000};
+    const id='123456789999', item=sale(4700,id,name+' '+system);
+    const make=()=>({...cur(game),condition:'new',sales:{new:[item],cib:[item]},marketWindow:{condition:'new'}});
+    let reads=0, outage=true;
+    const helper={targetedAvailable:async()=>true,checkTargeted:async()=>{
+      reads++;
+      return outage ? errorPage : {...verified(id,item.price,item.title),conditionText:'Pre-Owned'};
+    }};
+    const scan=c=>invoke('runFloorTargetedEbay',c,()=>{},()=>false,helper);
+    const c=make(), companion=invoke('floorCibCur',c);
+    await scan(companion);
+    await scan(c);
+    assert.equal(reads,2,'One item attempt and one retry for overlapping grades '+name);
+    for (const card of [companion,c]) assert.equal(card.targetedEbay.serviceError,true);
+    outage=false;
+    const good=make(), cib=invoke('floorCibCur',good);
+    await scan(good);
+    await scan(cib);
+    assert.equal(reads,3,'Fresh scan shares only the unprocessed original');
+    assert.equal(good.ebayChecks.results[id].state,'mismatch','Used cannot verify New');
+    assert.equal(cib.ebayChecks.results[id].state,'sold');
+    const next=make();
+    await scan(next);
+    const changed=invoke('floorCibCur',next);
+    invoke('prepareFloorSearchRetry',changed);
+    await scan(changed);
+    assert.equal(reads,5,'Manual refresh does not reuse a previous original');
+    const distinct=make();
+    distinct.sales.cib=[sale(item.price,'123456789998',item.title)];
+    await Promise.all([scan(distinct),scan(invoke('floorCibCur',distinct))]);
+    assert.equal(reads,7,'Different originals do not pool across grades');
+  }
+  ctx.setTimeout = realTimer;
+  for (const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Soul Sacrifice','Playstation Vita'],['Shenmue','Sega Dreamcast']]) {
+    const game={...product,'product-name':name,'console-name':system};
+    const rows=[3000,2800,2200].map((price,i)=>sale(price,String(123456789011+i),name+' '+system+' CIB'));
+    const c=cur(game,rows);
+    let opened=0;
+    await invoke('runFloorTargetedEbay',c,()=>{},()=>false,{targetedAvailable:async()=>true,checkTargeted:async()=>{
+      if(++opened===1)return errorPage;
+      return {state:'unknown',source:'browser-helper'};
+    }});
+    assert.equal(opened,2,name+' cannot open the entire list after a failed retry');
+    assert.equal(c.targetedEbay.serviceError,true);
+    assert.ok(!result(c).b.sale);
+  }
+  for(const url of ['https://www.ebay.com/itm/940090099385?hash=123&tracking=1',
+    'https://ebay.com/itm/Pikmin-1-2/940090099385/','https://www.ebay.com/itm/940090099385?nordt=true&rt=nc']){
+    const html=invoke('floorSaleTable',[{title:'Pikmin 1 + 2',price:7300,url}],{});
+    assert.ok(html.includes('href="https://www.ebay.com/itm/940090099385?nordt=true&amp;rt=nc"'));
+  }
+  for (const url of ['https://www.pricecharting.com/game/940090099385','https://example.com/itm/940090099385','https://www.ebay.com/itm/940090099385/more','https://www.ebay.com/sch/i.html?item=940090099385']) {
+    assert.equal(invoke('floorOriginalSaleUrl',url),url);
+  }
+  // Real catalog names, synthetic prices to expose a leaking standard sale.
+  for (const [name,system,tag] of [['Halo Reach','Xbox 360','Legendary Edition'],['The Last Story','Wii','Limited Edition'],
+      ['Zelda Breath of the Wild','Nintendo Switch','Special Edition']]) {
+    const selected = {'product-name':name+' ['+tag+']','console-name':system,'cib-price':3000};
+    const base = {...selected,'product-name':name,'cib-price':1700};
+    const row = sale(4900,'121212121212',name+' '+system+' CIB');
+    for (const stop of [{targetedEbay:{serviceError:true}},{targetedEbay:{timedOut:true}},{directEbay:{timedOut:true}}]) {
+      const c = {...cur(selected,[]),...stop,standardGame:cur(base,[row])};
+      assert.equal(result(c).b.basis,3000,'An unchecked standard sale cannot set the variant price after interruption '+name);
+      c.standardGame.ebayChecks={results:{121212121212:{state:'sold',price:4900}}};
+      assert.equal(result(c).b.basis,4900,'An already confirmed standard sale still counts '+name);
+    }
+  }
+  ctx.setTimeout = fn => setImmediate(fn);
+  // A failed retry after an eBay service page must not reset the
+  // outage and promote a search card above the confirmed sibling.
+  for (const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Gran Turismo 7','Playstation 5'],['Forza Motorsport','Xbox Series X']]) {
+    for (const mode of ['helper-disconnected','helper-update-required','wrong-item','timeout','recovered']) {
+      const game = {'product-name':name,'console-name':system,'cib-price':4600};
+      const card=cur(game,[]);
+      const rows=[6500,5700,3500,3100].map((price,i)=>{
+        const id=String(173000000000+i);
+        return {...sale(price,id,name+' '+system+' CIB'),id,state:'sold',shipping:i===2?1040:0,
+          date:'2026-12-01',conditionText:'Pre-Owned',sellerCountry:'United States',locationSource:'ebay-located-in'};
+      });
+      card.directEbay={result:{state:'ready',sales:rows}};
+      const opened=[];
+      const helper={targetedAvailable:async()=>true,checkTargeted:async url=>{
+        const i=rows.findIndex(r=>r.url===url), s=rows[i];
+        opened.push(i);
+        if (i===0) return {...verified(s.id,null,s.title,'ended'),confirmedUnsold:true};
+        if (i===1) {
+          if (opened.filter(n=>n===1).length===1) return errorPage;
+          if (mode==='wrong-item') return verified(rows[3].id,s.price,s.title);
+          if (mode==='timeout') return {state:'unknown',source:'browser-helper'};
+          if (mode!=='recovered') return {state:'unknown',reason:mode};
+        }
+        return verified(s.id,s.price,s.title);
+      }};
+      for(let i=0;i<3;i++) await invoke('runFloorTargetedEbay',card,()=>{},()=>false,helper);
+      const {b,r}=result(card);
+      assert.deepEqual(opened,[0,1,2,1],mode+' '+name);
+      assert.equal(b.sale.verification.state,'sold');
+      assert.equal(b.basis,mode==='recovered'?5700:4540);
+      assert.equal(r.price,mode==='recovered'?5500:4500);
+      assert.equal(!!card.targetedEbay.serviceError,mode!=='recovered');
+      if (mode!=='recovered') {
+        assert.equal(b.ebayReview,true);
+        assert.match(b.photoWarning,/\x2457\.00 unverified/);
+        assert.equal(invoke('floorSales',card)[0].verification.state,'ended');
+      }
+    }
+  }
+  ctx.setTimeout = realTimer;
+  const manualOutage=cur(), offline={available:async()=>true,check:async()=>errorPage};
+  await check(manualOutage,0,offline);
+  assert.equal(manualOutage.ebayChecks.serviceError,true);
+  assert.equal(manualOutage.ebayChecks.results['111111111111'].state,'service-error');
+  manualOutage.ebayChecks.results['111111111111']={state:'sold',price:3000};
+  await check(manualOutage,0,offline);
+  assert.equal(manualOutage.ebayChecks.results['111111111111'].state,'sold');
+  for (const recover of [true,false]) {
+    const card=cur();
+    let reads=0;
+    const helper={targetedAvailable:async()=>true,checkTargeted:async()=>{
+      reads++;
+      return recover && reads===2 ? verified('111111111111',3000) : errorPage;
+    }};
+    await invoke('runFloorTargetedEbay',card,()=>{},()=>false,helper);
+    await invoke('runFloorTargetedEbay',card,()=>{},()=>false,helper);
+    assert.equal(reads,2,'One delayed retry, no endless listing loop');
+    if (recover) assert.equal(result(card).b.sale.verification.state,'sold');
+    else {
+      assert.equal(card.targetedEbay.serviceError,true);
+      assert.equal(result(card).b.ebayReview,true);
+      assert.ok(!result(card).b.sale);
+      assert.ok(invoke('floorSales',card).every(s=>s.verification.state==='service-error' && s.odd));
+    }
+  }
+  for(const [title,platform,grade] of [['Pikmin 1 + 2','Nintendo Switch','Very Good'],['Example Game','Playstation 4','Like New']]) {
+    const item=sale(7300,'940090099385',title+' for '+platform);
+    const game={'product-name':title,'console-name':platform};
+    const receipt={...verified('940090099385',7300,item.title),conditionText:grade};
+    assert.equal(invoke('floorEbayResult',item,game,receipt,'cib').state,'sold');
+    assert.equal(invoke('floorEbayResult',item,game,receipt,'new').state,'mismatch');
+    assert.equal(invoke('floorEbayResult',item,game,{...receipt,price:6500},'cib').state,'price');
+  }
+  // The catalog often arrives before the direct sold search. Reconcile
+  // the original with the actual item price, not the ID or delivered total.
+  for (const [name,system,market,price] of [['Pikmin 1 + 2','Nintendo Switch',4600,7300],
+      ['Left 4 Dead 2','Xbox 360',2400,4000],['Pokemon Scarlet','Nintendo Switch',3500,4199]]) {
+    const id='111111111111', title=name+' '+system+' Complete CIB';
+    const game={'product-name':name,'console-name':system,'cib-price':market};
+    const listing={...sale(price,id,title),id,date:new Date().toISOString().slice(0,10),conditionText:'Pre-Owned'};
+    const direct=(state,amount=price)=>({result:{state:'ready',sales:[{...listing,state,price:amount,shipping:557}]}});
+    const current=c=>invoke('floorSales',c)[0];
+    const c=cur(game,[listing]);
+    await check(c,0,{available:async()=>true,check:async()=>verified(id,price,title)});
+    c.directEbay=direct('sold');
+    assert.equal(result(c).b.basis,price+557,name);
+    assert.equal(current(c).verification.state,'sold');
+    c.directEbay=direct('sold',price+1900);
+    assert.equal(current(c).verification.state,'price',name);
+    assert.equal(current(c).odd,true);
+    assert.equal(result(c).b.basis,market);
+    c.directEbay=direct('offer');
+    assert.equal(current(c).verification.state,'offer');
+    assert.equal(current(c).odd,true);
+    c.directEbay=direct('sold');
+    assert.equal(current(c).verification.state,'sold','an intervening card did not mutate the receipt');
+    c.directEbay=direct('offer');
+    for (const state of ['pending','unknown','ended','mismatch','photo-unclear']) {
+      c.ebayChecks.results[id]={state};
+      assert.equal(current(c).odd,true,'No other check can make a hidden amount eligible');
+    }
+
+    for(const state of ['multi-sold','sold']) {
+      const delayed=cur(game,[{...listing,price:state==='sold'?price-100:price}]);
+      let hits=0;
+      const helper={targetedAvailable:async()=>true,checkTargeted:async()=>{
+        hits++;
+        return {...verified(id,price,title,state),unitsSold:2};
+      }};
+      const scan=()=>invoke('runFloorTargetedEbay',delayed,()=>{},()=>false,helper);
+      await scan();
+      assert.equal(current(delayed).odd,true,'No sold amount on incomplete evidence');
+      delayed.directEbay=direct('sold',price+1200);
+      assert.equal(current(delayed).odd,true,'A different item price cannot reopen this check');
+      delayed.directEbay=direct('offer');
+      assert.equal(current(delayed).odd,true,'No replay for hidden prices');
+      delayed.directEbay=direct('sold');
+      assert.equal(current(delayed).verification.state,'search','A matching card warrants a new decision, never an automatic confirmation');
+      await scan();
+      assert.equal(current(delayed).verification.state,state,name);
+      assert.equal(result(delayed).b.basis,price+557);
+      const card=delayed.directEbay.result.sales[0];
+      const receipt=delayed.ebayChecks.results[id];
+      const backup={...listing,...sale(price-900,'222222222222',title),date:listing.date,id:'222222222222'};
+      delayed.sales.cib.push(backup);
+      delayed.ebayChecks.results[backup.id]={state:'sold',price:backup.price};
+      receipt.aiNote='Checked original';
+      receipt.sellerCountry='Canada';
+      for(const change of [{date:'2024-02-10'},{conditionText:'New (Other)'},{title:title+' Tested'}]) {
+        delayed.directEbay.result.sales=[{...card,...change}];
+        const newer=current(delayed);
+        assert.equal(newer.verification.state,'changed',name+' '+state);
+        assert.equal(newer.verification.aiNote,undefined);
+        assert.ok(!newer.sellerCountry);
+        assert.equal(newer.odd,true);
+        assert.equal(result(delayed).b.basis,backup.price);
+        await scan();
+      }
+      delayed.directEbay.result.sales=[{...card,shipping:0}];
+      assert.equal(current(delayed).verification.state,state,'Only the delivery quote changed');
+      assert.equal(result(delayed).b.basis,price);
+      if(state==='multi-sold') {
+        delayed.directEbay.result.sales=[];
+        assert.equal(current(delayed).verification.state,'changed','No corroborating search card remains');
+        assert.equal(result(delayed).b.basis,backup.price);
+        delayed.ebayChecks.results[id]={state,price,unitsSold:2};
+        assert.equal(current(delayed).odd,true,'Pre-update multi-sale checks also require the direct card');
+        delayed.ebayChecks.results[id]=receipt;
+      }
+      delayed.directEbay.result.sales=[card];
+      assert.equal(current(delayed).verification.state,state,'Restoring the exact card restores the check');
+      assert.equal(hits,1,'Reuse the original response without reopening the tab');
+      delayed.directEbay=direct('offer');
+      assert.equal(current(delayed).odd,true);
+    }
+  }
   const visual = cur();
   visual.quickPricingEnabled = true;
   const photoSale = {...visual.sales.cib[0], directEbay:true, searchVerification:{state:'search'}};
@@ -113,6 +361,36 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     assert.equal(calls.length,count,'rerender does not retry again');
     assert.equal(game.ebayChecks.results[page.id].state,({consistent:'sold',unclear:'photo-unclear',mismatch:'mismatch'})[retryVerdict]);
   }
+  // Expiry should cancel the browser request and prevent the extra retry
+  // even when a transport ignores the abort and resolves later.
+  for (const late of ['failure','unclear','consistent']) {
+    const discarded=cur(product,[{...photoSale,date:recentDate,price:5500}]);
+    discarded.quickPricingEnabled=true;
+    const controller=new AbortController();
+    discarded.marketWindow={ebayController:controller,seconds:15,condition:discarded.condition};
+    const sent=Promise.withResolvers(), received=Promise.withResolvers();
+    let requests=0;
+    ctx.photoApi=async (route,options)=>{
+      requests++;
+      sent.resolve(options.signal);
+      return received.promise;
+    };
+    vm.runInContext('api=photoApi',ctx);
+    const task=invoke('runFloorTargetedEbay',discarded,()=>{},()=>false,{
+      targetedAvailable:async()=>true,checkTargeted:async()=>({...page,price:5500})
+    });
+    const active=await sent.promise;
+    assert.equal(active.aborted,false);
+    assert.equal(invoke('expireFloorMarket',discarded,discarded.marketWindow),true);
+    assert.ok(active.aborted);
+    if(late==='failure') received.reject(Error('aborted'));
+    else received.resolve({photo:late,observation:'PS4 case visible'});
+    await task;
+    assert.equal(requests,1,'No retry on an expired card');
+    assert.equal(discarded.targetedEbay.timedOut,true);
+    assert.equal(invoke('floorSales',discarded)[0].verification.state,'timeout');
+    assert.equal(result(discarded).b.basis,3000,'The late verdict never changes the fallback');
+  }
   // Reproduce the register's two possible outcomes using the actual sold title.
   const gt = {'product-name':'Gran Turismo 6 Anniversary Edition','console-name':'Playstation 3','cib-price':2250};
   const gtTitle = 'Gran Turismo 6 Anniversary Edition PlayStation 3 PS3 Racing Game';
@@ -174,9 +452,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     vm.runInContext('api=photoApi',ctx);
     const helper={targetedAvailable:async()=>true,checkTargeted:async url=>{
       const row=rows.find(r=>r.url===url), high=row===rows[0];
-      // Like New on the original is omitted by the current reader (see
-      // test-ebay-helper). The matching sold card supplied New (Other).
-      return {...verified(row.id,row.price,row.title,high&&mode==='ended'?'ended':'sold'),
+      return {...verified(row.id,row.price,row.title,high&&mode==='ended'?'ended':'sold'),conditionText:'Like New',
         photos:high && mode!=='gallery'?[]:page.photos};
     }};
     await invoke('runFloorTargetedEbay',game,()=>{},()=>false,helper);

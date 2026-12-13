@@ -32,6 +32,7 @@ function engine(request) {
     assert.equal(market.run('expireFloorMarket(floorCur,win)'),true);
     market.run("stale.result={state:'ready',sales:[]};renderFloorPricer()");
     assert.equal(market.run('win.controller.signal.aborted'),true);
+    assert.equal(market.run('win.ebayController.signal.aborted'),true,'Deadline also withdraws active and queued eBay reads');
     assert.equal(market.run('floorCur.directEbay.result.partial'),true);
     assert.equal(market.run('floorResult(floorCur).b.basis'),2500);
     assert.equal(market.run('floorResult(floorCur).r.price'),3000,'premium and rounding on verified sale');
@@ -39,9 +40,21 @@ function engine(request) {
     assert.doesNotMatch(market.element('#floorPricer').innerHTML,/data-floor-act="add" disabled/);
     market.run("amazonSet=false;retryFloorMarket(floorCur)");
     assert.equal(market.run('floorCur.marketWindow.seconds'),45);
+    assert.equal(market.run('floorCur.marketWindow.ebayController.signal.aborted'),false);
     assert.equal(market.run('expireFloorMarket(floorCur,win)'),false);
     assert.equal(market.run("floorCur.ebayChecks.results['123456789012'].state"),'sold');
     assert.equal(market.run("floorCur.condition='loose';expireFloorMarket(floorCur,floorCur.marketWindow)"),false);
+    market.run(`
+      const directRow={...sale,id:'123456789012',shipping:500,state:'sold',conditionText:'Pre-Owned',date:new Date().toISOString().slice(0,10)};
+      const comparison={condition:'cib',product,sales:{cib:[]},amazon:{found:false},ebayChecks:{results:{123456789012:{state:'sold',price:2500}}},
+        directEbay:{loading:true,result:{state:'ready',sales:[]},standard:{result:{state:'ready',sales:[directRow]}},
+          shortSearch:{sales:[directRow],pending:false}}};
+      const comparisonWin=floorMarketWindow(comparison);
+    `);
+    assert.equal(market.run('expireFloorMarket(comparison,comparisonWin)'),true);
+    assert.equal(market.run('comparison.directEbay.standard.result.sales[0].shipping'),500);
+    assert.equal(market.run('floorSales(comparison)[0].price'),3000,'A confirmed short-search row retains delivery after deadline');
+    assert.equal(market.run('floorSales(comparison)[0].verification.state'),'sold');
     console.log('PASS market deadline, stale responses, verified fallback, premiums and manual retry');
   }
   for (const [game, platform, unit] of [['Star Ocean First Departure','PSP','UMD'],['Mario Kart DS','Nintendo DS','Cartridge']]) {
@@ -283,6 +296,74 @@ function engine(request) {
   assert.equal(sealed.run('floorCur.cibComparison.ebayChecks.results.b.state'),'sold');
   assert.equal(sealed.run('floorCur.cibComparison.amazon'),null,'abandoned Amazon load cannot stick');
   console.log('PASS New CIB floor, final-price gating, cached checks and condition-switch cancellation');
+  for (const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Blue Dragon','Xbox 360'],['Xenogears','Playstation']]) {
+    for (const expire of [false,true]) {
+      const first=deferred(), retry=deferred(), e=engine(()=>{throw Error('No network');});
+      e.ctx.p={'product-name':name,'console-name':system,id:12,'cib-price':2600,'new-price':4900};
+      const requests=[];
+      e.ctx.ai=(route,{body})=>{
+        requests.push(body.condition);
+        assert.equal(route,'floor/ai-price');
+        return requests.length===1?first.promise:retry.promise;
+      };
+      e.run(`floorAiSet=true; amazonSet=false; api=ai;
+        let paints=0; renderFloorPricer=()=>paints++;
+        const title=p['product-name']+' '+p['console-name'];
+        floorCur={product:p,condition:'cib',quickPricingEnabled:true,typed:null,pick:null,amazon:{found:false},
+          sales:{new:[{title:title+' Sealed',price:3000}],cib:[{title:title+' Complete',price:5000}]}};
+      `);
+      const started=e.run('runFloorAi(floorCur)');
+      e.run("floorCur.condition='new';const win=floorMarketWindow(floorCur)");
+      assert.equal(e.run('floorResult(floorCur).b.cibWaiting'),true);
+      if(expire){
+        assert.equal(e.run('expireFloorMarket(floorCur,win)'),true,'CIB alone must release the deadline');
+        assert.equal(e.run('floorResult(floorCur).b.cibReview'),true);
+        assert.equal(e.run('floorResult(floorCur).r.price'),5000);
+        e.run('retryFloorMarket(floorCur)');
+        assert.equal(e.run('floorResult(floorCur).b.cibWaiting'),true);
+        first.resolve({excluded:[{index:0,reason:'stale',quote:name}]});await started;
+        assert.equal(e.run('paints'),1,'Late first reply cannot repaint the retry');
+        retry.resolve({excluded:[]});await tick();
+        assert.deepEqual(requests,['cib','cib']);
+        assert.equal(e.run('paints'),2);
+      }else{
+        first.resolve({excluded:[]});await started;
+        assert.equal(e.run('paints'),1,'Completing CIB must release the New card without another staff event');
+        assert.equal(e.run('expireFloorMarket(floorCur,win)'),false);
+        assert.deepEqual(requests,['cib']);
+      }
+      assert.equal(e.run('floorResult(floorCur).r.price'),5000);
+    }
+    for (const failed of ['search','items','both']) {
+      const e=engine(()=>{throw Error('No network');});
+      e.ctx.p={'product-name':name,'console-name':system,id:12,'cib-price':2600,'new-price':4900};
+      e.ctx.failed=failed;
+      e.run(`amazonSet=false; floorAiSet=false;
+        const newSearch={condition:'new',result:{state:'ready',sales:[]}};
+        const cibSearch={condition:'cib',result:{state:'ready',sales:[]}};
+        const confirmed={results:{123456789012:{state:'sold',price:5000}}};
+        const title=p['product-name']+' '+p['console-name'];
+        floorCur={product:p,condition:'new',quickPricingEnabled:true,typed:null,pick:null,amazon:{found:false},
+          sales:{new:[{title:title+' Sealed',price:3000}],cib:[{title:title+' Complete',price:5000,url:sale.url}]},
+          directEbay:newSearch,cibComparison:{
+            directEbay:failed==='items'?cibSearch:{condition:'cib',result:{state:'unknown',sales:[],issues:[{code:'service-error'}]}},
+            targetedEbay:failed==='search'?{}:{serviceError:true},ebayChecks:confirmed
+          }};
+        let searches=0,items=0;
+        runFloorEbaySearch=c=>{if(!c.directEbay){searches++;c.directEbay=cibSearch;}};
+        runFloorTargetedEbay=c=>{if(c.condition==='cib'&&!c.targetedEbay){items++;c.targetedEbay={};}};
+        renderFloorPricer();
+      `);
+      assert.match(e.element('#floorPricer').innerHTML,/Retry CIB check/);
+      e.run("onFloorPricerClick({target:{closest:s=>s==='[data-floor-act]'?{dataset:{floorAct:'retry-cib-ebay'}}:null}})");
+      assert.equal(e.run('searches'),failed==='items'?0:1);
+      assert.equal(e.run('items'),failed==='search'?0:1);
+      assert.equal(e.run('floorCur.directEbay===newSearch && floorCur.cibComparison.ebayChecks===confirmed'),true);
+      assert.equal(e.run('floorResult(floorCur).r.price'),5000);
+      assert.doesNotMatch(e.element('#floorPricer').innerHTML,/Retry CIB check/);
+    }
+  }
+  console.log('PASS a pending or failed CIB check releases New and can retry without clearing verified results');
   const switchLoad = engine();
   switchLoad.run(`tokenSet=true; amazonSet=true;
     loadFloorSales=()=>{}; loadFloorAmazon=()=>{}; closeFloorResults=()=>{};

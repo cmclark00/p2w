@@ -13,7 +13,7 @@ function ebayTarget(value) {
 const ebayUnknown = () => ({ state: 'unknown', source: 'browser-helper', checkedAt: Math.floor(Date.now() / 1000) });
 async function finishEbay(job, result) {
   if (job.done) return;
-  job.done = true; clearTimeout(job.timer); ebayJobs.delete(job.target.id);
+  job.done = true; clearTimeout(job.timer); clearTimeout(job.queueTimer); ebayJobs.delete(job.target.id);
   if (job.running) ebayRunning--;
   const valid = result?.id === job.target.id && ['sold', 'multi-sold', 'ended', 'offer','unknown'].includes(result.state)
     && typeof result.title === 'string' && result.title.length > 0 && result.title.length < 500
@@ -27,17 +27,51 @@ async function finishEbay(job, result) {
     ...(Array.isArray(result.photos) ? { photos: result.photos.filter(url => typeof url === 'string' && /^https:\/\/i\.ebayimg\.com\/images\/g\/[\w~-]{1,160}\/s-l\d{2,4}\.(?:jpe?g|png|webp)$/i.test(url)).slice(0,3),
       statusText: String(result.statusText || '').slice(0,300) } : {}),
     price: ['sold', 'multi-sold', 'unknown'].includes(result.state) ? result.price : null, source: 'browser-helper', checkedAt: Math.floor(Date.now() / 1000) } : ebayUnknown();
-  ebayCache.set(job.target.id, value);
+  // Never turn an eBay service page into evidence or cache it as a failed item.
+  if (!valid && result?.id === job.target.id && result.state === 'unknown' && result.reason === 'ebay-service-error')
+    value.reason = 'ebay-service-error';
+  else if (job.waiters.length && job.running) ebayCache.set(job.target.id, value);
   if (ebayCache.size > 500) ebayCache.delete(ebayCache.keys().next().value);
   for (const { respond } of job.waiters) respond(value);
   if (job.tabId != null) try { await chrome.tabs.remove(job.tabId); } catch (_) { /* already closed */ }
   pumpEbay();
 }
-async function readEbay(job) {
-  if (job.reading || job.done || job.tabId == null) return;
+// A tab can announce READY before Chrome rejects the initial send to
+// its still-loading document. Retain that signal for a single delivery
+// to the new reader. Never reload the page or retry a reader's verdict.
+async function readEbayTab(job, message, finish) {
+  if (job.done || job.tabId == null) return;
+  if (job.reading) { job.readyDuringRead = true; return; }
   job.reading = true;
-  try { await finishEbay(job, await chrome.tabs.sendMessage(job.tabId, { type: 'P2W_EBAY_READ', id: job.target.id })); }
-  catch (_) { job.reading = false; }
+  job.readyDuringRead = false;
+  let reply;
+  try { reply = await chrome.tabs.sendMessage(job.tabId, message); }
+  catch (_) { /* Reader may still be loading. The original timer stays active. */ }
+  job.reading = false;
+  if (job.done) return;
+  if (reply != null) return finish(job, reply);
+  if (job.readyDuringRead && !job.redelivered) {
+    job.redelivered = true;
+    return readEbayTab(job, message, finish);
+  }
+}
+function readEbay(job) {
+  return readEbayTab(job, { type: 'P2W_EBAY_READ', id: job.target.id }, finishEbay);
+}
+// Only a pricing tab can cancel its own nonce, never a tab ID or
+// arbitrary URL. The helper owns all temporary tabs and deduplicates
+// requests across callers. A cancelled read has no cacheable verdict.
+function cancelEbayWaiter(message, sender, jobs, finish) {
+  if (!pricingSender(sender) || message.protocol !== 2 || typeof message.nonce !== 'string'
+    || !/^[a-z0-9-]{20,60}$/i.test(message.nonce)) return;
+  for (const job of jobs.values()) {
+    const i = job.waiters.findIndex(w => w.owner === sender.tab.id && w.nonce === message.nonce);
+    if (i < 0) continue;
+    const [waiter] = job.waiters.splice(i, 1);
+    waiter.respond({state:'unknown', reason:'cancelled'});
+    if (!job.waiters.length) finish(job, null);
+    return;
+  }
 }
 function pumpEbay() {
   for (const job of ebayJobs.values()) {
@@ -53,18 +87,28 @@ function pumpEbay() {
   }
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type === 'P2W_EBAY_CANCEL') { cancelEbayWaiter(message, sender, ebayJobs, finishEbay); return false; }
   if (message?.type === 'P2W_EBAY_CAPABILITY' && pricingSender(sender)) { respond({ available: true, version: chrome.runtime.getManifest().version, protocol: 2, targeted: 1, search: 1, pagination: 1, location: 1, searchRetry: 1, recentSearch: 1 }); return false; }
   if (message?.type === 'P2W_EBAY_CHECK' && pricingSender(sender)) {
     // Reject stale pricing pages/bridges that still launch automatic all-sales sweeps.
     if (message.protocol !== 2 || !['manual', 'targeted'].includes(message.mode)) { respond(ebayUnknown()); return false; }
     const target = ebayTarget(message.url);
     if (!target) { respond(ebayUnknown()); return false; }
-    const cached = ebayCache.get(target.id);
-    if (cached && Date.now() / 1000 - cached.checkedAt < (cached.state === 'unknown' ? 60 : 86400)) { respond(cached); return false; }
     const existing = ebayJobs.get(target.id);
-    if (existing) { existing.waiters.push({ owner: sender.tab.id, respond }); return true; }
+    if (existing) { existing.waiters.push({ owner: sender.tab.id, nonce: message.nonce, respond }); return true; }
+    const cached = ebayCache.get(target.id);
+    // Multi-unit originals show a mutable price and count. Keep them only
+    // for the search cache window and let an explicit recheck refresh them.
+    let ttl = 86400;
+    if (cached?.state === 'unknown') ttl = message.mode === 'manual' ? 0 : 60;
+    if (cached?.state === 'multi-sold') ttl = message.mode === 'manual' ? 0 : 300;
+    if (cached && ttl && Date.now() / 1000 - cached.checkedAt < ttl) { respond(cached); return false; }
     if (ebayJobs.size >= 8) { respond(ebayUnknown()); return false; }
-    ebayJobs.set(target.id, { target, waiters: [{ owner: sender.tab.id, respond }], done: false });
+    const job = { target, waiters: [{ owner: sender.tab.id, nonce: message.nonce, respond }], done: false };
+    // Eight requests at two per wave can exceed the client's 28s
+    // deadline. Bound queue + active time, not just time in the tab.
+    job.queueTimer = setTimeout(() => finishEbay(job, null), 24000);
+    ebayJobs.set(target.id, job);
     pumpEbay(); return true;
   }
   if (message?.type === 'P2W_EBAY_READY' && sender.frameId === 0) {

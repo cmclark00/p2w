@@ -5,6 +5,8 @@ function readEbaySale(doc, id, href) {
   let url;
   try { url = new URL(href); } catch (_) { return unknown; }
   if (url.protocol !== 'https:' || !/^\d{9,15}$/.test(id) || !['www.ebay.com', 'ebay.com'].includes(url.hostname) || !new RegExp(`/itm/(?:[^/]+/)?${id}/?$`).test(url.pathname)) return unknown;
+  if (!doc.querySelector('#mainContent h1.x-item-title__mainTitle') && /\bsorry[.!: ]+something went wrong on our end\b.{0,200}please go back and try again\b/i.test((doc.body?.innerText || '').slice(0, 700).replace(/\s+/g, ' ')))
+    return { state: 'unknown', id, reason: 'ebay-service-error' };
   const visible = el => !!el && el.getClientRects().length > 0;
   const statuses = [...doc.querySelectorAll('.ux-layout-section__textual-display--statusMessage')].filter(visible).map(e => e.textContent.replace(/\s+/g, ' ').trim());
   // Explicit seller-ending evidence must not become a slow-seller archive fallback.
@@ -25,7 +27,10 @@ function readEbaySale(doc, id, href) {
   const primary = section?.querySelector('.x-price-primary');
   if (![main, heading].every(visible)) return unknown;
   const title = heading.textContent.replace(/\s+/g, ' ').trim();
-  const sold = statuses.some(t => /^This (?:listing|item) (?:was )?sold\b/i.test(t));
+  // "This item sold out" is an availability notice. Do not turn an
+  // asking price, relist or sale elsewhere into a confirmed transaction.
+  const sold = statuses.some(t => /^(?:This )?(?:item|listing) (?:was )?sold on (?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? )?(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* \d{1,2}(?:,? \d{4})? at \d{1,2}:\d{2} ?[AP]M\.?$/i.test(t)
+    || /^This (?:item|listing) (?:was )?sold[.!]?$/i.test(t));
   const ended = statuses.some(t => /^This (?:listing|item) (?:(?:was|has) )?ended\b/i.test(t));
   if (!title || sold && ended) return unknown;
   if (ended && !sold) return { state: 'ended', id, title, ...(confirmedUnsold ? { confirmedUnsold: true } : {}) };
@@ -58,10 +63,10 @@ function readEbaySale(doc, id, href) {
   }
   const unitsSold = counts.length === 1 && Number.isSafeInteger(counts[0]) && counts[0] > 0 ? counts[0] : null;
   const prices = [...primary.querySelectorAll('.x-price-primary__price')].filter(visible).map(e => e.textContent.trim());
-  if (prices.length !== 1 || !/^US\s*\$\s*[\d,]+(?:\.\d{2})?$/.test(prices[0])) return unknown;
+  if (prices.length !== 1 || !/^US\s*\$\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{2})?$/.test(prices[0])) return unknown;
   const price = Math.round(Number(prices[0].replace(/[^\d.]/g, '')) * 100);
   const conditionNode = main.querySelector('.x-item-condition-text');
-  const conditionText = visible(conditionNode) ? conditionNode.textContent.trim().match(/^(Brand New|New \(Other\)|New|Pre-Owned|Used|Open box|(?:(?:Certified|Excellent|Very Good|Good|Acceptable)\s*-\s*)?Refurbished|Seller refurbished|Manufacturer refurbished|For parts or not working)(?=\s|:|$)/i)?.[1] : null;
+  const conditionText = visible(conditionNode) ? (conditionNode.innerText || conditionNode.textContent).trim().match(/^(Brand New|New \(Other\)|New|Pre-Owned|Used|Open box|(?:(?:Certified|Excellent|Very Good|Good|Acceptable)\s*-\s*)?Refurbished|Seller refurbished|Manufacturer refurbished|For parts or not working|Like New|Very Good|Good|Acceptable)(?=\s|:|$)/i)?.[1] : null;
   const locations = [...main.querySelectorAll('.ux-labels-values--shipping .ux-textspans, .ux-labels-values--location .ux-textspans')]
     .filter(visible).map(el => el.textContent.trim().match(/^Located in\s*:\s*(.{2,120})$/i)?.[1]).filter(Boolean);
   const sellerCountry = locations.length === 1 ? locations[0] : null;
@@ -70,7 +75,7 @@ function readEbaySale(doc, id, href) {
   // Only keep unfamiliar status wording from the original status banner.
   // An availability message or a bare quantity is never a single-sale receipt.
   if (state === 'unknown' && (statuses.length !== 1 || !/\bsold\b/i.test(statuses[0])
-    || /\b(?:out|unsold|not|no|if|may|could|similar|previously|ended|offer|units?|items?|\d+\s+sold)\b/i.test(statuses[0]))) return unknown;
+    || /\b(?:out|unsold|not|no|if|may|could|similar|previously|elsewhere|another|relisted|ended|offer|units?|items?|\d+\s+sold)\b/i.test(statuses[0]))) return unknown;
   const photos = new Map();
   // Some originals put the gallery beside #mainContent, which holds
   // only the purchase summary. Never scan recommendation carousels.
@@ -101,7 +106,9 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const value = readEbaySale(document, message.id, location.href), key = JSON.stringify(value);
     if (key !== previous) { previous = key; stableSince = Date.now(); }
     const stableFor = Date.now() - stableSince;
-    if (value.state !== 'unknown' && Date.now() - started >= 2000 && stableFor >= (document.readyState === 'complete' ? 1000 : 2000)) {
+    if (value.reason === 'ebay-service-error' && stableFor >= 500) {
+      clearInterval(timer); respond(value);
+    } else if (value.state !== 'unknown' && Date.now() - started >= 2000 && stableFor >= (document.readyState === 'complete' ? 1000 : 2000)) {
       clearInterval(timer); respond(value);
     } else if (Date.now() - started > 9000) { clearInterval(timer); respond(value); }
   }, 500);

@@ -1959,11 +1959,11 @@ test('audit mismatches cannot drive eBay or Amazon baselines', () => {
 test('helper status reports installed versions and capability readiness without claiming absent means uninstalled', () => {
   assert.equal(invoke('floorHelperStatusInfo', null).text, 'Not connected');
   const capability = { available: true, protocol: 2, targeted: 1, search: 1, pagination: 1, location: 1, searchRetry: 1, recentSearch: 1 };
-  for (const version of ['1.1.17', '1.2.0', '2.0.0']) {
+  for (const version of ['1.1.18', '1.2.0', '2.0.0']) {
     const status = invoke('floorHelperStatusInfo', { ...capability, version });
     assert.equal(status.state, 'connected'); assert.equal(status.text, `Connected · v${version}`);
   }
-  for (const version of ['1.1.3', '1.1.4', '1.1.5', '1.1.6', '1.1.8', '1.1.9', '1.1.10', '1.1.11', '1.1.12', '1.1.13', '1.1.14', '1.1.15', '1.1.16', '1.0.99', undefined, '<script>']) {
+  for (const version of ['1.1.3', '1.1.4', '1.1.5', '1.1.6', '1.1.8', '1.1.9', '1.1.10', '1.1.11', '1.1.12', '1.1.13', '1.1.14', '1.1.15', '1.1.16', '1.1.17', '1.0.99', undefined, '<script>']) {
     const status = invoke('floorHelperStatusInfo', { ...capability, version });
     assert.equal(status.state, 'update'); assert.ok(status.text.includes('Update needed'));
     assert.ok(!status.text.includes('<script>'));
@@ -3810,7 +3810,12 @@ async function testAiListingReview() {
     item.targetedEbay = {running:true};
     item.ebayChecks = {results:{'123456789002':{state:'pending'}}};
     assert.equal(run('floorResult(aiItem).r'), null, 'the original sale check can still change the price');
-    item.ebayChecks.results['123456789002'] = {state:'multi-sold', soldCount:2};
+    // A quantity on the original item needs a matching sold-search card.
+    const directCard = { ...item.sales.cib[0], id:'123456789002', conditionText:'Excellent - Refurbished',
+      date:new Date().toISOString().slice(0,10), state:'sold', shipping:0 };
+    item.directEbay = {result:{state:'ready',sales:[directCard]}};
+    item.ebayChecks.results[directCard.id] = invoke('floorEbayResult', run('floorSales(aiItem)[0]'), item.product,
+      {...directCard, state:'multi-sold', unitsSold:2}, 'cib');
     item.targetedEbay.running = false;
     assert.equal(run('floorResult(aiItem).b.multiSoldReview'), true);
     assert.equal(run('floorResult(aiItem).r.price'), 7000, 'the matched $69.95 sale rounds to $70');
@@ -3819,6 +3824,7 @@ async function testAiListingReview() {
     await run('runFloorAi(aiItem)');
     assert.equal(run('floorResult(aiItem).b.aiUnavailable'), true);
     assert.equal(run('floorResult(aiItem).r.price'), 7000, 'a failed title check releases the rule-based price');
+    delete item.directEbay;
 
     for (const [platform, system, name, numbered] of [
       ['Playstation', 'PS1', 'Spyro: Year of the Dragon', 'Spyro 3: Year of the Dragon'],

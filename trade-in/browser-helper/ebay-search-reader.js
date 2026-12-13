@@ -1,34 +1,54 @@
 'use strict';
 // Read only the current sold-results list. Never follow recommendations or submit forms.
+// A delivery amount is a separate line, never a second asking price.
+// Accept only a complete USD charge or explicit free delivery. Leave ranges,
+// estimates and conflicting charges unknown instead of guessing at a total.
+function ebayDeliveryCents(line) {
+  const text = String(line || '').replace(/\s+/g,' ').trim();
+  if (/^free (?:delivery|shipping)$/i.test(text)) return 0;
+  const amount = text.match(/^\+\s*(?:US\s*)?\$\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{2})?) (?:delivery|shipping)$/i);
+  if (!amount) return null;
+  const cents = Math.round(Number(amount[1].replace(/,/g,'')) * 100);
+  return Number.isSafeInteger(cents) && cents < 100000000 ? cents : null;
+}
+function ebayDeliveryLine(lines) {
+  const delivery = lines.filter(line => /^(?:\+\s*(?:(?:[a-z]{1,3})?\s*\$|[\u00a3\u20ac])|free (?:delivery|shipping))/i.test(line));
+  return delivery.length === 1 ? delivery[0] : '';
+}
 function parseEbaySearchCard(card) {
   const id = String(card.url || '').match(/^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[^/?]+\/)?(\d{9,15})(?:[/?#]|$)/)?.[1];
   const date = String(card.sold || '').match(/^Sold\s+((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4})$/i)?.[1];
   const time = date && Date.parse(date + ' 12:00:00 GMT');
-  const price = String(card.price || '').match(/^(?:US\s*)?\$([\d,]+(?:\.\d{2})?)$/);
+  const price = String(card.price || '').match(/^(?:US\s*)?\$\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{2})?)$/);
+  // Date.parse silently rolls impossible dates over into a different month.
+  if (time && new Date(time).getUTCDate() !== Number(date.match(/\d+/)[0])) return null;
   if (!id || !time || !card.positive || !price || !card.title || card.title.length > 450) return null;
   const cents = Math.round(Number(price[1].replace(/,/g, '')) * 100);
   if (!Number.isSafeInteger(cents) || cents <= 0 || cents >= 100000000) return null;
   const offer = card.struck || /best offer accepted|accepted (?:best )?offer/i.test(card.details || '');
-  const delivery = String(card.shipping || '');
-  const shipping = /^Free (?:delivery|shipping)$/i.test(delivery) ? 0
-    : /^\+\$[\d,.]+ (?:delivery|shipping)$/i.test(delivery) ? Math.round(Number(delivery.match(/[\d,.]+/)[0].replace(/,/g, '')) * 100) : null;
+  const shipping = ebayDeliveryCents(card.shipping);
   const sellerCountry = String(card.location || '').match(/^Located in\s*:?\s+([\p{L} .,'’()&-]{2,80})$/iu)?.[1]?.trim() || null;
   return { id, url: `https://www.ebay.com/itm/${id}`, title: card.title, price: cents,
     date: new Date(time).toISOString().slice(0, 10), conditionText: String(card.condition || '').slice(0, 100),
     state: offer ? 'offer' : 'sold', shipping, sellerCountry,
     locationSource: sellerCountry ? 'ebay-located-in' : null, source: 'ebay-search' };
 }
+function ebaySearchErrorPage(doc) {
+  return !doc.querySelector('#srp-results-heading') && /\bsorry[.!: ]+something went wrong on our end\b.{0,200}please go back and try again\b/i.test((doc.body?.innerText || '').slice(0, 700).replace(/\s+/g, ' '));
+}
 function readEbaySearch(doc, href, query, page = 1, order = 'price') {
   const unknown = { state: 'unknown', reason: 'The page did not match the requested eBay sold search, sorting or page number.', sales: [] };
   let u;
   try { u = new URL(href); } catch (_) { return unknown; }
-  if (u.protocol !== 'https:' || !['www.ebay.com', 'ebay.com'].includes(u.hostname) || u.pathname !== '/sch/i.html'
+  if (u.protocol !== 'https:' || u.port || u.username || u.password || !['www.ebay.com', 'ebay.com'].includes(u.hostname) || u.pathname !== '/sch/i.html'
     || u.searchParams.get('LH_Sold') !== '1' || u.searchParams.get('LH_Complete') !== '1'
-    || !['price', 'recent'].includes(order) || u.searchParams.get('_nkw') !== query
+    || !['price', 'recent'].includes(order) || u.searchParams.getAll('_nkw').length !== 1 || u.searchParams.get('_nkw') !== query
     || u.searchParams.get('_sop') !== (order === 'recent' ? '13' : '16') || Number(u.searchParams.get('_pgn') || 1) !== page) return unknown;
   const visible = el => !!el && el.getClientRects().length > 0 && !el.closest('[aria-hidden="true"], .s-clipped');
   const text = el => visible(el) ? el.textContent.replace(/\s+/g, ' ').trim() : '';
   const headingEl = doc.querySelector('#srp-results-heading');
+  if (ebaySearchErrorPage(doc))
+    return { ...unknown, serviceError: true, reason: 'eBay returned its temporary error page. Sold results unavailable.' };
   // eBay can expose its result count as an accessibility-only heading.
   const heading = headingEl && !headingEl.closest('[aria-hidden="true"]')
     ? headingEl.textContent.replace(/\s+/g, ' ').trim() : '';
@@ -46,14 +66,14 @@ function readEbaySearch(doc, href, query, page = 1, order = 'price') {
     const p = prices.length === 1 ? prices[0] : null;
     const lines = [...card.querySelectorAll('.s-card__attribute-row')].map(text);
     const condition = [...card.querySelectorAll('.s-card__subtitle')].map(text)
-      .find(t => /^(?:Pre-Owned|Used|New \(Other\)|Brand New|New|Open box|For parts or not working|.+refurbished)$/i.test(t));
+      .find(t => /^(?:Pre-Owned|Used|New \(Other\)|Brand New|New|Open box|For parts or not working|Like New|Very Good|Good|Acceptable|.+refurbished)$/i.test(t));
     const itemLink = titleEl?.closest('a') || card.querySelector('a.s-card__link[href*="/itm/"]');
     let row = parseEbaySearchCard({ title: text(titleEl), url: itemLink?.href,
       sold: text(status), positive: !!status, price: text(p),
       struck: !!p && [p, ...p.querySelectorAll('*')].some(el => visible(el) &&
         (el.matches('s, del, .strikethrough') || doc.defaultView.getComputedStyle(el).textDecorationLine.includes('line-through'))),
       condition, details: lines.join(' '), location: lines.find(t => /^Located in\b/i.test(t)),
-      shipping: lines.find(t => /^(?:\+\$|Free (?:delivery|shipping))/i.test(t)) });
+      shipping: ebayDeliveryLine(lines) });
     if (!row) row = readEbayRenderedSoldCard(card, doc);
     if (row) sales.push(row); else skipped++;
   }
@@ -70,7 +90,7 @@ function readEbaySearch(doc, href, query, page = 1, order = 'price') {
 function readEbayRenderedSoldCard(card, doc) {
   const lines = (card.innerText || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
   const sold = lines.filter(s => /^sold\s+[a-z]{3}\s+\d{1,2},\s+\d{4}$/i.test(s));
-  const amounts = lines.filter(s => /\$\s*\d/.test(s) && !/^(?:\+\$[\d,.]+ (?:delivery|shipping)|\$\d+ off\b)/i.test(s));
+  const amounts = lines.filter(s => /\$\s*\d/.test(s) && ebayDeliveryCents(s) == null && !/^\$\d+ off\b/i.test(s));
   if (sold.length !== 1 || amounts.length !== 1) return null;
   const links = [...card.querySelectorAll('a[href*="/itm/"]')].filter(a => a.getClientRects().length);
   const itemId = a => a.href.match(/^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[^/?]+\/)?(\d{9,15})(?:[/?#]|$)/)?.[1];
@@ -91,13 +111,24 @@ function readEbayRenderedSoldCard(card, doc) {
     return false;
   });
   return parseEbaySearchCard({title, url: links[0].href, sold: sold[0], positive: true, price: amounts[0], struck,
-    details: lines.join(' '), shipping: lines.find(t => /^(?:\+\$|Free (?:delivery|shipping))/i.test(t)),
+    details: lines.join(' '), shipping: ebayDeliveryLine(lines),
     location: lines.find(t => /^Located in\b/i.test(t)),
-    condition: lines.find(t => /^(?:Pre-Owned|Used|New \(Other\)|Brand New|New|Open box|For parts or not working|.*refurbished)$/i.test(t))});
+    condition: lines.find(t => /^(?:Pre-Owned|Used|New \(Other\)|Brand New|New|Open box|For parts or not working|Like New|Very Good|Good|Acceptable|.*refurbished)$/i.test(t))});
 }
 if (typeof chrome !== 'undefined') {
   chrome.runtime.onMessage.addListener((message, sender, respond) => {
-    if (message?.type !== 'P2W_EBAY_SEARCH_READ' || sender.id !== chrome.runtime.id || typeof message.query !== 'string') return false;
+    if (sender.id !== chrome.runtime.id || typeof message?.query !== 'string') return false;
+    if (message.type === 'P2W_EBAY_SEARCH_STATUS') {
+      // The worker owns this tab but a redirect dropped a filter. Only
+      // return the error flag. Never read results or send page text.
+      const u = new URL(location.href);
+      const terms = u.searchParams.getAll('_nkw');
+      if (u.protocol === 'https:' && !u.port && !u.username && !u.password && ['www.ebay.com','ebay.com'].includes(u.hostname)
+        && u.pathname === '/sch/i.html' && terms.length <= 1 && (terms[0] || '') === message.query)
+        respond({ serviceError:ebaySearchErrorPage(document) });
+      return false;
+    }
+    if (message.type !== 'P2W_EBAY_SEARCH_READ') return false;
     const started = Date.now();
     let last = '', changedAt = started;
     const timer = setInterval(() => {
@@ -107,7 +138,7 @@ if (typeof chrome !== 'undefined') {
       const count = document.querySelector('#srp-results-heading')?.textContent.trim().match(/^([\d,]+)\+? results? for\b/i);
       const expected = count ? Math.min(120, Number(count[1].replace(/,/g, '')) - ((message.page ?? 1) - 1) * 120) : 0;
       const fullPage = expected > 0 && value.sales.length >= expected;
-      if (now - started >= 12000 || value.state === 'ready' && (document.readyState === 'complete' || fullPage) && now - started >= 2000 && now - changedAt >= 1000) {
+      if (now - started >= 12000 || value.serviceError && now - changedAt >= 500 || value.state === 'ready' && (document.readyState === 'complete' || fullPage) && now - started >= 2000 && now - changedAt >= 1000) {
         clearInterval(timer); respond(value);
       }
     }, 500);

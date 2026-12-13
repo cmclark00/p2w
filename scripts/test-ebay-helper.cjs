@@ -29,6 +29,31 @@ function parse(options, url = 'https://www.ebay.com/itm/404870222598') {
   return vm.runInContext('readEbaySale(doc, "404870222598", href)', reader);
 }
 assert.equal(parse().state, 'sold'); assert.equal(parse().price, 1800);
+assert.equal(parse({price:'US $1,234.99'}).price,123499);
+assert.equal(parse({price:'US $35,00'}).state,'unknown');
+
+for(const status of ['This item sold out.', 'This listing sold on another site.', 'This listing was sold previously and relisted.']) {
+  const value=parse({status});
+  assert.equal(value.state,'unknown',status);
+  assert.equal(value.statusText,undefined,'No other-market sale may be elevated by AI');
+}
+assert.equal(parse({status:'This item was sold.'}).state,'sold');
+assert.equal(parse({status:'This listing sold on Monday, September 14, 2026 at 2:48 AM.'}).state,'sold');
+assert.equal(parse({status:'This item sold out.',quantity:'Out of Stock 3 sold'}).state,'multi-sold');
+const shortStatus='Item sold on Fri, Nov 20 at 3:06 PM.';
+assert.equal(parse({status: shortStatus,price:'US $73.00',condition:'Very Good\nVery Good'}).state,'sold');
+assert.equal(parse({status: shortStatus,condition:'Like New\nLike New'}).conditionText,'Like New');
+assert.equal(parse({status: shortStatus,condition:'Brand New\nBrand New'}).conditionText,'Brand New');
+assert.equal(parse({status:shortStatus,offer:true}).state,'offer');
+assert.equal(parse({status:shortStatus,strike:true}).state,'offer');
+for(const fields of [{conflict:true},{hiddenPrice:true},{summary:true},{hiddenSold:true},{status:'Item sold on another site'}])
+  assert.equal(parse({status:shortStatus,...fields}).state,'unknown');
+reader.doc={...fixture({summary:true}),body:{innerText:'SORRY\nSomething went wrong on our end\n0.ref.123\nPlease go back and try again.'}};
+const servicePage=vm.runInContext('readEbaySale(doc, "404870222598", href)',reader);
+assert.equal(servicePage.state,'unknown');
+assert.equal(servicePage.reason,'ebay-service-error');
+reader.doc.body.innerText='SORRY!\nSomething went\nwrong on our end\n0.ref.123\nPlease go back and\ntry again.';
+assert.equal(vm.runInContext('readEbaySale(doc, "404870222598", href)',reader).reason,'ebay-service-error');
 reader.doc = fixture({status:'Sold on October 19.'});
 reader.href = 'https://www.ebay.com/itm/404870222598';
 const gallery = reader.doc.querySelector('#mainContent');
@@ -149,7 +174,7 @@ const background = vm.createContext({ URL, Date, Map,
   chrome: { runtime: { getManifest: () => manifest, onMessage: { addListener(h) { handler = h; } } }, tabs: {
     create: async args => { created.push(args); return { id: nextId++ }; },
     remove: async id => { removed.push(id); },
-    sendMessage: (id, message) => new Promise(resolve => pending.push({ id, message, resolve })),
+    sendMessage: (id, message) => new Promise((resolve,reject) => pending.push({ id, message, resolve, reject })),
     onRemoved: { addListener(h) { removedHandler = h; } },
   } } });
 vm.runInContext(fs.readFileSync(root + 'ebay-background.js', 'utf8'), background);
@@ -193,9 +218,66 @@ const result = (job, extra = {}) => ({ id: job.message.id, title: 'Example Game 
   const multiValue = await multiCheck;
   assert.equal(multiValue.state, 'multi-sold'); assert.equal(multiValue.unitsSold, 3); assert.equal(multiValue.price, 9988);
   await flush();
+  // A multi-unit item can change while the browser worker is still alive.
+  const targetedMulti = () => send({ type:'P2W_EBAY_CHECK', url:url('404870222604'), protocol:2, mode:'targeted' });
+  const priorTabs = created.length;
+  assert.equal((await targetedMulti()).price,9988);
+  assert.equal(created.length,priorTabs,'Fresh checks stay shared');
+  const rechecked = check('404870222604'), sameRead = targetedMulti(); await flush();
+  assert.equal(created.length,priorTabs+1,'An explicit recheck reads the current multi-unit listing once');
+  pending.at(-1).resolve(result(pending.at(-1), { state:'multi-sold', unitsSold:4, price:7999 }));
+  assert.equal((await rechecked).price,7999);
+  assert.equal((await sameRead).unitsSold,4,'Simultaneous automation joins the new read');
+  await flush();
+  vm.runInContext("ebayCache.get('404870222604').checkedAt -= 301",background);
+  const newCard = targetedMulti(); await flush();
+  assert.equal(created.length,priorTabs+2,'A multi-unit read expires with the sold-search window');
+  pending.at(-1).resolve(result(pending.at(-1), { state:'multi-sold', unitsSold:5, price:7499 }));
+  assert.equal((await newCard).price,7499); await flush();
+  assert.equal((await targetedMulti()).unitsSold,5);
+  vm.runInContext("ebayCache.get('404870222600').checkedAt -= 301",background);
+  assert.equal((await check('404870222600')).state,'sold','Single-sale cache unaffected');
+  assert.equal(created.length,priorTabs+2);
   const badMulti = check('404870222605'); await flush();
   pending.at(-1).resolve(result(pending.at(-1), { state: 'multi-sold', unitsSold: 0 }));
   assert.equal((await badMulti).state, 'unknown'); await flush();
+  const outage = check('404870222606'); await flush();
+  pending.at(-1).resolve({id:'404870222606',state:'unknown',reason:'ebay-service-error'});
+  assert.equal((await outage).reason,'ebay-service-error'); await flush();
+  const beforeRetry=created.length;
+  const recovered=check('404870222606'); await flush();
+  assert.equal(created.length,beforeRetry+1,'Service errors must not poison the retry cache');
+  pending.at(-1).resolve(result(pending.at(-1)));
+  assert.equal((await recovered).state,'sold'); await flush();
+  const beforeManual = created.length;
+  const automatic = () => send({ type:'P2W_EBAY_CHECK', url:url('404870222601'), protocol:2, mode:'targeted' });
+  assert.equal((await automatic()).state,'unknown');
+  assert.equal(created.length,beforeManual,'A timeout still throttles background checks');
+  const retry = check('404870222601'), repeat = check('404870222601'); await flush();
+  assert.equal(created.length,beforeManual + 1,'Manual retry after a timeout opens one fresh listing');
+  pending.at(-1).resolve(result(pending.at(-1)));
+  assert.equal((await retry).state,'sold'); assert.equal((await repeat).state,'sold'); await flush();
+  assert.equal((await automatic()).state,'sold');
+  assert.equal(created.length,beforeManual + 1,'A successful retry replaces the unknown state');
+  const racing = check('404870222608'); await flush();
+  const firstSend = pending.at(-1), beforeSend = pending.length, tabsBeforeReady = created.length;
+  const signal = { type:'P2W_EBAY_READY' };
+  const fromItem = {frameId:0,tab:{id:firstSend.id},url:created.at(-1).url};
+  handler(signal,fromItem,()=>{}); handler(signal,fromItem,()=>{});
+  assert.equal(pending.length,beforeSend,'No concurrent item reads');
+  firstSend.reject(Error('Previous document had no receiver')); await flush();
+  assert.equal(pending.length,beforeSend+1,'READY during a rejected send must not be lost');
+  assert.equal(pending.at(-1).id,firstSend.id);
+  assert.equal(created.length,tabsBeforeReady,'No new page load');
+  pending.at(-1).resolve(result(pending.at(-1)));
+  assert.equal((await racing).state,'sold'); await flush();
+  assert.equal(watchdogs.size,0);
+  const disposed=check('404870222609'); await flush();
+  const abandonedSend=pending.at(-1), countAtClose=pending.length;
+  handler(signal,{...fromItem,tab:{id:abandonedSend.id},url:created.at(-1).url},()=>{});
+  removedHandler(abandonedSend.id); abandonedSend.reject(Error('Tab closed')); await flush();
+  assert.equal((await disposed).state,'unknown');
+  assert.equal(pending.length,countAtClose,'Late readiness cannot revive a closed job');
   const listeners = new Set();
   const pageWindow = { addEventListener: (_, fn) => listeners.add(fn), removeEventListener: (_, fn) => listeners.delete(fn),
     postMessage: data => queueMicrotask(() => { for (const fn of [...listeners]) fn({ source: pageWindow, origin: 'https://play2wingames.com', data }); }) };
@@ -203,6 +285,55 @@ const result = (job, extra = {}) => ({ id: job.message.id, title: 'Example Game 
     setTimeout, clearTimeout, chrome: { runtime: { sendMessage: message => send(message) } } });
   vm.runInContext(fs.readFileSync(root + 'bridge.js', 'utf8'), bridge);
   vm.runInContext(fs.readFileSync('trade-in/stock-helper-client.js', 'utf8'), bridge);
+  const bridgeOutage = pageWindow.P2WEbayHelper.checkTargeted(url('404870222607'));
+  await flush();
+  pending.at(-1).resolve({id:'404870222607',state:'unknown',reason:'ebay-service-error'});
+  assert.equal((await bridgeOutage).reason,'ebay-service-error','Item worker errors must reach the app without being reclassified as a disconnected helper');
+  await flush();
+  // Deadline/replacement withdraws the scan only. Another caller for
+  // the same item keeps its tab and a cancelled result cannot poison cache.
+  const buyer = pageWindow.P2WEbayHelper;
+  const early = new AbortController();
+  early.abort();
+  const beforeAbort=created.length;
+  assert.equal((await buyer.checkTargeted(url('404870222710'),early.signal)).reason,'cancelled');
+  assert.equal(created.length,beforeAbort);
+  const cancelOne = new AbortController();
+  const gone = buyer.checkTargeted(url('404870222711'),cancelOne.signal);
+  const kept = buyer.checkTargeted(url('404870222711'));
+  await flush();
+  assert.equal(created.length,beforeAbort+1);
+  const sharedRead = pending.at(-1);
+  cancelOne.abort(); await flush();
+  assert.equal((await gone).reason,'cancelled');
+  assert.ok(!removed.includes(sharedRead.id));
+  sharedRead.resolve(result(sharedRead));
+  assert.equal((await kept).state,'sold');
+  const cancelLast = new AbortController();
+  const stale = buyer.checkTargeted(url('404870222712'),cancelLast.signal);
+  await flush(); const staleRead=pending.at(-1);
+  const nonce=vm.runInContext('ebayJobs.get("404870222712").waiters[0].nonce',background);
+  await send({type:'P2W_EBAY_CANCEL',nonce,protocol:2},{...sender,tab:{id:222}});
+  assert.ok(!removed.includes(staleRead.id),'Another pricing tab cannot cancel the owner');
+  cancelLast.abort(); await flush();
+  assert.equal((await stale).reason,'cancelled');
+  assert.ok(removed.includes(staleRead.id));
+  staleRead.resolve(result(staleRead)); await flush();
+  const again=buyer.checkTargeted(url('404870222712'));
+  await flush();
+  assert.notEqual(pending.at(-1).id,staleRead.id);
+  pending.at(-1).resolve(result(pending.at(-1)));
+  assert.equal((await again).state,'sold');
+  await flush();
+  const wave = [721,722,723].map(i=>check('404870222'+i));
+  await flush();
+  const beforeQueueTimeout=created.length;
+  vm.runInContext('ebayJobs.get("404870222723").queueTimer()',background);
+  assert.equal((await wave[2]).state,'unknown');
+  for (const read of pending.slice(-2)) read.resolve(result(read));
+  await Promise.all(wave); await flush();
+  assert.equal(created.length,beforeQueueTimeout,'Expired waiting listing never opens');
+  assert.equal(watchdogs.size,0);
   const tabsBeforeStatus = created.length;
   assert.equal((await pageWindow.P2WEbayHelper.status()).version, manifest.version);
   assert.equal(created.length, tabsBeforeStatus, 'Version status ping never opens listing tabs');
