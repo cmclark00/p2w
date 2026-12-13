@@ -63,6 +63,7 @@ window.P2WSkylanders = (() => {
       current = null;
       if (!old) return;
       clearTimeout(old.watch);
+      clearTimeout(old.readyTimer);
       clearInterval(old.health);
       clearTimeout(old.debounce);
       for (const tag of old.tags.values()) clearTimeout(tag.timer);
@@ -188,9 +189,10 @@ window.P2WSkylanders = (() => {
         const data = event.data;
         if (data.byteLength >= 3 && data.getUint8(0) === 0x52) {
           showModel(session, new Uint8Array(data.buffer, data.byteOffset, data.byteLength));
+          if (session.xbox) activate();
           return;
         }
-        if (data.byteLength < 5) return;
+        if (data.byteLength < 5 || (session.xbox && !session.active)) return;
         if (data.getUint8(0) === 0x53) {
           session.lastReport = Date.now();
           const mask = data.getUint32(1, true) & 0x55555555;
@@ -231,9 +233,18 @@ window.P2WSkylanders = (() => {
         disconnect();
         status('warn', 'Signal lost', 'Reconnect the portal', 'No recent status reports. Test the figure again after reconnecting.');
       }, 1000);
-      send(0x52).catch(() => {}).then(() => {
-        if (current === session) send(0x41, 1).catch(() => {});
-      });
+      function activate() {
+        if (current !== session || session.active) return;
+        clearTimeout(session.readyTimer);
+        session.active = true;
+        send(0x41, 1).catch(() => {});
+      }
+      // An immediate Activate can swallow the Xbox 360 Ready reply. Wait for
+      // the model, but still start reading if this revision never sends it.
+      if (session.xbox) {
+        session.readyTimer = setTimeout(activate, 650);
+        send(0x52);
+      } else send(0x52).catch(() => {}).then(activate);
     }
 
     function usbError(session) {
