@@ -500,6 +500,11 @@ updater so it fetches the new JavaScript dependency.
 
 The site's **only server-side code**. Everything else is static.
 
+- **Interactive full research** has no total time cutoff. Each real marketplace
+  request renews a 60-second inactivity watchdog. A stall gets one automatic
+  retry with completed evidence preserved. If eBay stalls again, the guide
+  alone cannot set the shelf price. Keep the short shared-cache lookup and
+  per-request time limits separate from the $15 quick-pricing threshold.
 - **Floor pricing → Price history** (website, manager read access).
   Authenticated floor scans save the first usable recommendation and subsequent
   basis/price changes automatically. A typed price is captured on Add. Estimates,

@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
 const source = fs.readFileSync('trade-in/app.js', 'utf8').replace(/\binit\(\);\s*$/, '');
-const ctx = vm.createContext({ console, Date, setTimeout, clearTimeout,
+const ctx = vm.createContext({ console, Date, setTimeout, clearTimeout, AbortSignal,
   localStorage: { getItem: () => null, setItem() {} }, document: { querySelector: () => ({ addEventListener() {} }), addEventListener() {} } });
 const run = js => vm.runInContext(js, ctx);
 run(source);
@@ -10,7 +10,11 @@ const product = { id: '1', 'product-name': 'Lollipop Chainsaw', 'console-name': 
 const current = () => ({ product, gamestopUrl: 'https://www.gamestop.com/products/game/930799.html', condition: 'cib', sales: { cib: [{ title: 'Lollipop Chainsaw PS3 complete', price: 6000 }] } });
 (async () => {
   let resolve;
-  ctx.request = () => new Promise(r => { resolve = r; }); run('api = request');
+  ctx.request = (route, options) => new Promise(r => {
+    assert.equal(route, 'gamestop/stock');
+    assert.ok(options.signal instanceof AbortSignal);
+    resolve = r;
+  }); run('api = request');
   ctx.cur = current(); run('floorCur = cur');
   const pending = run('loadFloorGameStopStock(cur)');
   assert.equal(ctx.cur.gamestopStock.state, 'loading');
@@ -19,6 +23,7 @@ const current = () => ({ product, gamestopUrl: 'https://www.gamestop.com/product
   run('floorCur = null'); resolve({ state: 'out', title: 'Lollipop Chainsaw - PlayStation 3' }); await pending;
   assert.equal(run('stockRenders'), 0, 'Stale item cannot rerender a different game');
   assert.match(run('floorGameStopStock(cur)'), /Out of stock online/);
+  run('floorCur = cur');
   for (const result of [{ state: 'in', title: 'Another Game PS3' }, { state: 'in', title: 'Lollipop Chainsaw Xbox 360' },
     { state: 'in', title: 'Lollipop Chainsaw PS3 ITALIAN - FIRST PRINT' }]) {
     ctx.result = result; run('api = async () => result'); await run('loadFloorGameStopStock(cur)');

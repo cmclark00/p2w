@@ -367,7 +367,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     const discarded=cur(product,[{...photoSale,date:recentDate,price:5500}]);
     discarded.quickPricingEnabled=true;
     const controller=new AbortController();
-    discarded.marketWindow={ebayController:controller,seconds:15,condition:discarded.condition};
+    discarded.marketWindow={ebayController:controller,retry:true,condition:discarded.condition};
     const sent=Promise.withResolvers(), received=Promise.withResolvers();
     let requests=0;
     ctx.photoApi=async (route,options)=>{
@@ -389,7 +389,8 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     assert.equal(requests,1,'No retry on an expired card');
     assert.equal(discarded.targetedEbay.timedOut,true);
     assert.equal(invoke('floorSales',discarded)[0].verification.state,'timeout');
-    assert.equal(result(discarded).b.basis,3000,'The late verdict never changes the fallback');
+    assert.equal(result(discarded).r,null,'Late verdict cannot turn a stalled scan into a shelf price');
+    assert.match(result(discarded).b.need,/reference only/);
   }
   // Reproduce the register's two possible outcomes using the actual sold title.
   const gt = {'product-name':'Gran Turismo 6 Anniversary Edition','console-name':'Playstation 3','cib-price':2250};
@@ -403,6 +404,64 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   const forza = {'product-name':'Forza Motorsport 4','console-name':'Xbox 360'};
   assert.equal(matches('Forza Motorsport 4 Xbox 360 Racing Game',forza),null);
   assert.ok(matches('Forza Motorsport 4 Limited Edition Xbox 360 Racing Game',forza));
+  // Simulate a 22s helper read followed by two 21s photo attempts.
+  // No real sleeps, and a wrong edition still fails the same checks.
+  for (const [p,title,other] of [
+    [gt,gtTitle,'Gran Turismo 6 PS3 Racing Game'],
+    [{...forza,'cib-price':2250},'Forza Motorsport 4 Xbox 360 Racing Game','Forza Motorsport 4 Limited Edition Xbox 360 Racing Game']
+  ]) {
+    let now=0;
+    const timers=new Set();
+    ctx.setTimeout=(fn,ms)=> {
+      if(ms<1000) return setTimeout(fn,ms);
+      const job={at:now+ms,fn}; timers.add(job); return job;
+    };
+    ctx.clearTimeout=t=>timers.delete(t);
+    const advance=ms=>{
+      now+=ms;
+      for(const t of [...timers]) if(t.at<=now){timers.delete(t);t.fn();}
+    };
+    const game=cur(p,[]);
+    const id='318756451646';
+    game.directEbay={condition:'cib',result:{state:'ready',sales:[title,other].map((name,i)=>({
+      ...sale(i?6500:5988,String(Number(id)+i),name),id:String(Number(id)+i),state:'sold',
+      date:recentDate,shipping:0,conditionText:'New (Other)'
+    }))}};
+    game.quickPricingEnabled=true;
+    ctx.AbortController=AbortController;
+    ctx.timedScan=game;
+    const win=vm.runInContext('floorCur=timedScan;floorMarketWindow(floorCur)',ctx);
+    const calls=[];
+    ctx.photoApi=async(route,{body})=>{
+      calls.push(body.retryPhoto);
+      advance(21000);
+      if(!body.retryPhoto) throw Error('temporary');
+      return {photo:'consistent',photosRead:true,observation:'Matching case, game and ESRB rating'};
+    };
+    vm.runInContext('api=photoApi',ctx);
+    try {
+      await invoke('runFloorTargetedEbay',game,()=>{},()=>false,{
+        targetedAvailable:async()=>true,checkTargeted:async url=>{
+          assert.ok(url.endsWith(id),'wrong version must stay excluded');
+          advance(16000);
+          assert.equal(win.ebayController.signal.aborted,false);
+          assert.ok(result(game).b.waiting || result(game).b.ebayChecking);
+          advance(6000);
+          return {...verified(id,5988,title),conditionText:'Like New',photos:page.photos};
+        }
+      });
+      assert.deepEqual(calls,[false,true]);
+      assert.equal(now,64000);
+      assert.equal(win.ebayController.signal.aborted,false);
+      assert.equal(result(game).b.basis,5988);
+      assert.equal(result(game).r.price,6000);
+    } finally {
+      invoke('releaseFloorCard');
+      ctx.setTimeout=realTimer;ctx.clearTimeout=clearTimeout;
+    }
+    assert.equal(timers.size,0);
+  }
+  console.log('PASS 64s of continuing research on GT6 and Forza, correct editions only, $59.88 to $60');
   for (const retry of ['consistent','unclear']) {
     const game=cur(gt,[sale(5988,'318756451646',gtTitle),sale(1500,'407413124036','Gran Turismo 6 Anniversary Edition Sony PlayStation 3, 2013')]
       .map(s=>({...s,date:recentDate})));

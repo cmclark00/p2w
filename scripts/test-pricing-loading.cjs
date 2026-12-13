@@ -27,7 +27,7 @@ function engine(request) {
         ebayChecks:{results:{'123456789012':{state:'sold',price:2500},'123456789013':{state:'pending'}}}};
       const win=floorMarketWindow(floorCur), stale=floorCur.directEbay;
       renderFloorPricer();`);
-    assert.equal(market.run('win.seconds'),15);
+    assert.equal(market.run('win.retry'),false);
     assert.equal(market.run('floorResult(floorCur).b.waiting'),true);
     assert.equal(market.run('expireFloorMarket(floorCur,win)'),true);
     market.run("stale.result={state:'ready',sales:[]};renderFloorPricer()");
@@ -39,7 +39,7 @@ function engine(request) {
     assert.match(market.element('#floorPricer').innerHTML,/Retry unfinished checks/);
     assert.doesNotMatch(market.element('#floorPricer').innerHTML,/data-floor-act="add" disabled/);
     market.run("amazonSet=false;retryFloorMarket(floorCur)");
-    assert.equal(market.run('floorCur.marketWindow.seconds'),45);
+    assert.equal(market.run('floorCur.marketWindow.retry'),true);
     assert.equal(market.run('floorCur.marketWindow.ebayController.signal.aborted'),false);
     assert.equal(market.run('expireFloorMarket(floorCur,win)'),false);
     assert.equal(market.run("floorCur.ebayChecks.results['123456789012'].state"),'sold');
@@ -56,6 +56,28 @@ function engine(request) {
     assert.equal(market.run('floorSales(comparison)[0].price'),3000,'A confirmed short-search row retains delivery after deadline');
     assert.equal(market.run('floorSales(comparison)[0].verification.state'),'sold');
     console.log('PASS market deadline, stale responses, verified fallback, premiums and manual retry');
+  }
+  {
+    const market=engine(()=>{throw Error('No network expected');});
+    const timers=new Set();
+    market.ctx.AbortController=AbortController;
+    market.ctx.setTimeout=(fn,ms)=>{ const job={fn,ms};timers.add(job);return job; };
+    market.ctx.clearTimeout=id=>timers.delete(id);
+    market.run("floorCur={product:{...product,'gamestop-price':0},condition:'cib',sales:{cib:[]},amazon:{found:false},targetedEbay:{running:true},pick:null,typed:null};const first=floorMarketWindow(floorCur);let redraws=0;renderFloorPricer=()=>{redraws++;}");
+    const first=[...timers][0];
+    assert.equal(first.ms,60000);
+    market.run('floorMarketWindow(floorCur)');
+    assert.ok(timers.has(first),'rendering does not extend a stalled lookup');
+    timers.delete(first);first.fn();
+    assert.equal(market.run('floorCur.marketWindow.retry'),true);
+    assert.equal(market.run('first.ebayController.signal.aborted'),true);
+    assert.equal(market.run('redraws'),1);
+    market.run('floorCur.targetedEbay={running:true}');
+    const retry=[...timers][0];
+    timers.delete(retry);retry.fn();
+    assert.equal(market.run('floorCur.marketWindow.expired'),true);
+    assert.equal(market.run('floorResult(floorCur).r'),null);
+    assert.equal(timers.size,0,'no endless retry loop');
   }
   // Independent New/CIB/edition reads can finish on different sides of
   // the staff deadline. Exercise the actual loader with controlled responses.

@@ -4597,22 +4597,40 @@ function floorQuickPricing(cur) {
   return true;
 }
 
-// One budget per interactive condition. Background audits and Quick Price
-// use their own workflows. Re-renders never extend the deadline.
+// A scan may need many pages, original listings and photo checks. Never
+// expire it by total elapsed time. Real work (not a redraw) resets this
+// last-resort stall detector for the selected condition and its CIB floor.
+const FLOOR_MARKET_IDLE_MS = 60000;
 function floorMarketWindow(cur, retry = false) {
   if (!retry && cur.marketWindow && cur.marketWindow.condition === cur.condition) return cur.marketWindow;
   cur.marketWindow?.ebayController?.abort();
-  const win = cur.marketWindow = { condition: cur.condition, seconds: retry ? 45 : 15,
-    // The New and CIB comparisons share the staff deadline. Cancel only
-    // eBay reads when the card changes, not shared in-flight Amazon work.
+  const win = cur.marketWindow = { condition: cur.condition, retry,
     ebayController: typeof AbortController === 'function' ? new AbortController() : null,
     controller: typeof AbortController === 'function' ? new AbortController() : null };
   if (typeof setTimeout === 'function') {
-    const timer = setTimeout(() => {
-      win.finished = true;
-      if (floorCur === cur && expireFloorMarket(cur, win)) renderFloorPricer();
-    }, win.seconds * 1000);
-    timer?.unref?.();
+    let timer;
+    const stop = () => {
+      if (timer != null && typeof clearTimeout === 'function') clearTimeout(timer);
+      timer = null;
+    };
+    win.ebayController?.signal.addEventListener('abort', stop, { once:true });
+    win.activity = () => {
+      if (cur.marketWindow !== win || win.expired || win.ebayController?.signal.aborted) return;
+      stop();
+      win.finished = false;
+      const scheduled = timer = setTimeout(() => {
+        if (scheduled !== timer || floorCur !== cur || cur.marketWindow !== win) return;
+        timer = null;
+        win.finished = true;
+        if (!expireFloorMarket(cur, win)) return;
+        // Resume once automatically, retaining completed evidence. A
+        // permanently stalled service must not strand a register forever.
+        if (!win.retry && cur.typed == null) retryFloorMarket(cur);
+        else renderFloorPricer();
+      }, FLOOR_MARKET_IDLE_MS);
+      timer?.unref?.();
+    };
+    win.activity();
   }
   return win;
 }
@@ -4807,7 +4825,11 @@ async function loadFloorAmazon() {
   try {
     const request = createAmazonBatchRequest((route, options) => {
       if (cancelled() || win.expired) throw new Error('Amazon check stopped.');
-      return api(route, { ...options, signal: win.controller?.signal || options.signal });
+      win.activity?.();
+      const timeout = options.signal || AbortSignal.timeout(30000);
+      const signal = win.controller && typeof AbortSignal.any === 'function'
+        ? AbortSignal.any([win.controller.signal, timeout]) : timeout;
+      return api(route, { ...options, signal });
     });
     const d = await fetchFloorAmazonRetry(cur.product, condition, { request, cancelled, onComplete: (part, result) => {
       if (!cancelled() && !win.expired) completed[part] = result;
@@ -5672,6 +5694,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   state.loading = true;
   progress();
   try {
+    cur.marketWindow?.activity?.();
     const proposal = await request('floor/ai-search', { method:'POST', signal:AbortSignal.timeout(15000),
       body:{ game:cur.product['product-name'], platform:cur.product['console-name'], words } });
     if (stopped()) return;
@@ -5718,6 +5741,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
 const floorComparisonPages = new WeakMap(), floorComparisonItems = new WeakMap();
 function floorComparisonRead(cur, cache, parts, fetchRaw, reusable) {
   const win = cur.marketWindow, condition = cur.condition;
+  win?.activity?.();
   if (win?.condition !== 'new' || win.finished || win.expired || !['new','cib'].includes(condition)) return fetchRaw();
   let entries = cache.get(win);
   if (!entries) cache.set(win, entries = new Map());
@@ -5814,7 +5838,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     // Both snapshots and the offset share one grace period, even if the
     // offset starts later. Leave manual retries and batch reads unchanged.
     const useCache = cacheRequest && /^\d{1,10}$/.test(params.id) && query.length >= 3;
-    const lookupWindow = useCache && cur.marketWindow?.seconds === 15 ? AbortSignal.timeout(1500) : null;
+    const lookupWindow = useCache && cur.marketWindow && !cur.marketWindow.retry ? AbortSignal.timeout(1500) : null;
     const lookup = async (key, route = FLOOR_EBAY_CACHE_ROUTE) => {
       if (lookupWindow?.aborted) return null;
       try {
@@ -6249,6 +6273,7 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
     try {
       const body = { game: target.product['product-name'], platform: target.product['console-name'], condition,
         item: result.id, title: result.title, price: result.price, state: result.state, statusText: result.statusText || '', photos, checkDescription, retryPhoto: attempt === 1 };
+      cur.marketWindow?.activity?.();
       const timeout = AbortSignal.timeout(25000);
       const review = await api('floor/ai-sale', { method:'POST', body,
         signal: signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : timeout });
@@ -6639,6 +6664,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
   if (!next().length) return;
   const state = cur.targetedEbay = previous || { attempts: 0, checked: new Map() };
   state.running = true;
+  cur.marketWindow?.activity?.();
   if (recover) { state.recoveryAttempted = true; state.unavailable = false; }
   const stopped = () => cancelled() || cur.targetedEbay !== state || floorQuickPricing(cur);
   progress();
@@ -6743,8 +6769,13 @@ async function loadFloorGameStopStock(cur) {
   if (floorQuickPricing(cur) && !floorLooseSwitch(cur)) return;
   if (!cur.gamestopUrl) return;
   if (cur.marketWindow?.expired && !floorQuickPricing(cur)) return;
+  cur.marketWindow?.activity?.();
   const loading = cur.gamestopStock = { state: 'loading' };
-  const stock = await fetchFloorGameStopStock(cur.product, cur.gamestopUrl);
+  const stock = await fetchFloorGameStopStock(cur.product, cur.gamestopUrl, (route, params) => {
+    if (cur.gamestopStock !== loading || floorCur !== cur) return null;
+    cur.marketWindow?.activity?.();
+    return api(route, { params, signal:AbortSignal.timeout(25000) });
+  });
   if (cur.gamestopStock !== loading) return;
   cur.gamestopStock = stock;
   if (floorCur === cur) renderFloorPricer();
@@ -9354,6 +9385,7 @@ function runFloorAi(cur, owner = cur) {
   const evidence = { game: cur.product['product-name'], platform: cur.product['console-name'], condition: cur.condition, listings };
   state.calls++;
   state.pending = true;
+  if (!quick) owner.marketWindow?.activity?.();
   return api('floor/ai-price', { method: 'POST', body: evidence, signal: AbortSignal.timeout(25000) }).then(answer => {
     if (reviews[scope] !== state) return;
     if (!Array.isArray(answer?.excluded)) throw new Error('Invalid listing review');
@@ -9447,7 +9479,13 @@ function floorAiBasis(cur, b) {
   if (floorAmazonIdentityUnavailable(cur.amazon) && !floorQuickPricing(cur)) b = { ...b, marketIncomplete: true,
     checks: [...b.checks, 'Amazon could not verify every listing. Only verified matches were considered.'] };
   if (cur.marketWindow?.expired && !floorQuickPricing(cur)) b = { ...b, marketIncomplete: true,
-    checks: [...b.checks, 'Marketplace checks timed out. Only available evidence was used. Retry unfinished checks for a longer search.'] };
+    checks: [...b.checks, 'Marketplace checks stalled. Only completed checks were used. You can retry unfinished checks.'] };
+  // A failed search is not evidence that the guide is the shelf price.
+  if (cur.marketWindow?.expired && !floorQuickPricing(cur) && b.from === 'pricecharting'
+    && (cur.directEbay?.timedOut || cur.targetedEbay?.timedOut)) {
+    const message = 'No sale confirmed before eBay stopped responding. PriceCharting is a reference only.';
+    return { ...b, basis:null, need:message, ownerReview:true, checks:[...b.checks, message] };
+  }
   if (!floorAiGame(cur)) {
     if (b.ebayChecking && floorShelfSettled(cur, b))
       return { ...b, ebayChecking: false, checks: [...b.checks, 'Remaining listing checks give the same rounded shelf price.'] };
@@ -9882,7 +9920,7 @@ function renderFloorPricer() {
         ${b.cibReview && !quick && !cur.marketWindow.expired && floorCibEbayFailure(cur)
           ? '<p class="muted small-print">CIB eBay check incomplete. <button type="button" class="link" data-floor-act="retry-cib-ebay">Retry CIB check</button></p>'
           : b.cibReview ? '<p class="muted small-print">CIB comparison needs review · see review notes.</p>' : ''}
-        ${!quick && cur.marketWindow.expired ? `<p class="small-print">Marketplace checks incomplete after ${cur.marketWindow.seconds} seconds · <button type="button" class="link" data-floor-act="retry-market">Retry unfinished checks</button></p>` : ''}
+        ${!quick && cur.marketWindow.expired ? `<p class="small-print">Marketplace checks stalled after retry · <button type="button" class="link" data-floor-act="retry-market">Retry unfinished checks</button></p>` : ''}
         <div class="floor-review-summary">
           ${b.aiReviewed ? '<span class="badge info">AI checked listing titles</span>' : ''}
           ${b.aiUnavailable ? '<span class="badge warn">AI unavailable · store rules used</span>' : ''}

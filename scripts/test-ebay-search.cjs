@@ -761,10 +761,9 @@ async function checkScarfaceShortSearch() {
   assert.equal(checkpointReads.length, 1, 'A fast fresh hit skips the extra checkpoint read');
   assert.ok(invoke(ctx, 'floorEbayCandidates', warm, 2).some(candidate => candidate.key === anchor.id), 'Cached drivers still receive original-item verification');
 
-  // A stalled shared host cannot take five seconds of the 15-second staff
-  // window before Chrome even opens. The real API passes this signal to fetch.
+  // A stalled cache lookup must not take five seconds before Chrome opens. The real API passes this signal to fetch.
   const timeoutSignals = [], lookupSignals = [];
-  const blocked = { ...searchCur(), marketWindow: { seconds: 15 } };
+  const blocked = { ...searchCur(), marketWindow: { retry:false } };
   let rankedStarts = 0;
   ctx.AbortSignal = { timeout(ms) {
     const timer = new AbortController();
@@ -792,7 +791,7 @@ async function checkScarfaceShortSearch() {
     assert.equal(blocked.directEbay.result.sharedCache,undefined);
     assert.equal(blocked.directEbay.result.sales[0].id,anchor.id);
     assert.match(blocked.directEbay.cacheNote,/lookup unavailable/);
-    const manual = {...searchCur(),marketWindow:{seconds:45}};
+    const manual = {...searchCur(),marketWindow:{retry:true}};
     await cachedScan(manual,cacheHelper,requestCache);
     assert.equal(manual.directEbay.result.sharedCache,'fresh');
     assert.deepEqual(timeoutSignals.slice(1).map(t=>t.ms),[5000,5000]);
