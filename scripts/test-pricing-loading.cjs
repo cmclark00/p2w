@@ -172,6 +172,97 @@ function engine(request) {
     assert.equal(loose.run('floorResult(floorCur).b.quickFallback'),true,'An ended title-confirmed loose copy cannot drive the price either');
   }
   console.log('PASS quick Loose checks higher ambiguous listings automatically and prices from confirmed packaging or fallback');
+  for (const [game,platform,unit] of [['Star Ocean First Departure','PSP','UMD'],['Mario Kart DS','Nintendo DS','Cartridge'],['Crazy Taxi','Sega Dreamcast','Disc']]) {
+    const e=engine(()=>{throw Error('No network expected');});
+    const p={'product-name':game,'console-name':platform,'loose-price':1428};
+    const title=game+' '+platform;
+    const sample=['Tested',unit+' Only'].map((suffix,i)=>({title:title+' '+suffix,price:i===0?1999:1299,url:'https://www.ebay.com/itm/'+(123456789011+i)}));
+    for(const [details,expected] of [
+      [{conditionText:'Brand New'},1299],[{conditionText:'For parts or not working'},1299],
+      [{sellerCountry:'Japan',locationSource:'ebay-located-in'},1299],[{title:title+' Factory Sealed'},1299],
+      [{conditionText:'Excellent - Refurbished'},1999],[{sellerCountry:'Japan'},1999],
+      [{sellerCountry:'Canada',locationSource:'ebay-located-in'},1999]
+    ]) {
+      e.ctx.c={condition:'loose',product:p,quickPricingEnabled:true,quickSales:{sales:{loose:sample}}};
+      e.ctx.seller=async(route,{params})=>({item:params.item,description:unit+' only.'});
+      e.ctx.helper={checkTargeted:async url=>({id:url.split('/').pop(),state:'sold',price:url.endsWith('1')?1999:1299,
+        title:title+' '+unit+' Only',conditionText:'Pre-Owned',...(url.endsWith('1')?details:{})})};
+      await e.run('checkFloorQuickLoose(c,()=>true,seller,helper)');
+      assert.equal(e.run('floorQuickBasis(c).basis'),expected,game+JSON.stringify(details));
+    }
+  }
+  console.log('PASS Quick Loose honors original condition and location over seller packaging text');
+  for (const [game,platform,unit] of [['Star Ocean First Departure','PSP','UMD'],['Mario Kart DS','Nintendo DS','Cartridge'],['Crazy Taxi','Sega Dreamcast','Disc']]) {
+    const e=engine(()=>{throw Error('No network expected');});
+    const p={'product-name':game,'console-name':platform,'loose-price':1428};
+    const title=game+' '+platform;
+    for (const amount of [1299,2499]) {
+      const item='123456789011';
+      const sample=[2499,1299].map((price,i)=>({title:title+' Tested',price,date:'2026-12-0'+(1+i),url:'https://www.ebay.com/itm/'+item+'?ref='+i}));
+      e.ctx.c={condition:'loose',product:p,quickPricingEnabled:true,quickSales:{sales:{loose:sample}}};
+      let desc=0, pages=0;
+      e.ctx.seller=async()=>{desc++; return {item,description:unit+' only.'};};
+      e.ctx.helper={checkTargeted:async()=>{pages++;return {id:item,state:'sold',price:amount,title:title+' '+unit+' Only',conditionText:'Used'};}};
+      await e.run('checkFloorQuickLoose(c,()=>true,seller,helper)');
+      assert.equal(desc,1);
+      assert.equal(pages,1);
+      assert.equal(e.run('floorQuickBasis(c).basis'),amount,game);
+      assert.equal(e.run('floorQuickSales(c).filter(s=>!s.odd).length'),1);
+      assert.match(e.run('floorQuickSales(c).find(s=>s.odd).exclusion'),/price differs/);
+      assert.equal(e.run('checkFloorQuickLoose(c,()=>true,seller,helper)'),null);
+    }
+  }
+  console.log('PASS Repeated original IDs share a read without inheriting a different Quick Loose price');
+  for (const [game,platform,unit] of [['Star Ocean First Departure','PSP','UMD'],['Mario Kart DS','Nintendo DS','Cartridge'],['Crazy Taxi','Sega Dreamcast','Disc']]) {
+    for (const action of ['timeout','cancel','error']) {
+      const e=engine(()=>{throw Error('No network expected');});
+      const late=deferred(),calls=[],signals=[],requests=[],timers=[];
+      e.ctx.AbortController=AbortController;
+      e.ctx.setTimeout=(fn,ms)=>{timers.push({fn,ms});return 1;};
+      e.ctx.clearTimeout=()=>{};
+      e.ctx.p={'product-name':game,'console-name':platform,'loose-price':1428};
+      e.ctx.samples=Array.from({length:8},(_,i)=>({
+        title:game+' '+platform+' '+(i===7?unit+' only':'Tested Authentic'),
+        price:i===7?1299:2999-i*100,url:'https://www.ebay.com/itm/'+(123456789011+i)
+      }));
+      e.ctx.getSeller=async(route,{params,signal})=>{
+        requests.push(params.item); signals.push(signal);
+        if (action==='cancel' || action==='timeout' && requests.length>2) await late.promise;
+        return {item:params.item,description:action==='timeout'&&params.item.endsWith('4')?unit+' only.':'Tested.'};
+      };
+      e.ctx.helper={checkTargeted:async(url,signal)=>{
+        calls.push(url); signals.push(signal);
+        if (action==='error') return {state:'unknown',reason:'ebay-service-error'};
+        if (action==='cancel' || calls.length>3) await late.promise;
+        return {id:url.split('/').pop(),state:'ended'};
+      }};
+      e.run("floorCur={product:p,condition:'loose',quickPricingEnabled:true,quickSales:{sales:{loose:samples}},typed:null}; const tested=floorCur");
+      const go="checkFloorQuickLoose(tested,()=>floorCur===tested,getSeller,helper)";
+      const checking=e.run(go);await tick();
+      assert.equal(timers.length,1);
+      assert.equal(timers[0].ms,5500);
+      if(action==='timeout') timers[0].fn();
+      if(action==='cancel') e.run('releaseFloorCard()');
+      await checking;
+      assert.equal(e.run('tested.quickLoosePending'),null);
+      if(action!=='error') assert.ok(signals.every(s=>s.aborted));
+      if(action==='cancel'){
+        assert.equal(calls.length,2);
+        assert.equal(e.run('tested.quickLooseEvidence.size'),0);
+      } else {
+        assert.equal(e.run('floorResult(tested).b.sale.price'),1299,'No ambiguous item can lift the price');
+        assert.equal(calls.length,action==='timeout'?4:2,game+' '+action);
+        assert.ok(requests.length>=4);
+        if(action==='timeout') assert.match(e.run("floorQuickSales(tested)[2].exclusion"),/Original listing ended/);
+        assert.match(e.run("floorQuickBasis(tested).checks.join(' ')"), action==='timeout'?/timed out/:/error page/);
+        assert.ok(!e.run(go),'Re-renders cannot silently restart an interrupted lookup');
+      }
+      const count=e.run('tested.quickLooseEvidence.size');
+      late.resolve();await tick();
+      assert.equal(e.run('tested.quickLooseEvidence.size'),count);
+    }
+  }
+  console.log('PASS quick Loose shares one deadline, stops helper work on eBay errors and cancels stale tabs');
   const titles = deferred();
   const register = engine(route => {
     if (route === 'pc/sales') return {sales:{loose:[], cib:[sale], new:[]}};

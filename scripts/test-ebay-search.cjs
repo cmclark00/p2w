@@ -244,6 +244,28 @@ const unknown = base(); unknown.product = { ...product, 'product-name': 'The Ord
 assert.equal(rows(unknown)[0].conditionUnknown, false); assert.equal(rows(unknown)[0].odd, false, 'Generic used evidence can support CIB pricing');
 unknown.sales.cib[0] = { ...sold, title: 'The Order 1886 Playstation 4 CIB' };
 assert.equal(rows(unknown)[0].conditionUnknown, false, 'A duplicate keeps valid PC condition evidence when the eBay grade is only generic used');
+// A recognized platform shorthand must survive identity checks on the
+// correct system and remain disqualifying on another, even after AI review.
+for (const [name,platform,aliases] of [
+  ['Rare Replay','Xbox One',['XB1','XBONE','XboxOne']],
+  ['Sunset Overdrive','Xbox One',['XB1','XBONE','XboxOne']],
+  ['Left 4 Dead 2','Xbox 360',['X360','XB360','Xbox360']],
+  ['Deadpool','Xbox 360',['X360','XB360','Xbox360']]
+]) for (const alias of aliases) {
+  const game={'product-name':name,'console-name':platform,'cib-price':1500};
+  const title=name+' '+alias;
+  const listing=(text,condition='cib')=>rows({...base(),product:game,condition,directEbay:null,
+    sales:{[condition]:[{...sold,title:text,price:999}]}})[0];
+  assert.equal(listing(title+' Disc Only','loose').odd,false);
+  assert.equal(listing(alias+' '+name+' Complete').odd,false);
+  const complete=title+' Comes With Case And Game Complete';
+  assert.equal(listing(complete).odd,false);
+  assert.equal(listing(complete,'loose').odd,true);
+  assert.equal(listing(title+' Comes With Case Only').odd,true);
+  assert.equal(listing(title+' Comes With Case and Gears of War').odd,true);
+  for (const system of ['Xbox','Playstation 4',platform==='Xbox One'?'Xbox 360':'Xbox One'])
+    assert.equal(invoke(ctx,'floorListingMismatch',complete,{...game,'console-name':system},'',true),'Different platform');
+}
 // Duplicate sold cards can complement the same item's shipping or
 // location. Never borrow from a different transaction of a reusable ID.
 for(const [name,platform] of [['Pikmin 1 + 2','Nintendo Switch'],['Silent Hill 2','Playstation 2'],['Pokemon Stadium','Nintendo 64']]) {

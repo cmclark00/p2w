@@ -14,6 +14,44 @@ function engine(request) {
   return { ctx, run: js => vm.runInContext(js, ctx), fetch: () => vm.runInContext('fetchFloorProductSales(variant, request)', ctx) };
 }
 (async () => {
+  for (const selected of [0,1]) {
+    const pages=['Resident Evil 4','Resident Evil 4 Remake'].map((name,i)=>({
+      id:i?'4653773':'36795','product-name':name,'console-name':'Playstation 4',
+      'release-date':i?'2023-03-24':'2016-08-30','cib-price':i?1900:1487
+    }));
+    const requests=[];
+    const e=engine(async(route,params)=>{
+      if(route==='pc/products'){
+        assert.equal(params.q,'Resident Evil 4 playstation 4');
+        return {products:pages};
+      }
+      assert.equal(route,'pc/sales');
+      requests.push(params.id);
+      return {sales:{cib:[]}};
+    });
+    e.ctx.target=pages[selected];
+    await e.run('fetchFloorGameSales(target,request)');
+    assert.equal(pages[selected].hasRemakeSibling,true);
+    assert.deepEqual(requests,[pages[selected].id],'Sibling discovery must never combine different games');
+  }
+  {
+    const target = {id:'50','product-name':'Baten Kaitos','console-name':'Gamecube'};
+    const sibling = {...target,id:'51','product-name':'Baten Kaitos Origins'};
+    const title = 'Baten Kaitos Origins GameCube CIB';
+    const requests = [];
+    const e = engine(async (route,params) => {
+      requests.push(route);
+      if (route === 'pc/products') return {products:[target,sibling]};
+      assert.equal(params.id,target.id);
+      return {sales:{cib:[]}};
+    });
+    Object.assign(e.ctx,{target,title});
+    assert.equal(e.run("floorListingMismatch(title,target,'',true)"),null);
+    await e.run('fetchFloorGameSales(target,request)');
+    assert.deepEqual(requests,['pc/products','pc/sales']);
+    assert.match(e.run("floorListingMismatch(title,target,'',true)"),/listed separately/);
+    assert.equal(e.run("floorListingMismatch('Baten Kaitos Eternal Wings and the Lost Ocean GameCube',target)"), null);
+  }
   const thunder=engine(async()=>{throw Error('unexpected request');});
   thunder.ctx.target={'product-name':'Thunder Force V','console-name':'Playstation','cib-price':12000};
   for (const title of [
