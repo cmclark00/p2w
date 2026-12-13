@@ -907,6 +907,9 @@ game and any listings excluded by AI. The check uses Amazon's catalog title,
 platform, product description and up to two catalog photos. If the cover
 clearly shows a different game year or console, the tool checks other matching
 offers. Missing or inconclusive artwork leaves the usual catalog checks in place.
+For regular games, an Amazon Exclusive listing can match when the catalog
+identifies a simple printed bonus such as a poster or art card. Check Amazon
+match details for this note. Premium editions and bundles stay separate.
 
 With Market Helper **1.1.14 or newer**, a full eBay check also compares up to
 three original listing photos with the item being priced. A clearly different

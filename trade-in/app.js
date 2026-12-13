@@ -4803,6 +4803,8 @@ async function fetchFloorAmazonSingle(product, condition, request) {
       }
       const matchNotes = [];
       for (const row of rejected.filter(row => row.aiIdentity)) matchNotes.push(`Excluded ${row.title} (${row.asin}): ${row.reason}`);
+      if (verified.some(item => floorAmazonPrintBonus(item, product)))
+        matchNotes.push('Amazon Exclusive printed bonus identified in the catalog. Compared the regular game and kept the original listing title.');
       if (selected?.amazonIdentity) {
         const verdict = selected.amazonIdentity;
         matchNotes.push(verdict.decision === 'match' ? `AI matched ${selected.asin} by ${verdict.source}: ${verdict.evidence}`
@@ -4833,9 +4835,9 @@ async function fetchFloorAmazonSingle(product, condition, request) {
       if (searchError && !selected) throw Error(searchError);
       const msrpCandidates = verified.filter(a => !a.renewedFallback && !AMAZON_RENEWED_RE.test(a.title || '')
         && a.msrpSource === 'amazon-list-price' && Number.isSafeInteger(a.msrp) && a.msrp > 500)
-        .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, msrp: a.msrp, msrpSource: a.msrpSource, url: a.url }));
+        .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, msrp: a.msrp, msrpSource: a.msrpSource, url: a.url }));
       const publisherCandidates = verified.filter(a => !a.renewedFallback && !AMAZON_RENEWED_RE.test(a.title || ''))
-        .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, publishers: a.publishers, publisherSource: a.publisherSource }));
+        .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, publishers: a.publishers, publisherSource: a.publisherSource }));
       return { ...(selected || { found: false }), rejected, matchNotes, searched, references, referenceErrors, renewedChecked, identityUnavailable,
         msrpCandidates, publisherCandidates, ...(searchError ? { incomplete: true, searchError } : {}) };
     })();
@@ -7000,6 +7002,20 @@ function floorAmazonRegionTitle(amazon) {
   return [amazon.title, ...labels.map(label => /^(?:Japanese|Japan)\s/i.test(label) ? 'NTSC-J'
     : /^(?:US|USA)\s/i.test(label) ? 'NTSC-U' : label)].join(' ');
 }
+// A retailer's paper insert can be the only difference on the regular game.
+// Require affirmative catalog evidence. Never relax eBay or a named edition.
+const AMAZON_EXCLUSIVE = /\bamazon(?:\.com)?[ -]+exclusive(?:[ -]+edition)?\b/i;
+function floorAmazonPrintBonus(amazon, product) {
+  if (!AMAZON_EXCLUSIVE.test(amazon.title) || floorToyFamily(product) || floorIsHardware(product)
+    || /\[|\b(?:exclusive|edition|deluxe|collector'?s|limited|steel[ -]?book|bundle)\b/i.test(product['product-name'])) return false;
+  const details = amazon.regionDetails || [];
+  if (/\b(?:steel[ -]?(?:book|case)|(?:special|launch|gold|ultimate|premium|limited|collector'?s?|deluxe) edition|bundle|season pass|dlc|download code|digital code|art[ -]?book|figurine|statue|soundtrack|pre[ -]?order|while supplies last)\b/i.test([amazon.title, ...details].join(' '))) return false;
+  return details.some(text => {
+    const line = norm(text);
+    return !/\b(?:not|no|without|sold separately|may|might|separately)\b/.test(line)
+      && /\b(?:amazon(?: com)? exclusive(?: edition)?(?: bonus)?(?: includes?| comes with)?|includes? (?:an? )?(?:amazon )?exclusive) (?:an? )?(?:(?:2|two|double) sided |mini |bonus |fold out )*(?:poster|art card|postcard)\b/.test(line);
+  });
+}
 function floorAmazonMismatch(cur, catalogPreview = false) {
   if (!cur.amazon?.found) return null;
   if (cur.amazon.amazonIdentity?.decision === 'mismatch') return cur.amazon.amazonIdentity.evidence || 'Different Amazon release';
@@ -7032,7 +7048,8 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
   const edition = FLOOR_AMAZON_VERIFIED_EDITIONS[cur.amazon.asin];
   const title = /^madden nfl \d+\b/i.test(cur.product?.['product-name'] || '')
     ? cur.amazon.title?.replace(/^ea\s+sports[™®]?\s+(?=madden nfl\b)/i, '') : cur.amazon.title;
-  let matchingTitle = edition ? `${title} [${edition}]` : title;
+  const baseTitle = floorAmazonPrintBonus(cur.amazon, cur.product) ? title.replace(AMAZON_EXCLUSIVE, ' ') : title;
+  let matchingTitle = edition ? `${baseTitle} [${edition}]` : baseTitle;
   if (floorPs1Game(cur.product)) {
     const wantsLong = FLOOR_LONG_BOX.test(cur.product['product-name']);
     const pictured = cur.amazon.amazonIdentity?.ps1Case;

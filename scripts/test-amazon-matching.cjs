@@ -23,6 +23,48 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Amazon poster exclusive reaches identity review and keeps its delivered New offer for CIB', async () => {
+    const p = {id:'req','product-name':'Resident Evil Requiem','console-name':'Playstation 5','cib-price':4500};
+    const item = {...candidate('B000000112','Resident Evil Requiem Amazon Exclusive Edition - PlayStation 5',['PlayStation 5']),
+      regionDetails:['Amazon Exclusive - 2 sided poster included in every game!']};
+    const reviews=[];
+    const e=engine(async (route, params) => {
+      if (route==='amazon/catalog') return {candidates:[item]};
+      if (route==='floor/ai-amazon') {
+        reviews.push(params.asin);
+        return {decision:'match',source:'image',evidence:'Resident Evil Requiem PS5'};
+      }
+      return offer(item,params.cond==='new'?5531:0);
+    });
+    e.run('floorAiSet = true');
+    const result=await e.fetch(p,'cib');
+    assert.deepEqual(reviews,[item.asin]);
+    assert.equal(result.asin,item.asin);
+    assert.equal(result.references.new.offers[0].price,5531);
+    assert.equal(result.title,item.title);
+    assert.ok(result.matchNotes.some(note=>note.includes('printed bonus')));
+    e.ctx.item=result;
+    assert.equal(e.run("floorAmazonLowest({product:p,condition:'cib',amazon:item})"),null,'New alone remains reference only for CIB');
+    assert.equal(e.run("floorAmazonLowest({product:p,condition:'new',amazon:item.references.new})"),5531);
+    assert.ok(e.run("floorListingMismatch(item.title,p)"),'eBay matching stays strict');
+  });
+  await test('printed bonus requires positive evidence and does not excuse premium, platform, region or cover mismatches', async () => {
+    const e=engine();
+    e.ctx.p={'product-name':'Kirby and the Forgotten Land','console-name':'Nintendo Switch'};
+    const title='Kirby and the Forgotten Land Amazon Exclusive Edition - Nintendo Switch';
+    const item={...candidate('B000000114',title,['Nintendo Switch']),found:true,regionDetails:['Includes an exclusive art card.']};
+    const reason=(overrides={})=>{e.ctx.item={...item,...overrides};return e.run("floorAmazonMismatch({product:p,condition:'cib',amazon:item})");};
+    assert.equal(reason(),null);
+    for (const details of [[],['An extra poster'],['Amazon exclusive poster sold separately'],
+      ['Amazon Exclusive poster and steelbook'],['Amazon Exclusive poster','Includes DLC']])
+      assert.ok(reason({regionDetails:details}));
+    for(const extra of ['Deluxe Edition','Steelbook','Japanese import','Digital Code'])
+      assert.ok(reason({title:title+' '+extra}),extra);
+    assert.ok(reason({platforms:['PlayStation 5']}));
+    assert.ok(reason({amazonIdentity:{decision:'mismatch',source:'image',evidence:'Different cover'}}));
+    e.ctx.p['product-name']+=' [Deluxe Edition]';
+    assert.ok(reason());
+  });
   await test('PS1 re-searches by case format and verifies ambiguous Amazon candidates once per ASIN', async () => {
     const title = 'WWF Wrestlemania The Arcade Game';
     const p = {id:'4924','product-name':title,'console-name':'Playstation',hasLongBoxEdition:true};
