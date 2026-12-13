@@ -8508,10 +8508,11 @@ function wireFloor() {
   $('#floorUseAll').addEventListener('click', useAllRechecks);
 }
 
-const VIEWS = ['trade', 'bulk', 'floor', 'dead', 'log', 'hardware', 'settings'];
+const VIEWS = ['trade', 'bulk', 'floor', 'sky', 'dead', 'log', 'hardware', 'settings'];
 
 function showView(name) {
   if (name === 'dead' && !$('#view-dead')) { toast('Update the shop-PC HTML and register together before opening Dead Games.', 'error'); return; }
+  if (currentView === 'sky' && name !== 'sky') skyTester?.disconnect();
   currentView = name;
   for (const v of VIEWS) { const section = $(`#view-${v}`); if (section) section.hidden = v !== name; }
   $$('.tabs button').forEach((b) => b.classList.toggle('active', b.dataset.view === name));
@@ -8527,7 +8528,21 @@ function showView(name) {
   if (name === 'trade') { renderLines(); focusScan(); }
 }
 
+let skyTester;
 function wireEvents() {
+  const skyTab = $('.tabs button[data-view="sky"]');
+  if (typeof window !== 'undefined' && window.P2WSkylanders && skyTab && $('#view-sky')) {
+    skyTester = window.P2WSkylanders.mount((view, figure) => {
+      const query = 'Skylanders ' + figure;
+      showView(view);
+      const input = $(view === 'trade' ? '#scanInput' : '#floorScan');
+      input.value = query;
+      if (view === 'trade') runPcSearch(query);
+      else runFloorSearch(query);
+      input.scrollIntoView({ block: 'center' });
+    });
+    skyTab.hidden = false;
+  }
   wireDeadGames();
   wireFloor();
   $$('.tabs button').forEach((b) => b.addEventListener('click', () => showView(b.dataset.view)));
@@ -8924,6 +8939,7 @@ function wireDeadGames() {
 /* ================================================================== login (website only) */
 
 function showAuth(mode) {
+  skyTester?.disconnect();
   clearFulcrum();
   auth.mode = mode;
   currentView = 'auth';

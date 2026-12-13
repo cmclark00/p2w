@@ -614,6 +614,15 @@ Offline-playable exclusions such as Evolve remain separate, and future dates
 never automatically turn a game into a dead game. An absent title has not been
 verified.
 
+**Skylanders** tests a USB Portal of Power in desktop Chrome or Edge on the live
+site. Click **Connect portal**, select the portal, and place one figure on it.
+A successful read means the tag returned the same ID twice. Check the physical
+variant, then use **Search Trade-In** or **Search Floor Pricing** to review the
+matching catalog entries. Leaving the tab disconnects the portal. No download
+or save edits are needed. If only presence is detected, try a known working
+figure before rejecting a trade. Some portals cannot report IDs to Windows
+browsers.
+
 Floor Pricing holds exact unplayable/conditional editions from shelf lists
 and labels, while preserving existing saved prices. Independent manager
 **don't-buy overrides (all platforms)** stay in Settings and show conflicts

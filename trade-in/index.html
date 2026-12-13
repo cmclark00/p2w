@@ -7,7 +7,7 @@
   <title>Trade-In Calculator · Play2Win</title>
   <!-- ../ paths resolve to the site's /assets online and to /assets on the shop PC's local server -->
   <link rel="icon" href="../favicon-32.png">
-  <link rel="stylesheet" href="styles.css?v=20261202-pinned-payouts">
+  <link rel="stylesheet" href="styles.css?v=20261212-portal">
 </head>
 <body>
   <header class="topbar">
@@ -19,6 +19,7 @@
       <button type="button" data-view="trade" class="active">Trade-In</button>
       <button type="button" data-view="bulk">TCG Bulk</button>
       <button type="button" data-view="floor">Floor Pricing</button>
+      <button type="button" data-view="sky" hidden>Skylanders</button>
       <button type="button" data-view="dead">Dead Games</button>
       <button type="button" data-view="log">Trade Log</button>
       <button type="button" data-view="hardware">Hardware Prices</button>
@@ -117,6 +118,36 @@
           <p>Scan a game's barcode, type a name and press Enter, or start typing a console or handheld to use your set prices.</p>
         </div>
       </div>
+    </section>
+
+    <!-- Skylanders portal tester -->
+    <section id="view-sky" class="view" hidden aria-labelledby="skyHeading">
+      <div class="section-head">
+        <div>
+          <h1 id="skyHeading">Skylanders tester</h1>
+          <p class="muted">Plug in the USB portal and select it in Chrome or Edge. Test one figure at a time.</p>
+        </div>
+        <button type="button" class="btn primary" id="skyConnect">Connect portal</button>
+      </div>
+      <div class="panel sky-reader" id="skyReader">
+        <div class="sky-ring" aria-hidden="true">
+          <svg width="92" height="92" viewBox="0 0 92 92" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round">
+            <ellipse cx="46" cy="60" rx="32" ry="11"/><path d="M14 60v7a32 11 0 0 0 64 0v-7M46 59V34m-9 9 9-9 9 9M26 25q20-20 40 0M33 32q13-13 26 0"/>
+          </svg>
+        </div>
+        <div role="status" aria-live="polite" aria-atomic="true">
+          <span class="eyebrow" id="skyState">Disconnected</span>
+          <h2 id="skyTitle">Connect your Portal of Power</h2>
+          <p id="skyDetail" class="muted">No download needed. The test reads figure IDs without changing saves.</p>
+        </div>
+      </div>
+      <div id="skyResults"></div>
+      <details class="panel">
+        <summary>What does the test confirm?</summary>
+        <p>A successful read confirms the portal can read the figure’s ID. Check the physical variant and condition before pricing. The test cannot verify gameplay, authenticity or saved progress.</p>
+        <p>If detection works but identification does not, try a known working figure. Some Windows portals only report presence to browsers. Close any other app using the portal before reconnecting.</p>
+        <p class="muted">Figure IDs from <a href="https://github.com/Texthead1/Skylander-IDs" target="_blank" rel="noopener noreferrer">Skylander IDs</a>. No individual tag serial numbers are saved.</p>
+      </details>
     </section>
 
     <!-- ============================================================ TCG BULK -->
@@ -637,6 +668,7 @@
 
   <script src="stock-helper-client.js?v=20261212-ebay-connection"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
-  <script src="app.js?v=20261212-sale-recovery"></script>
+  <script src="skylanders.js?v=20261212-portal"></script>
+  <script src="app.js?v=20261212-portal"></script>
 </body>
 </html>
