@@ -1042,9 +1042,12 @@ The site's **only server-side code**. Everything else is static.
     a compact connection/version indicator, and one collapsed Install / update
     guide. No separate Recheck button, duplicate sales-row install prompt, Store
     promotion or managed-enrollment flow. Update needed expands the same guide.
-    Connection checks run on entering Floor Pricing and window focus; ready requires
-    1.1.11+ and protocol 2/targeted/search/pagination/location/searchRetry capabilities. No response says Not connected, not
-    uninstalled. Staff extract to a permanent folder, Load unpacked once, then replace
+    Connection checks run on entering Floor Pricing, window focus and
+    individual eBay checks. Concurrent checks share an in-flight probe. Ready
+    requires 1.1.18+ and protocol 2/targeted/search/pagination/location/searchRetry/
+    recentSearch capabilities. A missed handshake gets a delayed recheck and
+    a dropped ranked search can retry once. Only a responding helper can be
+    marked outdated. Keep manual search retry available after missed replies. Staff extract to a permanent folder, Load unpacked once, then replace
     files and Reload the extension for later updates. Keep only one copy enabled.
     `helper-setup.html` is a short shareable manual guide; `helper.html` retains the
     connection checks. Rebuild the ZIP whenever runtime or installer notes change.

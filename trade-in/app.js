@@ -4374,12 +4374,17 @@ async function refreshFloorHelperStatus() {
   status.className = 'floor-helper-status';
   let helper = null;
   try { helper = await window.P2WEbayHelper?.status?.(); } catch (_) { /* No usable connection. */ }
+  floorHelperChecking = false;
+  displayFloorHelperStatus(helper);
+}
+function displayFloorHelperStatus(helper) {
+  const status = $('#floorHelperStatus');
+  if (!status) return;
   const info = floorHelperStatusInfo(helper);
   floorHelperSummary = info.text;
   status.innerHTML = floorHelperStatusHtml(info);
   status.title = info.hint;
   status.className = `floor-helper-status ${info.state}`;
-  floorHelperChecking = false;
 }
 
 function showFloor() {
@@ -5806,7 +5811,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   if (!helper?.search) {
     const fallback = { condition:cur.condition, loading:false, evidenceKey:floorSearchEvidenceKey(cur), backup };
     if (!restoreFloorSearch(fallback, cur, { issues:[{code:'helper'}] }))
-      fallback.result = { state:'unavailable', sales:[], reason:'Direct sold search needs Chrome helper 1.1.8.' };
+      fallback.result = { state:'unavailable', sales:[], reason:'The helper connection is unavailable. Refresh this page and retry the sold search.' };
     cur.directEbay = fallback;
     return;
   }
@@ -5962,7 +5967,9 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       if (recentOutage) { value = recentOutage; recentOutage = null; }
       else try { value = await helper.search(query, page, false, cur.marketWindow?.ebayController?.signal); } catch (_) { value = null; }
       if (stopped()) return result;
-      if (value?.state !== 'unavailable' && (!validPage(value, page) || unreadable(value))) {
+      // Retry a dropped handshake once, including on later pages. Never
+      // send a fresh-page command to a helper that lacks that capability.
+      if (value?.disconnected || (value?.state !== 'unavailable' && (!validPage(value, page) || unreadable(value)))) {
         const first = value;
         // Protect readable cards even if the staff deadline expires while
         // waiting for the refresh. Keep the cursor BEFORE this partial page.
@@ -5980,11 +5987,12 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
           }
         }
         state.retryPage = page; progress();
-        if (first?.serviceError) await delay(1500);
+        if (first?.serviceError || first?.disconnected) await delay(1500);
         if (stopped()) return result;
-        try { value = await helper.search(query, page, true, cur.marketWindow?.ebayController?.signal); } catch (_) { value = null; }
+        try { value = await helper.search(query, page, !first?.disconnected, cur.marketWindow?.ebayController?.signal); } catch (_) { value = null; }
         delete state.retryPage;
         if (stopped()) return result;
+        if (value?.helperUpdate || value?.retryUnsupported) result.helperUpdate = true;
         if (value?.retryUnsupported) {
           result.issues.push({ code: 'helper', page }); value = first;
         } else {
@@ -5992,7 +6000,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
           if (first?.serviceError && !validPage(value, page) && value?.state !== 'unavailable') value = first;
           if (!validPage(value, page) && validPage(first, page)) {
             // Keep the first readable sales when the fresh page fails, with review.
-            result.issues.push({ code: value?.serviceError ? 'service-error' : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page });
+            result.issues.push({ code: value?.serviceError ? 'service-error' : value?.state === 'unavailable' ? 'helper' : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page });
             value = first;
           } else if (validPage(value, page) && unreadable(value) && validPage(first, page)) {
             // A second partial read may recover additional cards. Prefer its
@@ -6008,6 +6016,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         }
       }
       if (!validPage(value, page)) {
+        if (value?.helperUpdate) result.helperUpdate = true;
         if (!supplemental && !result.localResume && checkpoint && result.pages > 0 && result.more && rows.size > 0 && rows.size <= FLOOR_EBAY_CACHE_MAX_ROWS) {
           // Save only pages actually read. A failed page and its warning belong
           // to this attempt, so the next search retries that page.
@@ -6138,7 +6147,8 @@ function floorSearchWarnings(result, product) {
     'no-progress': ['No new results on next page', 'Open search and review the remaining pages; the helper received duplicate or unreadable results.'],
     timeout: ['Search time limit reached', 'Retry unfinished checks to continue looking for matches.'],
     limit: ['Search page limit reached', 'Review remaining results manually; the search reached its 50-page safety limit.'],
-    helper: ['Helper not connected or outdated', 'Check the helper status and manual download instructions above, then refresh and retry.'],
+    helper: result.helperUpdate ? ['Helper update needed', 'Update the helper above and refresh this page before retrying.']
+      : ['Helper did not respond during search', 'Check the current connection above and retry the sold search.'],
     unspecified: ['Search details need review', 'Open search and review the results. The helper did not report a specific cause; retry to check again.']
   };
   const issues = result.issues?.length ? result.issues : [{ code: result.state === 'unavailable' ? 'helper' : result.state !== 'ready' ? 'page-failed' : 'unspecified' }];
@@ -6181,7 +6191,7 @@ function floorDirectSearchHtml(cur) {
     : `Searching eBay sold listings${s.page ? ` · page ${s.page}` : ''}…` : r?.state === 'ready'
     ? `${source} · ${r.sales.length} sold results${r.pages ? ` · ${r.pages} page${r.pages === 1 ? '' : 's'}` : ''}${pageNote}${r.stoppedAtMatch ? ' · matching sale found' : ''} · includes known shipping${warnings.length ? ' · ' + warnings.map(w => w.label).join(' · ') : ''}`
     : r?.reason || 'Direct eBay search unavailable';
-  const retry = !s.loading && r?.state !== 'unavailable' && (r?.sharedCache || r?.state !== 'ready' || warnings.length);
+  const retry = !s.loading && !r?.helperUpdate && (r?.sharedCache || r?.state !== 'ready' || warnings.length);
   const interrupted = r?.interruptedAt || s.standard?.result?.interruptedAt;
   const short = s.shortSearch;
   const retryLabel = r?.sharedCache && !interrupted ? 'Run full search'
@@ -6604,7 +6614,7 @@ function floorBasis(cur = floorCur) {
     checks.push('The confirmed ' + money(b.basis) + ' sale sets the basis. Higher listings up to '
       + money(interrupted.price) + ' could not be verified.' + (guide > b.basis ? ' The ' + money(guide) + ' PriceCharting guide is a fallback when no sale qualifies.' : ''));
   }
-  return { ...b, ebayReview: review, photoWarning: photoWarning || itemWarning || evidenceWarning, multiSoldReview: multiSold, searchReview, ebayChecking: checking, checks: [...checks, ...(state?.unavailable ? ['Automatic eBay check needs Chrome Market Helper 1.1.4 or later. Reload the updated helper and refresh the pricing tool; review the sale manually until connected.'] : [])] };
+  return { ...b, ebayReview: review, photoWarning: photoWarning || itemWarning || evidenceWarning, multiSoldReview: multiSold, searchReview, ebayChecking: checking, checks: [...checks, ...(state?.unavailable ? ['Automatic eBay verification was unavailable. Check the helper status above and retry sale checks.'] : [])] };
 }
 // Predict only the next possible driver if the current one is rejected. All
 // hypothetical exclusions stay in a copy, never in the actual pricing evidence.
@@ -9058,7 +9068,7 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (cur.gamestopStock?.mismatch || cur.gamestopStock?.title && floorListingMismatch(cur.gamestopStock.title, cur.product)) checks.push('GameStop listing does not match this product or variant; its displayed price does not set a minimum');
   checks.push(...(cur.salesNotes || []));
   checks.push(...(cur.amazon?.matchNotes || []));
-  if (cur.ebayChecks?.unavailable) checks.push('Optional eBay check unavailable. Reload Chrome Market Helper 1.1.2 or later and refresh the tool, or review the listing manually; normal pricing continues');
+  if (cur.ebayChecks?.unavailable) checks.push('Optional eBay check unavailable. Check the helper status above and retry the listing.');
   if (sales.some(s => s.verification?.state === 'multi-sold')) checks.push('Multi-quantity eBay evidence included for review: Sold search price matches the original item price and visible units-sold count. Individual transaction prices are not confirmed.');
   if (sales.some(s => s.verification?.state === 'photo-deferred')) checks.push('Daily AI limit reached. Using previously confirmed sales or the normal market fallback.');
   if (sales.some(s => s.verification?.state === 'photo-unclear')) checks.push('Price-raising sale excluded after a second photo check could not confirm the pictured edition.');
@@ -9958,7 +9968,7 @@ function renderFloorPricer() {
         ${floorQuickSalesHtml(cur, b)}` : `
         <div class="eyebrow">Recent ${esc(GAME_CONDITIONS[cur.condition])} eBay sales · PriceCharting + direct search</div>
         ${floorDirectSearchHtml(cur)}
-        <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.serviceError ? 'eBay returned an error page. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button>' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Checks: first sale with GameStop, then pairs until verified. Select a sale for a manual check.`}${cur.ebayChecks?.serviceError ? ' eBay returned an error page. No new verification.' : cur.ebayChecks?.unavailable ? ' Check unavailable: reload helper 1.1.2+ and refresh, or review the sale link manually.' : ''}</p>
+        <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.serviceError ? 'eBay returned an error page. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button>' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Checks: first sale with GameStop, then pairs until verified. Select a sale for a manual check.`}${cur.ebayChecks?.serviceError ? ' eBay returned an error page. No new verification.' : cur.ebayChecks?.unavailable ? ' Check unavailable. Check the helper status above and retry the listing.' : ''}</p>
         ${salesHtml}
         ${floorStandardHtml(b)}
         ${amazonSet && !floorIsHardware(cur.product) && !toy ? `<details class="floor-details floor-amazon-details">
@@ -10531,6 +10541,7 @@ function wireFloor() {
     event.preventDefault();
     void loadFloorHistory();
   });
+  if (window.P2WEbayHelper) window.P2WEbayHelper.onStatus = displayFloorHelperStatus;
   $('#floorHelperStatus')?.addEventListener('click', (event) => {
     if (event.target.closest('a')) $('#floorHelperUpdateHelp').open = true;
   });

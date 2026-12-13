@@ -1196,7 +1196,7 @@ async function checkScarfaceShortSearch() {
   await invoke(ctx, 'runFloorEbaySearch', c, () => {}, () => false, helper); assert.equal(calls, 2, 'Renders reuse search, all conditions share it');
   const absent = base(); delete absent.directEbay; await invoke(ctx, 'runFloorEbaySearch', absent, () => {}, () => false, null);
   assert.equal(absent.directEbay.loading, false); assert.equal(result(absent).b.searchReview, true);
-  assert.equal(invoke(ctx,'floorSearchReviewWarnings',absent)[0].label,'Helper not connected or outdated');
+  assert.equal(invoke(ctx,'floorSearchReviewWarnings',absent)[0].label,'Helper did not respond during search');
   const cancelled = base(); delete cancelled.directEbay; let stop = false, updates = 0;
   await invoke(ctx, 'runFloorEbaySearch', cancelled, () => updates++, () => stop, { search: async () => { stop = true; return ready([sold]); } });
   assert.equal(updates, 1, 'Cancelled lookup does not redraw another game');
@@ -1303,10 +1303,11 @@ async function checkScarfaceShortSearch() {
   const pageWindow = { addEventListener: (t, f) => pageListeners.add(f), removeEventListener: (t, f) => pageListeners.delete(f),
     postMessage: data => queueMicrotask(() => { for (const f of [...pageListeners]) f({ data, source: pageWindow, origin: 'https://play2wingames.com' }); }) };
   let oldHelper = false, legacySearch = false;
-  let missNextPing = false;
+  let missNextPing = false, offline = false;
   const bridge = vm.createContext({ window: pageWindow, location: { origin: 'https://play2wingames.com' }, crypto: require('node:crypto').webcrypto, setTimeout, clearTimeout,
     chrome: { runtime: { sendMessage: m => {
       messages.push(m);
+      if (offline && m.type==='P2W_EBAY_CAPABILITY') return Promise.resolve(null);
       if (missNextPing && m.type === 'P2W_EBAY_CAPABILITY') { missNextPing = false; return Promise.resolve(null); }
       if (oldHelper) return Promise.resolve({ available: true, protocol: 2, targeted: 1 });
       if (legacySearch && m.type==='P2W_EBAY_CAPABILITY') return Promise.resolve({available:true,version:'1.1.8',protocol:2,targeted:1,search:1,pagination:1,location:1});
@@ -1369,6 +1370,47 @@ async function checkScarfaceShortSearch() {
   requests.at(-1).resolve({ ...ready([sold]), page: 2, order: 'recent' });
   assert.equal((await recentRequest).order, 'recent');
   assert.equal((await pageWindow.P2WEbayHelper.search(query, 2)).order, 'price', 'The worker separates ranked and recent results');
+  // Reproduce a green header immediately followed by an unanswered search.
+  const client = pageWindow.P2WEbayHelper, statuses = [];
+  worker.chrome.runtime.getManifest = () => ({ version:'1.1.18' });
+  client.onStatus = h => statuses.push(invoke(ctx,'floorHelperStatusInfo',h).state);
+  messages.length=0;
+  const [header,available]=await Promise.all([client.status(),client.targetedAvailable()]);
+  assert.equal(header.version,'1.1.18'); assert.ok(available);
+  assert.equal(messages.length,1,'Concurrent checks share one live handshake');
+  offline=true;
+  const lost=await client.search(query);
+  assert.equal(lost.disconnected,true);
+  assert.doesNotMatch(lost.reason,/1\.1\.|update|download/i);
+  assert.deepEqual(statuses,['connected','missing']);
+  assert.equal(messages.length,3,'Only a delayed recheck, no search tabs on lost contact');
+  offline=false;
+  await client.status();
+  assert.equal(statuses.at(-1),'connected');
+  ctx.setTimeout=(fn,ms)=>ms===1500 ? setImmediate(fn) : originalTimer(fn,ms);
+  for(const [name,platform,correct,wrong] of [
+    ['Vanquish','Playstation 3','Vanquish PS3 Complete CIB','Vanquish Xbox 360 Complete CIB'],
+    ['WWE 2K20','Playstation 4','WWE 2K20 PS4 Complete CIB','WWE 2K19 PS4 Complete CIB']
+  ]){
+    const c=searchCur();
+    c.product={...c.product,'product-name':name,'console-name':platform};
+    const calls=[];
+    await invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{search:async(q,p,refresh)=>{
+      calls.push([q,p,refresh]);
+      return calls.length===1 ? lost : ready([{...anchor,title:correct},{...newSale,title:wrong}]);
+    }},null,null);
+    assert.equal(calls.length,2);
+    assert.deepEqual(calls[0],calls[1]);
+    assert.ok(rows(c).some(r=>r.title===correct && !r.odd));
+    assert.ok(!rows(c).some(r=>r.title===wrong && !r.odd));
+    assert.doesNotMatch(invoke(ctx,'floorDirectSearchHtml',c),/helper did not respond|update needed/i);
+  }
+  const dropped=searchCur(); let attempts=0;
+  await invoke(ctx,'runFloorEbaySearch',dropped,()=>{},()=>false,{search:async()=>{ attempts++; return lost; }},null,null);
+  assert.equal(attempts,2);
+  assert.match(invoke(ctx,'floorDirectSearchHtml',dropped),/Retry search/);
+  assert.doesNotMatch(invoke(ctx,'floorDirectSearchHtml',dropped),/download|update|1\.1\.8/i);
+  ctx.setTimeout=originalTimer;
   legacySearch=true;messages.length=0;
   assert.equal((await pageWindow.P2WEbayHelper.search(query,2,true)).retryUnsupported,true);
   assert.equal(messages.length,1,'Helper without fresh-read capability receives only a ping');
@@ -1378,7 +1420,13 @@ async function checkScarfaceShortSearch() {
   assert.equal(messages.length, 1, 'Legacy helpers receive only a capability ping for incremental searches');
   legacySearch=false;
   oldHelper = true; messages.length = 0;
-  assert.equal((await pageWindow.P2WEbayHelper.search(query)).state, 'unavailable');
+  const outdated=await client.search(query);
+  assert.equal(outdated.state,'unavailable');
+  assert.ok(outdated.helperUpdate);
+  const incompatible=searchCur();
+  await invoke(ctx,'runFloorEbaySearch',incompatible,()=>{},()=>false,{search:async()=>outdated},null,null);
+  assert.equal(invoke(ctx,'floorSearchReviewWarnings',incompatible)[0].label,'Helper update needed');
+  assert.equal(statuses.at(-1),'update');
   assert.equal(messages.length, 1, 'Old worker receives only a capability ping, never a search tab request');
   console.log('Direct eBay sold parsing, conditions, deduplication, baseline/premiums, cancellation, tab queue/cache/timeouts passed.');
 })().catch(e => { console.error(e); process.exitCode = 1; });
