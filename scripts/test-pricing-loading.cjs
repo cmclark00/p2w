@@ -482,15 +482,24 @@ function engine(request) {
     // The price-raising original failed photo review. No verified New sale
     // remains and no matching CIB sale beats the guide.
     mixed.ctx.sealedTitle=title+' New Sealed';
-    mixed.run("floorCur.quickSales={sales:{cib:[]}};floorCur.sales.new=[{...sale,title:sealedTitle,price:3841}];floorCur.ebayChecks={results:{'123456789012':{state:'photo-unclear',dailyPhotoLimit:true,photoIssue:'daily photo limit'}}};renderFloorPricer()");
+    mixed.run("floorCur.quickSales={sales:{cib:[]}};floorCur.sales.new=[{...sale,title:sealedTitle,price:3841}];floorCur.ebayChecks={results:{'123456789012':{state:'photo-unclear',photoLimit:'API credits exhausted',photoIssue:'API credits exhausted'}}};renderFloorPricer()");
     assert.equal(mixed.run('floorResult(floorCur).r?.price'),2500);
     assert.equal(mixed.run('floorResult(floorCur).b.from'),'pricecharting');
-    assert.match(mixed.element('#floorPricer').innerHTML,/Daily AI limit reached/);
+    assert.match(mixed.element('#floorPricer').innerHTML,/API credits exhausted/);
     assert.match(mixed.element('#floorPricer').innerHTML,/\$38\.41 excluded/);
     assert.doesNotMatch(mixed.element('#floorPricer').innerHTML,/Checking CIB comparison|data-floor-act="add" disabled/);
     assert.equal(reads,1);
   }
   console.log('PASS full New scans resolve under-$15 CIB comparison, exact editions only');
+  {
+    let reads=0;
+    const manager=engine(route=>{assert.equal(route,'floor/ai-usage');reads++;return {calls:1501};});
+    await manager.run("auth.enabled=true;auth.role='staff';showFloorAiUsage()");
+    assert.equal(reads,0);
+    await manager.run("auth.role='manager';showFloorAiUsage()");
+    assert.match(manager.element('#floorAiUsage').textContent,/1,501 AI requests .*No daily cutoff/);
+    assert.equal(reads,1);
+  }
   const sealed = engine();
   sealed.run(`amazonSet=false; pendingComparisons=[];
     runFloorEbaySearch=(cur,progress,cancelled)=>{

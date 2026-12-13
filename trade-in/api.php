@@ -25,6 +25,7 @@
  *   GET  history (of=settings|hardware)  manager: saved versions, newest first
  *   GET  pc/sales (id)           recent sold listings from a game's PriceCharting page (floor pricing)
  *   GET/POST ebay/sales-cache    shared sold-search data by product, query and condition (floor pricing)
+ *   GET  floor/ai-usage          manager: uncached OpenAI request count for the current UTC day
  *   POST floor/history (staff) / GET floor/history (manager)   floor price decisions
  *   GET  floor-sessions (id)     saved floor-pricing sessions: list, or one session with its items
  *   PUT  floor-sessions          save (create or update) a named session; 409 if someone saved it since baseUpdated
@@ -1289,6 +1290,11 @@ switch ("$method $route") {
     @unlink(data_path('amazon-token.json'));
     foreach ((array)glob(data_path('cache') . '/amz-*.json') as $f) @unlink($f);
     respond(200, ['amazonSet' => amazon_keys() !== null, 'amazonSandbox' => !empty($amz['sandbox'])]);
+
+  case 'GET floor/ai-usage':
+    require_role('manager');
+    require_once __DIR__ . '/floor-ai.php';
+    respond(200, floor_ai_usage());
 
   case 'PUT floor/ai-key':
     require_role('manager');

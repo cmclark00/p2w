@@ -483,6 +483,10 @@
         <h2>AI floor pricing</h2>
         <label class="check"><input type="checkbox" role="switch" id="floorAiToggle"> Use AI pricing</label>
         <p id="floorAiStatus" class="status" aria-live="polite"></p>
+        <p class="muted small-print"><span id="floorAiUsage" aria-live="polite"></span>
+          <a href="https://platform.openai.com/usage" target="_blank" rel="noopener noreferrer">API usage and costs ↗</a> ·
+          <a href="https://platform.openai.com/settings/organization/billing/overview" target="_blank" rel="noopener noreferrer">Credit balance ↗</a>
+        </p>
         <details id="floorAiKeySettings"><summary>OpenAI project key</summary>
         <p class="muted">Use a project key from the organization linked to your Pro credits. For credit-only use, that organization must have no paid balance or paid billing available.</p>
         <div class="token-row">
@@ -725,6 +729,6 @@
   <script src="stock-helper-client.js?v=20261213-helper-status"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20261213-cib-comparison"></script>
+  <script src="app.js?v=20261213-ai-usage"></script>
 </body>
 </html>

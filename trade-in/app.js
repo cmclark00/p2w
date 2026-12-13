@@ -385,18 +385,26 @@ let tokenSet = false;
 // The shop's Amazon SP-API keys are saved on the server (Settings), and whether they're the sandbox app's.
 let amazonSet = false;
 let floorAiSet = false;
-// Only the local budget has a known reset. A provider or network error
-// still gets the usual recovery, even if its HTTP status is also 429.
-const floorAiBudgetError = err => err?.status === 429 && err.message === 'Daily AI request limit reached.';
-const floorPhotoBudgetHit = cur => Object.values(cur?.ebayChecks?.results || {}).some(v => v?.dailyPhotoLimit);
+// A temporary rate limit still gets normal recovery. Only known API
+// billing errors defer further unverified photos on the current scan.
+function floorAiBudgetError(err) {
+  if (err?.status !== 429) return false;
+  if (err.message === 'API credits exhausted.') return 'API credits exhausted';
+  if (err.message === 'API billing or usage limit reached.') return 'API billing or usage limit reached';
+  return false;
+}
+const floorPhotoBudgetHit = cur => Object.values(cur?.ebayChecks?.results || {}).find(v => v?.photoLimit)?.photoLimit;
 function floorAiBudgetHit(cur) {
   return floorPhotoBudgetHit(cur) || floorPhotoBudgetHit(cur.standardGame)
-    || cur.directEbay?.shortSearch?.dailyLimit || cur.aiReviews?.[floorAiScope(cur, floorQuickPricing(cur))]?.dailyLimit
-    || cur.amazon?.dailyLimit || cur.amazon?.standard?.dailyLimit || cur.amazon?.cibComparison?.dailyLimit;
+    || cur.directEbay?.shortSearch?.apiLimit || cur.aiReviews?.[floorAiScope(cur, floorQuickPricing(cur))]?.apiLimit
+    || cur.amazon?.apiLimit || cur.amazon?.standard?.apiLimit || cur.amazon?.cibComparison?.apiLimit;
+}
+function floorScanAiLimit(cur) {
+  return floorAiBudgetHit(cur) || (floorNeedsCibFloor(cur) && floorAiBudgetHit(floorCibCur(cur)));
 }
 function floorAiBadges(cur, b) {
-  if (floorAiBudgetHit(cur) || floorNeedsCibFloor(cur) && floorAiBudgetHit(floorCibCur(cur)))
-    return '<span class="badge warn">Daily AI limit reached · ' + (b.aiReviewed ? 'some titles checked' : 'checks incomplete') + ' · resets at midnight UTC</span>';
+  const problem = floorScanAiLimit(cur);
+  if (problem) return '<span class="badge warn">' + esc(problem) + ' · ' + (b.aiReviewed ? 'some titles checked' : 'checks incomplete') + '</span>';
   if (b.aiUnavailable) return '<span class="badge warn">' + (b.aiReviewed ? 'AI checked some titles · review incomplete' : 'AI unavailable · store rules used') + '</span>';
   return b.aiReviewed ? '<span class="badge info">AI checked listing titles</span>' : '';
 }
@@ -411,6 +419,19 @@ function renderFloorAiSetting() {
   $('#floorAiSave').disabled = floorAiSaving;
   $('#floorAiStatus').textContent = !floorAiKeySaved ? 'Save a key to turn on AI pricing.'
     : floorAiSet ? 'On · Key saved' : 'Off · Key saved';
+}
+
+async function showFloorAiUsage() {
+  const el = $('#floorAiUsage');
+  if (!el || !auth.enabled || !isManager() || $('#floorAiPanel').hidden) return;
+  el.textContent = 'Checking request count… ';
+  try {
+    const usage = await api('floor/ai-usage');
+    if (!Number.isSafeInteger(usage.calls) || usage.calls < 0) throw new Error();
+    el.textContent = usage.calls.toLocaleString('en-US') + ' AI requests across all registers since midnight UTC. No daily cutoff. ';
+  } catch {
+    el.textContent = 'Request count unavailable. ';
+  }
 }
 
 async function configureFloorAi(body) {
@@ -4883,7 +4904,7 @@ async function fetchFloorAmazonRetry(product, condition, {
   request = floorAmazonRequest, cancelled = () => false, onRetry = () => {}, onComplete,
   pause = () => new Promise(resolve => setTimeout(resolve, 1000)),
 } = {}) {
-  const failed = value => !!(value?.error || value?.incomplete || value?.identityUnavailable && !value.dailyLimit || value?.standard && failed(value.standard)
+  const failed = value => !!(value?.error || value?.incomplete || value?.identityUnavailable && !value.apiLimit || value?.standard && failed(value.standard)
     || value?.cibComparison && failed(value.cibComparison));
   // The normal recovery pass also covers a failed identity request. Reuse
   // completed decisions for this scan, including explicit mismatches. A real
@@ -5030,7 +5051,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
       let searched = false, searchError = null, renewedChecked = false;
       const referenceErrors = {};
       const identityReviews = new Map();
-      let identityUnavailable = false, dailyLimit = false;
+      let identityUnavailable = false, apiLimit = null;
       // An empty platform field or "No Operating System" can go to image
       // review. A named conflicting console still fails the catalog check.
       function previewIssue(item, targetCondition, fallback) {
@@ -5051,10 +5072,10 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         if (!identityReviews.has(offer.asin)) {
           identityReviews.set(offer.asin, request('floor/ai-amazon', {
             game: product['product-name'], platform: product['console-name'], asin: offer.asin,
-          }).catch(err => ({ decision: 'unavailable', dailyLimit:floorAiBudgetError(err) })));
+          }).catch(err => ({ decision: 'unavailable', apiLimit:floorAiBudgetError(err) })));
         }
         const response = await identityReviews.get(offer.asin);
-        if (response?.dailyLimit) dailyLimit = true;
+        if (response?.apiLimit) apiLimit = response.apiLimit;
         const review = ['match', 'mismatch', 'unclear'].includes(response?.decision) ? response : { decision: 'unavailable' };
         if (review.decision === 'unavailable') identityUnavailable = true;
         const checked = { ...offer, amazonIdentity:review };
@@ -5281,7 +5302,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, amazonIdentity: a.amazonIdentity, msrp: a.msrp, msrpSource: a.msrpSource, url: a.url }));
       const publisherCandidates = verified.filter(a => !a.renewedFallback && !AMAZON_RENEWED_RE.test(a.title || ''))
         .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, amazonIdentity: a.amazonIdentity, publishers: a.publishers, publisherSource: a.publisherSource }));
-      return { ...(selected || { found: false }), rejected, matchNotes, searched, references, referenceErrors, renewedChecked, identityUnavailable, ...(dailyLimit ? {dailyLimit:true} : {}),
+      return { ...(selected || { found: false }), rejected, matchNotes, searched, references, referenceErrors, renewedChecked, identityUnavailable, ...(apiLimit ? {apiLimit} : {}),
         msrpCandidates, publisherCandidates, ...(searchError ? { incomplete: true, searchError } : {}) };
     })();
     const entry = { pending, started: Date.now() };
@@ -5505,7 +5526,7 @@ async function loadFloorSales(product) {
 }
 
 const FLOOR_EBAY_LABELS = { search: 'Sold shown in search — item not checked', sold: 'Sold price verified', 'multi-sold': 'Sold search + units sold — review price', ended: 'Ended — not a confirmed sale', offer: 'Accepted offer — price hidden',
-  changed: 'Sale details changed - previous check no longer applies', price: 'Sale price differs — review', mismatch: 'eBay item does not match', location: 'Seller outside North America', 'photo-unclear': 'Edition unconfirmed from photos · review', 'photo-deferred': 'Photo review unavailable · daily limit', 'service-error': 'eBay unavailable — unverified', timeout: 'Time limit reached — unverified', unknown: 'Unverified — review manually', pending: 'Checking sale…', historical: 'Historical evidence — not verified' };
+  changed: 'Sale details changed - previous check no longer applies', price: 'Sale price differs — review', mismatch: 'eBay item does not match', location: 'Seller outside North America', 'photo-unclear': 'Edition unconfirmed from photos · review', 'photo-deferred': 'Photo review unavailable · API billing', 'service-error': 'eBay unavailable — unverified', timeout: 'Time limit reached — unverified', unknown: 'Unverified — review manually', pending: 'Checking sale…', historical: 'Historical evidence — not verified' };
 function floorOutsideEbayWindow(sale, now = Date.now()) {
   const date = sale?.date;
   return /^\d{4}-\d{2}-\d{2}$/.test(date || '') && Number.isFinite(Date.parse(date))
@@ -5705,7 +5726,7 @@ const floorSearchServiceError = result => result?.issues?.some(issue => issue.co
 async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   const state = cur.directEbay;
   if ([state.result, state.standard?.result].some(r => r?.interruptedAt || floorSearchServiceError(r))) return;
-  // Unchecked originals are deferred at the daily photo limit. Additional
+  // Unchecked originals are deferred at an API billing limit. Additional
   // search pages cannot qualify them on this scan.
   if (floorPhotoBudgetHit(cur)) return;
   if (!request || !helper?.search || !floorAiGame(cur) || state.loading || state.shortSearch || state.result?.state !== 'ready'
@@ -5749,7 +5770,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
       attempt.missingShipping = driver.shipping == null;
       attempt.missingLocation = floorSaleLocation(driver) === 'unknown';
     }
-  } catch (err) { attempt.failed = true; attempt.dailyLimit = floorAiBudgetError(err); }
+  } catch (err) { attempt.failed = true; attempt.apiLimit = floorAiBudgetError(err); }
   finally {
     attempt.pending = false;
     if (stopped()) delete state.shortSearch;
@@ -6343,8 +6364,9 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
         && review.observation && checkDescription ? { photoMatched:true } : {}), aiNote: notes.join(' · ') };
     } catch (err) {
       if (abandoned()) return { state:'unknown' };
-      if (requirePhoto && attempt === 1 && floorAiBudgetError(err))
-        return { ...original, state:'photo-unclear', dailyPhotoLimit:true, photoIssue:'daily photo limit', aiNote:'Photo retry reached the daily AI limit. Edition unconfirmed.' };
+      const photoLimit = floorAiBudgetError(err);
+      if (requirePhoto && attempt === 1 && photoLimit)
+        return { ...original, state:'photo-unclear', photoLimit, photoIssue:photoLimit, aiNote:photoLimit + '. Edition unconfirmed.' };
       if (!requirePhoto) return { ...original, aiNote:'AI original-listing check unavailable' };
       photoIssue = err.name === 'TimeoutError' ? 'photo check timed out' : 'photo check unavailable';
       detail = /^AI pricing unavailable \(provider HTTP \d{3}\)\.?$/.test(err.message) ? err.message : '';
@@ -6620,7 +6642,7 @@ function floorBasis(cur = floorCur) {
   const message = checking ? `Checking eBay sales (${state.attempts} checked or in progress); historical references do not stop checks of the next eligible sales.`
     : state?.serviceError ? 'eBay returned its temporary error page. Unchecked listings are not confirmed sold or ended. Retry sale checks later.'
     : evidenceWarning ? evidenceWarning + '. Review the selected eBay sale before labeling.'
-    : topHold?.verification.dailyPhotoLimit ? 'The store reached its daily AI request limit. The photo check could not confirm this sale. Only completed checks can support a higher price.'
+    : topHold?.verification.photoLimit ? 'The API billing limit blocked photo review. The tool could not confirm this sale. Only completed checks can support a higher price.'
     : photoReview ? 'A higher eBay sale was set aside after two photo checks. Review its pictured edition in the excluded listings.'
     : multiSold ? 'Review multi-quantity eBay evidence: Sold appears in search and the original item shows units sold at the same displayed price. Individual transaction prices are not confirmed.'
     : searchReview ? floorSearchReviewWarnings(cur).map(w => w.detail).join(' ')
@@ -6828,7 +6850,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
   const pool = floorToyFamily(cur.product) ? Object.entries(cur.sales || {}).flatMap(([condition, rows]) =>
     rows.filter((s) => floorFigureSaleCondition(s, condition) === cur.condition)) : cur.sales?.[cur.condition] || [];
   const unique = floorMergedSales(cur, floorToyFamily(cur.product) ? [...new Map(pool.map((s) => [floorSaleKey(s), s])).values()] : pool);
-  const dailyPhotoLimit = floorPhotoBudgetHit(cur);
+  const photoLimit = floorPhotoBudgetHit(cur);
   const sales = unique.map((s, i) => {
     const titleIssue = floorSaleListingMismatch(s, cur.product);
     const aiTitleMatch = floorAiTitleMatch(cur, s, false, titleIssue);
@@ -6856,7 +6878,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
       else if (floorSaleEvidenceChanged(s, checked)) checked = { state: 'changed' };
       verification = checked;
     }
-    if (!invalid && dailyPhotoLimit && (!checked || checked.state === 'unknown')) verification = { state:'photo-deferred' };
+    if (!invalid && photoLimit && (!checked || checked.state === 'unknown')) verification = { state:'photo-deferred' };
     // A timed-out item check must not promote the next unchecked search
     // card. Keep confirmed sales and their ordinary review/price rules.
     if (!invalid && (cur.targetedEbay?.serviceError || cur.targetedEbay?.timedOut || cur.directEbay?.timedOut)
@@ -9089,7 +9111,7 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   checks.push(...(cur.amazon?.matchNotes || []));
   if (cur.ebayChecks?.unavailable) checks.push('Optional eBay check unavailable. Check the helper status above and retry the listing.');
   if (sales.some(s => s.verification?.state === 'multi-sold')) checks.push('Multi-quantity eBay evidence included for review: Sold search price matches the original item price and visible units-sold count. Individual transaction prices are not confirmed.');
-  if (sales.some(s => s.verification?.state === 'photo-deferred')) checks.push('Daily AI limit reached. Using previously confirmed sales or the normal market fallback.');
+  if (sales.some(s => s.verification?.state === 'photo-deferred')) checks.push('AI photo checks blocked by API billing. Using previously confirmed sales or the normal market fallback.');
   if (sales.some(s => s.verification?.state === 'photo-unclear')) checks.push('Price-raising sale excluded after a second photo check could not confirm the pictured edition.');
   if (sales.some(s => s.verification?.skipped)) checks.push('Unreadable eBay listings were skipped from automatic pricing and need manual review; they are not confirmed sold or ended');
   if (sales.some(s => s.verification?.state === 'unknown' && !s.verification.skipped)) checks.push('An eBay listing could not be verified. It remains PriceCharting evidence, not a verified sale; review manually');
@@ -9434,7 +9456,7 @@ function runFloorAi(cur, owner = cur) {
         state.restored[item.key] = { reason: item.reconsider, quote };
     }
     fresh.forEach(item => state.checked.add(item.key));
-  }).catch(err => { state.failed = true; state.dailyLimit = floorAiBudgetError(err); }).finally(() => {
+  }).catch(err => { state.failed = true; state.apiLimit = floorAiBudgetError(err); }).finally(() => {
     state.pending = false;
     if (reviews[scope] === state && floorCur === owner && owner.aiReviews === reviews
       && (owner.condition === evidence.condition || evidence.condition === 'cib' && floorNeedsCibFloor(owner))) renderFloorPricer();
@@ -9524,7 +9546,7 @@ function floorAiBasis(cur, b) {
   }
   const quick = floorQuickPricing(cur), state = cur.aiReviews?.[floorAiScope(cur, quick)];
   const checks = [...b.checks];
-  if (state?.failed) checks.push(state.dailyLimit ? 'Daily AI request limit reached. Earlier title decisions still apply.' : 'AI listing check unavailable. Store pricing rules applied.');
+  if (state?.failed) checks.push(state.apiLimit ? state.apiLimit + '. Earlier title decisions still apply.' : 'AI listing check unavailable. Store pricing rules applied.');
   if (state?.checked.size) checks.push(`${state.model || 'AI'} checked ${state.checked.size} listing titles. Store pricing rules selected the price.`);
   if (b.sale?.aiTitleMatch) checks.push(`AI recovered a comparable originally excluded by title: "${b.sale.title}". Matching evidence: "${b.sale.aiTitleMatch}".`);
   const fixed = b.basis > 0 && (b.from === 'msrp' || b.from === 'switchgs');
@@ -9769,8 +9791,8 @@ function floorHistoryDecision(cur, b, r, sales, incomplete) {
     amazon:quick ? null : floorAmazonLowest(amzCur), used:reference('used'), new:reference('new'), renewed:reference('renewed'),
     amazonStatus:quick ? 'Skipped' : !a ? 'Not checked' : a.error || a.incomplete || floorAmazonIdentityUnavailable(a)
       ? 'Incomplete' : a.loading ? 'Pending' : !a.found ? 'No verified match' : (amzCur === origin ? '' : 'Standard · ') + (r.cibFloor ? 'CIB · ' : '') + kind,
-    helper:floorHelperSummary, ai:floorAiBudgetHit(cur) || floorAiBudgetHit(origin) ? 'Daily AI limit reached' : b.aiUnavailable || aiState?.failed ? 'Unavailable' : b.aiReviewed || aiState?.checked?.size ? 'Titles checked'
-      : !floorAiSet ? 'Off' : aiState?.pending ? 'Pending when priced' : 'No title decision',
+    helper:floorHelperSummary, ai:floorScanAiLimit(cur) || (b.aiUnavailable || aiState?.failed ? 'Unavailable' : b.aiReviewed || aiState?.checked?.size ? 'Titles checked'
+      : !floorAiSet ? 'Off' : aiState?.pending ? 'Pending when priced' : 'No title decision'),
     research:quick ? 'Quick pricing' : [direct?.result?.state || 'No direct search', target?.serviceError && 'Item check unavailable',
       ...warnings, incomplete && 'Incomplete'].filter(Boolean).join(' · ')
   };
@@ -10646,6 +10668,7 @@ function showView(name) {
   if (name === 'log') loadLog();
   if (name === 'hardware') renderHardware();
   if (name === 'settings') {
+    void showFloorAiUsage();
     if (settingsDirty) { renderTokenStatus(); renderAmazonStatus(); } else fillSettingsForm(); // keep unsaved edits
   }
   if (name === 'bulk') showBulk();

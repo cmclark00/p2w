@@ -1847,20 +1847,20 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
     await cancelled.run('fetchFloorAmazonRetry({...product,upc:""},"loose",{request,cancelled:()=>stop,onRetry:()=>{stop=true;},pause:async()=>{}})');
     assert.equal(attempts,1,'No retry after switching lookup');
   });
-  await test('daily AI limit keeps Amazon unverified without repeating the failed identity review', async () => {
+  await test('API credit exhaustion keeps Amazon unverified without repeating the failed identity review', async () => {
     const a=candidate('B000000001');
     let reads=0;
     const e=engine(async(route,params)=>{
       if(route==='amazon/catalog')return {candidates:[a]};
       if(route==='floor/ai-amazon'){
         reads++;
-        throw Object.assign(Error('Daily AI request limit reached.'),{status:429});
+        throw Object.assign(Error('API credits exhausted.'),{status:429});
       }
       return offer(a,2500);
     });
     const r=await e.run('floorAiSet=true;fetchFloorAmazonRetry(product,"loose",{request,pause:async()=>{}})');
     assert.equal(r.identityUnavailable,true);
-    assert.equal(r.dailyLimit,true);
+    assert.equal(r.apiLimit,'API credits exhausted');
     assert.equal(r.found,false);
     assert.equal(reads,1);
   });

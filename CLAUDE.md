@@ -504,8 +504,11 @@ The site's **only server-side code**. Everything else is static.
   CIB qualifies for quick pricing, explicitly load the selected PriceCharting
   page once for the comparison, including on saved rechecks. Read the current
   snapshot from the scan so an old loading placeholder cannot block pricing.
-  A daily AI cap is shared across review types. Show partial title checks,
-  retain confirmed evidence, and keep unconfirmed price-raising sales out.
+  AI pricing has no local daily cutoff. Manager Settings reads an informational
+  UTC-day count of API attempts across registers (GET floor/ai-usage).
+  Cached decisions cost no requests. Never let the counter gate pricing.
+  Treat actual provider credit or spend errors separately from transient
+  rate limits. Retain confirmed evidence and keep unconfirmed increases out.
 - **Interactive full research** has no total time cutoff. Each real marketplace
   request renews a 60-second inactivity watchdog. A stall gets one automatic
   retry with completed evidence preserved. If eBay stalls again, the guide

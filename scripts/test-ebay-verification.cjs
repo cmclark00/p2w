@@ -561,15 +561,15 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   capped.quickPricingEnabled=true;
   capped.ebayChecks={results:{'111111111113':{state:'sold'}}};
   let quotaCalls=0;
-  ctx.quotaApi=async()=>{quotaCalls++;throw Object.assign(Error('Daily AI request limit reached.'),{status:429})};
+  ctx.quotaApi=async()=>{quotaCalls++;throw Object.assign(Error('API credits exhausted.'),{status:429})};
   vm.runInContext('api=quotaApi',ctx);
   await invoke('runFloorTargetedEbay',capped,()=>{},()=>false,{targetedAvailable:async()=>true,
     checkTargeted:async()=>({...page,price:5000})});
-  assert.equal(quotaCalls,2,'one real retry, then the known daily limit stops further checks');
+  assert.equal(quotaCalls,2,'one real retry, then the known credit error stops further checks');
   assert.equal(result(capped).r.price,2500,'a previously confirmed match still wins');
   assert.equal(invoke('floorSales',capped).find(s=>s.price===4000).verification.state,'photo-deferred');
   const badge=invoke('floorAiBadges',capped,{aiReviewed:true,aiUnavailable:true});
-  assert.match(badge,/Daily AI limit reached .*some titles checked/);
+  assert.match(badge,/API credits exhausted .*some titles checked/);
   assert.doesNotMatch(badge,/AI unavailable/);
   assert.match(invoke('floorAiBadges',{product},{aiReviewed:true,aiUnavailable:true}),/review incomplete/);
   assert.equal(invoke('floorAiBudgetError',{status:429,message:'Provider rate limit'}),false);

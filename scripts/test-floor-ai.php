@@ -22,12 +22,13 @@ if (floor_ai_decisions($response, $listings) !== null) throw new RuntimeExceptio
 echo "PASS two-way AI listing decisions\n";
 
 // Exercise the authenticated route's review function with a stand-in provider.
-// Capture the actual multimodal request and run the same cache and quota code.
+// Capture the actual multimodal request and run the same cache and usage counter.
 function data_path(string $name): string { return $GLOBALS['fixtureDir'] . '/' . $name; }
 function fail(int $status, string $message): void { throw new RuntimeException($message, $status); }
 function respond_raw(int $status, string $body): void { throw new RuntimeException($body, $status); }
 function http_send($method, $url, $headers, $body): array {
   $GLOBALS['sent'][] = json_decode($body, true);
+  if (isset($GLOBALS['providerError'])) return [429,json_encode(['error'=>['code'=>$GLOBALS['providerError'],'message'=>'private detail']])];
   return [200,json_encode(['status'=>'completed','output'=>[['content'=>[['type'=>'output_text',
     'text'=>json_encode($GLOBALS['answer'])]]]]])];
 }
@@ -65,6 +66,8 @@ $photo = 'https://i.ebayimg.com/images/g/Ab~-Example/s-l1600.webp';
 $input = ['game'=>'Twisted Metal 4','platform'=>'Playstation','condition'=>'cib','item'=>'286469968834',
   'title'=>'Twisted Metal 4 PS1 CIB','price'=>6995,'state'=>'unknown','statusText'=>'Sold on October 19.','photos'=>[$photo]];
 try {
+  $usageFile = data_path('floor-ai-usage.json');
+  file_put_contents($usageFile, json_encode(['date'=>gmdate('Y-m-d'), 'calls'=>500]));
   $answer = ['statusQuote'=>'Sold on October 19.','photo'=>'consistent','observation'=>'Twisted Metal 4 PS1 disc'];
   $decision = review_fixture($input);
   if (!$decision['saleConfirmed'] || $decision['photo'] !== 'consistent'
@@ -76,7 +79,7 @@ try {
   $busyStripe = fopen($lockFiles[0], 'c');
   if (!flock($busyStripe, LOCK_EX | LOCK_NB)) throw new RuntimeException('Finished review still holds its lock');
   try { review_fixture($input); } finally { fclose($busyStripe); }
-  if (count($sent) !== 1) throw new RuntimeException('Cache repeated a provider request');
+  if (count($sent) !== 1 || floor_ai_usage()['calls'] !== 501) throw new RuntimeException('Request 501 blocked or cache hit counted');
   $answer['descriptionConflict'] = 'Two controllers included.';
   $decision = review_fixture($input + ['checkDescription'=>true]);
   if (!$decision['descriptionRead'] || $decision['descriptionConflict'] !== $answer['descriptionConflict']
@@ -211,6 +214,26 @@ try {
     throw new RuntimeException('Sparse discovery lost the game identity or repeated its model call');
   review_fixture(array_replace($search,['words'=>['Scarface']]),400,'floor_ai_search');
   echo "PASS sparse Scarface search suggestion and cache\n";
+  if (floor_ai_usage()['calls'] !== 500 + count($sent)) throw new RuntimeException('Wrong request count');
+  file_put_contents($usageFile, json_encode(['date'=>'2000-01-01','calls'=>9876]));
+  if (floor_ai_usage()['calls'] !== 0) throw new RuntimeException('Count must roll over at midnight UTC');
+  foreach (['credit_balance_exhausted'=>'API credits exhausted.', 'project_spend_limit_exceeded'=>'API billing or usage limit reached.',
+      'rate_limit_exceeded'=>'AI pricing unavailable (provider HTTP 429).'] as $providerError=>$message) {
+    try { floor_ai_request([], 'fixture'); throw new RuntimeException('Missing error'); }
+    catch (RuntimeException $e) {
+      if ($e->getMessage() !== $message || $e->getCode() !== ($providerError === 'rate_limit_exceeded' ? 503 : 429)) throw $e;
+    }
+  }
+  unset($providerError);
+  if (floor_ai_usage()['calls'] !== 3) throw new RuntimeException('Failed requests went uncounted');
+  unlink($usageFile);
+  mkdir($usageFile);
+  try {
+    $before = count($sent);
+    floor_ai_request([], 'fixture');
+    if (count($sent) !== $before + 1) throw new RuntimeException('Usage counter blocked pricing');
+  } finally { rmdir($usageFile); }
+  echo "PASS no local daily cap, cached hits, UTC rollover and distinct provider errors\n";
 } finally {
   foreach (glob($fixtureDir . '/cache/*') ?: [] as $file) unlink($file);
   if (is_dir($fixtureDir . '/cache')) rmdir($fixtureDir . '/cache');

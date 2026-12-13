@@ -80,7 +80,6 @@ function floor_ai_cached(string $hash, callable $review): void {
   try {
     $out = floor_ai_cached_result($file);
     if ($out === null) {
-      floor_ai_reserve_call();
       $decision = $review();
       $out = json_encode($decision);
       // A missing gallery or inconclusive review should not suppress a
@@ -91,22 +90,41 @@ function floor_ai_cached(string $hash, callable $review): void {
   respond_raw(200, $out);
 }
 
-function floor_ai_reserve_call(): void {
-  $budget = fopen(data_path('floor-ai-usage.json'), 'c+');
-  if (!$budget || !flock($budget, LOCK_EX)) fail(503, 'AI pricing is busy.');
-  $usage = json_decode(stream_get_contents($budget), true);
+// Manager diagnostics only. Count actual attempts, including provider
+// failures, but never reject a review based on the count or a metrics error.
+function floor_ai_usage(bool $record = false): array {
+  $file = data_path('floor-ai-usage.json');
   $today = gmdate('Y-m-d');
-  $used = ($usage['date'] ?? '') === $today ? (int)$usage['calls'] : 0;
-  if ($used >= 500) { fclose($budget); fail(429, 'Daily AI request limit reached.'); }
-  rewind($budget);
-  ftruncate($budget, 0);
-  fwrite($budget, json_encode(['date' => $today, 'calls' => $used + 1]));
-  fclose($budget);
+  $unknown = ['date'=>$today, 'calls'=>null];
+  if (!$record && !is_file($file)) return ['date'=>$today, 'calls'=>0];
+  $handle = @fopen($file, $record ? 'c+' : 'rb');
+  if (!$handle) return $unknown;
+  try {
+    if (!flock($handle, $record ? LOCK_EX : LOCK_SH)) return $unknown;
+    $usage = json_decode((string)stream_get_contents($handle), true);
+    $calls = ($usage['date'] ?? '') === $today ? max(0, (int)($usage['calls'] ?? 0)) : 0;
+    $result = ['date'=>$today, 'calls'=>$calls + (int)$record];
+    if ($record) {
+      $json = json_encode($result);
+      if (!rewind($handle) || !@ftruncate($handle, 0) || @fwrite($handle, $json) !== strlen($json)) return $unknown;
+    }
+    return $result;
+  } finally { fclose($handle); }
 }
 
 function floor_ai_request(array $request, string $key): array {
+  floor_ai_usage(true);
   [$status, $body] = http_send('POST', 'https://api.openai.com/v1/responses',
     ['Content-Type: application/json', 'Authorization: Bearer ' . $key], json_encode($request));
+  // Only expose known categories, never provider response bodies or key details.
+  if ($status === 429) {
+    $error = json_decode($body, true)['error'] ?? [];
+    $code = $error['code'] ?? '';
+    if ($code === 'credit_balance_exhausted') fail(429, 'API credits exhausted.');
+    if (in_array($code, ['organization_usage_limit_exceeded', 'organization_spend_limit_exceeded',
+        'project_spend_limit_exceeded', 'api_key_spend_limit_exceeded', 'insufficient_quota'], true)
+        || ($error['type'] ?? '') === 'insufficient_quota') fail(429, 'API billing or usage limit reached.');
+  }
   if ($status !== 200) fail(503, 'AI pricing unavailable (provider HTTP ' . $status . ').');
   return json_decode($body, true) ?: [];
 }
