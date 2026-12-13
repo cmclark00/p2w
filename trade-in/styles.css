@@ -63,6 +63,12 @@ code, kbd { font-family: ui-monospace, Consolas, monospace; font-size: 0.88em; b
 .tabs button.active { background: var(--red); color: #fff; }
 
 #view-sky { max-width: 1024px; }
+#toyForm { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 10px; }
+#toyForm label { flex: 1 1 270px; min-width: 0; }
+#toyName { display: block; width: 100%; margin-top: 4px; }
+#toyHint { margin: 10px 0 0; }
+#skyPanel .section-head { margin-top: 22px; gap: 10px; }
+#skyPanel .section-head > p { max-width: none; }
 #view-sky .sky-reader, #skyResults .panel { display: flex; align-items: center; gap: 24px; flex-wrap: wrap; }
 #view-sky .sky-reader { padding: clamp(20px, 4vw, 40px); --signal: var(--muted); }
 #skyReader[data-state="ok"] { --signal: var(--green); }

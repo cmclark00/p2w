@@ -1,11 +1,55 @@
 'use strict';
-// Standard Portal of Power HID reports. Only ready, activate and query ID block 1.
+// Read-only Portal of Power testing over HID and USB. Only ready, activate and query ID block 1.
 // ID facts: github.com/Texthead1/Skylander-IDs README blob c1ef44a2ae88568dcd15976896ca692d6bd6e21a.
 window.P2WSkylanders = (() => {
   const portal = { vendorId: 0x1430, productId: 0x0150 };
   const hex = n => n.toString(16).toUpperCase().padStart(4, '0');
 
   const xbox360 = { vendorId: 0x1430, productId: 0x1f17 };
+  const xboxOne = [0x09aa, 0x09ab].map(productId => ({ vendorId: 0x1430, productId }));
+  // Xbox One GIP report format (experimental): github.com/arkeyan-forge/forge
+  // docs/runtime/host/portal.md. Only the portal client on a known device.
+  function oneTransport(device) {
+    const iface = device.configuration.interfaces.find(({ alternate: a }) =>
+      a.interfaceClass === 0xff && a.interfaceSubclass === 0x47 && a.interfaceProtocol === 0xd0);
+    const endpoint = direction => iface?.alternate.endpoints.find(e =>
+      e.direction === direction && e.type === 'interrupt' && e.packetSize >= 34);
+    const input = endpoint('in'), output = endpoint('out');
+    if (!input || !output) throw Error('interface');
+    let sequence = 0;
+    async function frame(type, flags, payload, seq = (sequence = sequence % 255 + 1)) {
+      const bytes = new Uint8Array([type, flags, seq, payload.length, ...payload]);
+      const result = await device.transferOut(output.endpointNumber, bytes);
+      if (result.status !== 'ok' || result.bytesWritten !== bytes.length) throw Error('transfer');
+    }
+    const powerOn = () => frame(5, 0x20, [0]);
+    return {
+      interfaceNumber: iface.interfaceNumber, input, powerOn,
+      send(command) {
+        const payload = new Uint8Array(30);
+        payload.set(command);
+        return frame(0x21, 0, payload);
+      },
+      async unwrap(data) {
+        if (data.byteLength < 4) return;
+        const type = data.getUint8(0), flags = data.getUint8(1), seq = data.getUint8(2);
+        // Only single-packet client zero. GIP may pad the length with a zero byte.
+        if (flags & 0xcf) return;
+        let length = data.getUint8(3), offset = 4;
+        if (length & 128) {
+          if (data.byteLength < 5 || data.getUint8(4) !== 0) return;
+          length &= 127;
+          offset++;
+        }
+        if (offset + length > data.byteLength) return;
+        if (flags & 0x10) await frame(1, 0x20, [0, type, flags & 0x20, length, 0, 0, 0, 0, 0], seq);
+        if (type === 2 && (flags & 0x20)) await powerOn();
+        if (type === 0x21 && !(flags & 0x20) && length <= 30)
+          return new DataView(data.buffer, data.byteOffset + offset, length);
+      }
+    };
+  }
+
   // Ready report IDs from Texthead1/Skylanders-Portal-IDs. The store's
   // Xbox 360 Traptanium also returned 02 1A on physical hardware.
   const early = 'Best for single-piece characters. SWAP Force pairs may miss a half. No trap slot.';
@@ -15,12 +59,18 @@ window.P2WSkylanders = (() => {
     const code = (bytes[1] << 8) | bytes[2];
     switch (code) {
       case 0x0128: case 0x0129: case 0x012c: return ["Spyro's Adventure", early];
+      case 0x0134: return ["Spyro's Adventure / Giants", early];
+      case 0x0202: return ['SWAP Force', 'This 3DS model normally uses infrared. Browser scanning requires a USB data connection.'];
+      case 0x0227: if (xbox === 'One') return ['Traptanium · Trap Team', full]; break;
+      case 0x0214:
+        if (xbox === 'One' && bytes[3] === 3 && bytes[4] === 2) return ['SuperChargers', full];
+        break;
       case 0x013c: case 0x0148: return ['Giants', early];
       case 0x013d: return ['Giants / Battlegrounds', early];
       case 0x0140: return ['Battlegrounds', early];
       case 0x0203: return ['SWAP Force', swap];
       case 0x0218: case 0x021b: return ['Traptanium · Trap Team', full];
-      case 0x021a: if (xbox) return ['Traptanium · Trap Team', full]; break;
+      case 0x021a: if (xbox === '360') return ['Traptanium · Trap Team', full]; break;
       case 0x020a:
         if (bytes[3] === 3 && bytes[4] === 2) return ['SuperChargers', full];
         if (bytes[3] === 5 && bytes[4] === 8) return ['Imaginators', swap];
@@ -40,13 +90,58 @@ window.P2WSkylanders = (() => {
     return { character, variant, name, half, key };
   }
 
+  // Share the catalog handoff across readers. A name lookup alone never
+  // counts as a scan. Only show a reader for a line with a supported adapter.
+  const series = {
+    skylanders: { name: 'Skylanders', example: 'Trigger Happy', reader: 'skyPanel' },
+    infinity: { name: 'Disney Infinity', example: 'Jack Sparrow' },
+    amiibo: { name: 'amiibo', example: 'Link' },
+    dimensions: { name: 'LEGO Dimensions', example: 'Gandalf' }
+  };
+
   function mount(search) {
     const el = id => document.getElementById(id);
     const button = el('skyConnect'), results = el('skyResults');
-    const hid = navigator.hid, usb = navigator.usb, xboxButton = el('skyXbox');
+    const selector = el('toySeries'), input = el('toyName');
+    function lookup(view, line, name) {
+      const term = name.trim().replace(/\s+/g, ' ');
+      if (!term) return;
+      const prefix = series[line].name;
+      search(view, term.toLowerCase().startsWith(prefix.toLowerCase() + ' ') ? term : prefix + ' ' + term);
+    }
+    function selectSeries() {
+      disconnect();
+      const selected = series[selector.value];
+      input.value = '';
+      input.placeholder = 'e.g. ' + selected.example;
+      for (const line of Object.values(series)) {
+        if (line.reader) el(line.reader).hidden = line !== selected;
+      }
+      el('toyHint').textContent = selected.reader ? 'Search by name or test a Skylander below.' :
+        selected.name + ' supports name lookup only. Check the figure and variant before pricing.';
+    }
+    selector.addEventListener('change', selectSeries);
+    el('toyForm').addEventListener('submit', event => {
+      event.preventDefault();
+      lookup(event.submitter?.value === 'floor' ? 'floor' : 'trade', selector.value, input.value);
+    });
+    const hid = navigator.hid, usb = navigator.usb;
+    const connections = [
+      { button, filters: [portal], api: hid },
+      { button: el('skyXbox'), xbox: '360', filters: [xbox360], api: usb },
+      { button: el('skyOne'), xbox: 'One', filters: xboxOne, api: usb }
+    ];
+    function controls(active) {
+      for (const option of connections) {
+        option.button.disabled = !option.api || !!active && option !== active;
+        option.button.textContent = option === active ? 'Disconnect' : option.label;
+      }
+    }
     function showModel(session, bytes) {
       const [name, guide] = portalInfo(bytes || [], session.xbox);
-      const family = session.xbox ? 'Xbox 360' : 'Standard USB';
+      const handheld = bytes && (bytes[1] === 1 && bytes[2] === 0x34 || bytes[1] === 2 && bytes[2] === 2);
+      const family = session.xbox ? 'Xbox ' + session.xbox : handheld ? 'Nintendo 3DS' :
+        bytes && name !== 'Model unconfirmed' ? 'Wii / Wii U / PS3 / PS4 USB' : 'Standard USB';
       el('skyModelName').textContent = family + ' · ' + name + (bytes ? ' · ID ' + hex(bytes[1] * 256 + bytes[2]) : '');
       el('skyCompatibility').textContent = guide;
       el('skyModel').hidden = false;
@@ -73,10 +168,7 @@ window.P2WSkylanders = (() => {
       }
       results.replaceChildren();
       el('skyModel').hidden = true;
-      button.textContent = 'Connect Wii / PlayStation';
-      xboxButton.textContent = 'Connect Xbox 360';
-      button.disabled = !hid;
-      xboxButton.disabled = !usb;
+      controls();
       status('', 'Disconnected', 'Connect your Portal of Power', 'Read-only testing. No figure data is changed.');
     }
 
@@ -98,7 +190,7 @@ window.P2WSkylanders = (() => {
           action.type = 'button';
           action.className = view === 'trade' ? 'btn' : 'btn primary';
           action.textContent = label;
-          action.addEventListener('click', () => search(view, query));
+          action.addEventListener('click', () => lookup(view, 'skylanders', query));
           actions.append(action);
         }
         row.append(actions);
@@ -146,6 +238,7 @@ window.P2WSkylanders = (() => {
     function start(session) {
       const device = session.device;
       const send = (...command) => {
+        if (session.one) return session.one.send(command).catch(() => usbError(session));
         if (session.xbox) {
           // Xbox 360 interface 0, interrupt OUT 02 and IN 81. Only R, A and Q.
           const frame = new Uint8Array(20);
@@ -221,8 +314,7 @@ window.P2WSkylanders = (() => {
         }
       };
       showModel(session);
-      if (session.xbox) readXbox(session);
-      else device.addEventListener('inputreport', session.report);
+      if (!session.xbox) device.addEventListener('inputreport', session.report);
       status('busy', 'USB connected', 'Waiting for the portal…', 'Keep this tab open.');
       session.watch = setTimeout(() => {
         status('warn', 'No portal response', 'No status reports received', 'Close other portal apps and reconnect. This USB model may not support direct browser access.');
@@ -242,42 +334,55 @@ window.P2WSkylanders = (() => {
       // An immediate Activate can swallow the Xbox 360 Ready reply. Wait for
       // the model, but still start reading if this revision never sends it.
       if (session.xbox) {
-        session.readyTimer = setTimeout(activate, 650);
-        send(0x52);
+        readXbox(session);
+        if (current !== session) return;
+        const ready = () => {
+          if (current !== session) return;
+          session.readyTimer = setTimeout(activate, 650);
+          send(0x52);
+        };
+        if (session.one) session.one.powerOn().then(ready).catch(() => usbError(session));
+        else ready();
       } else send(0x52).catch(() => {}).then(activate);
     }
 
     function usbError(session) {
       if (current !== session) return;
       disconnect();
-      status('warn', 'Portal unavailable', 'Reconnect the Xbox 360 portal', 'Close other portal apps, then unplug and reconnect the portal. Check that Windows is using WinUSB.');
+      status('warn', 'Portal unavailable', 'Reconnect the Xbox ' + session.xbox + ' portal', 'Close other portal apps, then unplug and reconnect the portal. Check that Windows is using WinUSB.');
     }
 
     async function readXbox(session) {
       try {
         while (current === session) {
-          const { status: state, data } = await session.device.transferIn(1, 32);
+          const input = session.one?.input;
+          const { status: state, data } = await session.device.transferIn(input?.endpointNumber ?? 1, input?.packetSize ?? 32);
           if (current !== session) return;
           if (state !== 'ok' || !data) return usbError(session);
+          if (session.one) {
+            const report = await session.one.unwrap(data);
+            if (report) session.report({ data: report });
+            continue;
+          }
           if (data.byteLength < 5 || data.getUint8(0) !== 11 || data.getUint8(1) !== 20) continue;
           session.report({ data: new DataView(data.buffer, data.byteOffset + 2, data.byteLength - 2) });
         }
       } catch { usbError(session); }
     }
 
-    async function connect(xbox) {
+    async function connect(option) {
+      const { xbox, filters } = option;
       if (current) return disconnect();
       const session = current = { tags: new Map(), xbox };
-      (xbox ? xboxButton : button).textContent = 'Disconnect';
-      (xbox ? button : xboxButton).disabled = true;
+      controls(option);
       status('busy', 'Connecting', 'Choose your portal', 'Select the USB Portal of Power in the browser window.');
       try {
-        const filter = xbox ? xbox360 : portal;
-        const device = xbox ? await usb.requestDevice({ filters: [filter] })
-          : (await hid.requestDevice({ filters: [filter] }))[0];
+        const device = xbox ? await usb.requestDevice({ filters })
+          : (await hid.requestDevice({ filters }))[0];
         if (session !== current) return;
         if (!device) { disconnect(); return; }
-        if (device.vendorId !== filter.vendorId || device.productId !== filter.productId) throw Error();
+        if (!filters.some(f => device.vendorId === f.vendorId && device.productId === f.productId)) throw Error();
+        session.selected = true;
         if (!names) {
           const response = await fetch('skylander-ids.json?v=20261212', { signal: AbortSignal.timeout(7000) });
           if (!response.ok) throw Error('catalog');
@@ -290,28 +395,33 @@ window.P2WSkylanders = (() => {
         if (xbox) {
           if (!device.configuration) await device.selectConfiguration(1);
           if (current !== session) return;
-          await device.claimInterface(0);
+          if (xbox === 'One') session.one = oneTransport(device);
+          await device.claimInterface(session.one?.interfaceNumber ?? 0);
           if (current !== session) return;
         }
         start(session);
       } catch (error) {
         if (session !== current) return;
         disconnect();
-        if (error.name === 'NotFoundError') return;
+        if (!session.selected && error.name === 'NotFoundError') return;
+        if (error.message === 'interface') return status('warn', 'Unsupported connection', 'Xbox One interface unavailable',
+          'The selected portal does not expose the expected USB endpoints. Try a different portal.');
         if (!names && (error.message === 'catalog' || error.name === 'TimeoutError'))
           status('warn', 'Catalog unavailable', 'Could not load figure names', 'Check your connection and retry.');
-        else if (xbox) status('warn', 'Connection unavailable', 'Could not open Xbox 360 portal', 'Check WinUSB on this PC, close other portal apps and reconnect. Allow USB access when prompted.');
+        else if (xbox) status('warn', 'Connection unavailable', 'Could not open Xbox ' + xbox + ' portal', 'Check WinUSB on this PC, close other portal apps and reconnect. Allow USB access when prompted.');
         else status('warn', 'Connection unavailable', 'Could not open the portal', 'Close other portal apps and try again. Allow browser access when prompted.');
       }
     }
 
-    button.disabled = !hid;
-    xboxButton.disabled = !usb;
+    for (const option of connections) {
+      option.label = option.button.textContent;
+      if (option.api) option.button.addEventListener('click', () => connect(option));
+    }
+    controls();
+    selectSeries();
     if (!hid && !usb) {
       status('warn', 'Browser unsupported', 'Open this page in desktop Chrome or Edge', 'This browser does not offer USB HID access.');
     } else {
-      button.addEventListener('click', () => connect(false));
-      xboxButton.addEventListener('click', () => connect(true));
       const unplug = event => { if (event.device === current?.device) disconnect(); };
       hid?.addEventListener('disconnect', unplug);
       usb?.addEventListener('disconnect', unplug);

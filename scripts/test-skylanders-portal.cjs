@@ -33,7 +33,23 @@ const xbox = {
   transferIn(ep,size){assert.equal(ep,1);assert.equal(size,32);return new Promise(resolve=>{receive=resolve;});},
   async transferOut(ep,data){frames.push([ep,...data]);return {status:'ok',bytesWritten:data.length};}
 };
-const usb = {async requestDevice({filters}) {picked=filters;return xbox;},addEventListener(k,f){this[k]=f;}};
+let usbChoice = xbox;
+const one = {
+  ...xbox, productId:0x09aa,
+  configuration:{interfaces:[{interfaceNumber:3,alternate:{
+    interfaceClass:255,interfaceSubclass:0x47,interfaceProtocol:0xd0,
+    endpoints:['in','out'].map((direction,i)=>({endpointNumber:4+i,direction,type:'interrupt',packetSize:64}))
+  }}]},
+  async claimInterface(id){assert.equal(id,3);},
+  transferIn(ep,size){assert.equal(ep,4);assert.equal(size,64);return new Promise(resolve=>{receive=resolve;});}
+};
+async function gip(data,flags=0,op=0x21,length=data.length) {
+  const msg = new Uint8Array(68);
+  msg.set([op,flags,7,length,...data],4);
+  receive({status:'ok',data:new DataView(msg.buffer,4,4+data.length)});
+  await nextTurn();
+}
+const usb = {async requestDevice({filters}) {picked=filters;return usbChoice;},addEventListener(k,f){this[k]=f;}};
 const nextTurn=()=>new Promise(resolve=>setImmediate(resolve));
 async function packet(data) {
   const msg=new Uint8Array(36);
@@ -45,6 +61,8 @@ const window = element();
 vm.runInNewContext(code, {window,document:{getElementById:get,createElement:element},navigator:{hid,usb},
   AbortSignal, setInterval, clearInterval, setTimeout(fn,ms) {timers.set(++next,{fn,ms});return next;},clearTimeout(id) {timers.delete(id);},
   fetch:async url=>{assert.match(url,/^skylander-ids\.json/);return {ok:true,json:async()=>names};}});
+get('toySeries').value='skylanders';
+get('skyOne').textContent='Connect Xbox One (beta)';
 const tester = window.P2WSkylanders.mount((...a)=>searches.push(a));
 const tick = time=>{for(const [id,t] of [...timers]) if(t.ms===time){timers.delete(id);t.fn();}};
 const send = data=>{const buf=new Uint8Array(36); buf.set(data,4); listener({data:new DataView(buf.buffer,4,32)});};
@@ -60,7 +78,8 @@ const title=()=>get('skyTitle').textContent;
   choice=[]; await get('skyConnect').click(); assert.equal(device.opened,false);
   choice=[device];await get('skyConnect').click();
   assert.equal(device.opened,true);
-  for(const [id,model] of [[[1,72],/Giants/],[[2,3],/SWAP Force/],[[2,10,3,2],/SuperChargers/],
+  for(const [id,model] of [[[1,52],/Nintendo 3DS.*Giants/],[[2,2],/Nintendo 3DS.*SWAP Force/],
+    [[1,72],/Wii U.*Giants/],[[2,3],/SWAP Force/],[[2,10,3,2],/SuperChargers/],
     [[2,10,5,8],/Imaginators/],[[2,24],/Traptanium/],[[2,255],/unconfirmed/]]) {
     send([82,...id]);assert.match(get('skyModelName').textContent,model);
   }
@@ -72,7 +91,7 @@ const title=()=>get('skyTitle').textContent;
   respond(0,16,0,0x20);assert.equal(result().length,0);
   respond(0,16,0,0x20);assert.equal(result()[0].children[0].children[0].textContent,'Spyro');
   for(const b of result()[0].children[1].children)b.click();
-  assert.deepEqual(searches,[['trade','Spyro'],['floor','Spyro']]);
+  assert.deepEqual(searches,[['trade','Skylanders Spyro'],['floor','Skylanders Spyro']]);
   status(0);respond(0,16,0);assert.equal(result().length,0);
   status(1);respond(0,112,5634);respond(0,112,4614);assert.match(title(),/Could not confirm/);
   status(0);status(1);respond(0,112,6321);respond(0,112,6321);
@@ -110,6 +129,49 @@ const title=()=>get('skyTitle').textContent;
   tester.disconnect();
   rejectClaim=true;await get('skyXbox').click();assert.match(title(),/Could not open Xbox/);
   assert.equal(xbox.opened,false);assert.equal(get('skyConnect').disabled,false);
+  usbChoice=one; frames.length=0;
+  await get('skyOne').click();await nextTurn();
+  assert.deepEqual(Array.from(picked,f=>[f.vendorId,f.productId]),[[0x1430,0x09aa],[0x1430,0x09ab]]);
+  assert.equal(get('skyXbox').disabled,true);
+  assert.deepEqual(frames[0],[5,5,32,1,1,0]);
+  assert.deepEqual(frames[1].slice(0,6),[5,33,0,2,30,82]);
+  await gip([82,2,39],0,33,30); // truncated
+  await gip([82,2,39],32);await gip([82,2,39],1);await gip([82,2,39],0,32);
+  assert.equal(frames.length,2);
+  await gip([82,2,39],16);
+  assert.deepEqual(frames[2],[5,1,32,7,9,0,33,0,3,0,0,0,0,0]);
+  assert.match(get('skyModelName').textContent,/Xbox One.*Traptanium.*0227/);
+  await gip([83,1,0,0,0]);tick(100);
+  const reply=[81,16,1,19,...Array(15).fill(0)];
+  await gip(reply);assert.equal(result().length,0);
+  await gip(reply);assert.equal(result()[0].children[0].children[0].textContent,'Trigger Happy');
+  const reads=frames.filter(f=>f[1]===33);
+  assert.deepEqual(reads.map(f=>f[5]),[82,65,81,81]);
+  assert.ok(reads.every(f=>f.length===35 && f[0]===5 && (f[5]!==81 || f[7]===1)));
+  get('toySeries').value='infinity';get('toySeries').change();
+  assert.equal(one.opened,false);assert.equal(result().length,0);assert.equal(timers.size,0);
+  assert.equal(get('skyOne').textContent,'Connect Xbox One (beta)');
+  await gip([83,1,0,0,0]);assert.equal(timers.size,0);
+  for (const [line,name,query] of [['infinity',' Jack   Sparrow ','Disney Infinity Jack Sparrow'],
+    ['amiibo','amiibo Link','amiibo Link'],['dimensions','Gandalf','LEGO Dimensions Gandalf']]) {
+    get('toySeries').value=line;get('toySeries').change();
+    assert.equal(get('skyPanel').hidden,true);assert.equal(get('toyName').value,'');
+    for(const value of ['trade','floor']){
+      get('toyName').value=name;get('toyForm').submit({preventDefault(){},submitter:{value}});
+      assert.deepEqual(searches.pop(),[value,query]);
+    }
+  }
+  get('toySeries').value='skylanders';get('toySeries').change();
+  assert.equal(get('skyPanel').hidden,false);
+  one.productId=0x09ab; await get('skyOne').click();await nextTurn();
+  await gip([82,2,20,3,2]);assert.match(get('skyModelName').textContent,/Xbox One.*SuperChargers/);
+  usb.disconnect({device:one});assert.equal(one.opened,false);
+  const count=frames.length;
+  one.configuration.interfaces=[];await get('skyOne').click();
+  assert.equal(one.opened,false);assert.match(title(),/interface unavailable/);
+  usbChoice=xbox;await get('skyOne').click();
+  assert.equal(xbox.opened,false);assert.equal(frames.length,count);
+  console.log('PASS simulated Xbox One frames, USB and 3DS models, series switching and four catalog handoffs');
   console.log('PASS Xbox 360 framing, portal models, ID confirmation, detach and busy device');
   console.log('PASS read-only portal, missing/unstable reads, ID confirmation, variant and SWAP safety, handoffs, unplug and cleanup');
 })().catch(e=>{tester.disconnect();console.error(e);process.exitCode=1;});

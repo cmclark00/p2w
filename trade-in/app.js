@@ -8572,8 +8572,7 @@ let skyTester;
 function wireEvents() {
   const skyTab = $('.tabs button[data-view="sky"]');
   if (typeof window !== 'undefined' && window.P2WSkylanders && skyTab && $('#view-sky')) {
-    skyTester = window.P2WSkylanders.mount((view, figure) => {
-      const query = 'Skylanders ' + figure;
+    skyTester = window.P2WSkylanders.mount((view, query) => {
       showView(view);
       const input = $(view === 'trade' ? '#scanInput' : '#floorScan');
       input.value = query;

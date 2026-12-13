@@ -614,12 +614,23 @@ Offline-playable exclusions such as Evolve remain separate, and future dates
 never automatically turn a game into a dead game. An absent title has not been
 verified.
 
-**Skylanders** tests a USB Portal of Power in desktop Chrome or Edge on the live
-site. Click **Connect Xbox 360** or **Connect Wii / PlayStation** and select
-the portal (sometimes listed as **Spyro Portal**). Windows needs the built-in
-WinUSB driver assigned to the Xbox 360 portal once per testing PC. No running
-helper is needed. The tester shows the model when the portal reports a known
-ID. Open **Which figures can I test?** for the compatibility guide. Place
+**Toys To Life** lets you choose Skylanders, Disney Infinity, amiibo or
+LEGO Dimensions. Enter a figure name and choose **Search Trade-In** or
+**Search Floor Pricing**. Check the variant in the results. Only Skylanders
+has a reader. A name search does not test a figure.
+
+For Skylanders, plug in the portal and choose the matching connection in
+desktop Chrome or Edge. Select the portal (sometimes listed as **Spyro
+Portal**). No running helper is needed.
+
+- **Xbox 360** is the hardware-tested option. **Xbox One** is experimental.
+  Both need WinUSB assigned to the portal on Windows for browser access.
+- **Wii / Wii U / PS3 / PS4 / 3DS USB** uses the standard USB connection.
+  Older 3DS portals with a mini-USB data port are experimental. The
+  infrared-only 3DS SWAP Force model has no USB connection.
+
+The tester shows the model when the portal reports a known ID.
+Open **Which figures can I test?** for the compatibility guide. Place
 one figure on the portal or one trap in a supported slot.
 A successful read means the tag returned the same ID twice. Check the physical
 variant, then use **Search Trade-In** or **Search Floor Pricing** to review the
