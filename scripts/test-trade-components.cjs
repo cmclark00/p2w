@@ -15,6 +15,49 @@ run(`tokenSet=true;var calls=0,resolveLookup,rejectLookup,notices=[];
   var fresh=()=>({id:'line',pcId:'123',source:'pc',category:'game',name:'Example Adventure',platform:'Playstation 2',
     condition:'manual',qty:1,prices:{'manual-only-price':1000,'loose-price':2000,'cib-price':4000,'retail-cib-buy':2400,'box-only-price':800},deductions:[]});
   var line=fresh();trade.lines=[line];`);
+// Instrument offers are calculated from the normal, already-rounded trade line.
+const instrument = { source:'pc', category:'accessory', name:'Rock Band Drum Kit', platform:'Xbox 360',
+  condition:'loose', qty:2, prices:{'retail-loose-buy':3600,'retail-cib-buy':6000,'retail-new-buy':7200,'cib-price':12000} };
+const offer = overrides => {
+  ctx.testItem = {...instrument,...overrides};
+  const {base,cash,credit}=run('priceLine(testItem)');
+  return [base,cash,credit];
+};
+for (const name of ['Rock Band Drum Kit','Rock Band 4 Fender Stratocaster with Dongle','Rock Band 3 Wireless Keyboard',
+  'Guitar Hero Live Guitar [No Dongle]','Guitar Hero Microphone','Guitar Hero II X-Plorer','The Beatles: Rock Band Bass',
+  'Guitar Hero III [Guitar Only]','PDP Riffmaster Wireless Guitar Controller','Rock Band Pro Cymbals']) {
+  assert.deepEqual(offer({name}),[3600,1000,1200],name);
+}
+for (const name of ['Rock Band','Guitar Hero III','Guitar Hero Live [Game Only]','Guitar Hero Live [No Guitar]','Rock Band Metal Track Pack',
+  'Guitar Hero Guitar USB Receiver','Rock Band Drum Pedal','Guitar Hero Les Paul Faceplate','Rock Band Guitar Strap',
+  'DJ Hero Turntable','Rocksmith Guitar Cable','Nintendo DS Lite [Guitar Hero Limited Edition Pack]']) {
+  assert.deepEqual(offer({name}),[3600,3000,3600],name);
+}
+for (const name of ['Guitar Hero World Tour [Band Kit]','Rock Band 4 [Guitar Bundle]','Rock Band [Special Edition]']) {
+  assert.deepEqual(offer({name,category:'game',condition:'cib'}),[6000,1400,2100],name);
+  assert.deepEqual(offer({name,category:'game',condition:'manual',prices:{'manual-only-price':1000,'cib-price':12000}}),[1000,300,450]);
+}
+assert.deepEqual(offer({condition:'new'}),[7200,2000,2400]);
+assert.deepEqual(offer({prices:{}}),[null,null,null]);
+assert.deepEqual(offer({cashOverride:1900}),[3600,1900,2280]);
+assert.deepEqual(offer({creditBonus:50}),[3600,1000,1500]);
+const hw={source:'hw',condition:'unit',name:'Guitar Hero Guitar Controller',hwPrices:{unit:3000,parts:500}};
+assert.deepEqual(offer(hw),[3000,1000,1200]);
+assert.match(run('guideCondBtns({...testItem,...testItem.hwPrices})'),/Working <b>\$10\.00/);
+assert.deepEqual(offer({...hw,condition:'parts'}),[500,166,166],'existing round-down policy');
+assert.deepEqual(offer({...hw,name:'Wireless Controller',matchedFrom:'Guitar Hero Les Paul'}),[3000,1000,1200]);
+assert.deepEqual(offer({...hw,condition:'thirdparty'}),[600,200,240]);
+assert.deepEqual(offer({...hw,condition:'cib'}),[6000,1666,2000]);
+run("var testSettings={...settings,deductions:[{id:'damage',amount:600}]};");
+assert.equal(run("priceLine({...testItem,condition:'unit',deductions:['damage']},testSettings).cash"),800);
+offer({});
+run('trade.lines=[testItem]');
+assert.equal(run('tradeTotals().cash'),2000);
+assert.equal(run('tradeTotals().credit'),2400);
+assert.equal(run('tradeItems()[0].cash'),1000);
+assert.equal(run('tradeItems()[0].credit'),1200);
+assert.equal(run('JSON.stringify(trade.lines[0])'),JSON.stringify(instrument));
+run('trade.lines=[line]');
 assert.equal(run('priceLine(line).cash'),300);
 assert.equal(run('priceLine(line).credit'),450);
 assert.equal(run('tradePcValue(line)'),1000);
@@ -202,5 +245,5 @@ run('trade.lines=[line]');
   await run('first');assert.equal(run('line.prices[MANUAL_KEY]'),undefined,'Removed manual ignores stale response');
   run('line={...fresh(),prices:{}};trade.lines=[line];first=loadTradeManualPrices(line);resolveLookup({id:"999","manual-only-price":1000});');
   await run('first');assert.equal(run('priceLine(line).cash'),null,'Wrong product never supplies a manual price');
-  console.log('Manual-only payouts, cardboard/plastic rules, packaging overrides, persistence and component loading checks passed.');
+  console.log('Instrument offers, manual-only payouts, cardboard/plastic rules, packaging overrides, persistence and component loading checks passed.');
 })().catch(e=>{console.error(e);process.exitCode=1;});

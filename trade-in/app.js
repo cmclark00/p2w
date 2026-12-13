@@ -951,6 +951,31 @@ function roundOffer(cents, s) {
   return fn(cents / step + 1e-9) * step;
 }
 
+// Trade only. Strip the franchise before looking for a physical instrument:
+// "Guitar Hero III" is software, "Guitar Hero III Guitar" is hardware.
+// Some controllers are catalogued by model without the franchise in the name.
+function bandInstrument(name) {
+  const title = norm(name);
+  if (!title || RHYTHM_CONSOLE_RE.test(title) || /\b(?:game|disc|disk|software|case|box|manual) only\b/.test(title)) return false;
+  const item = title.replace(/\b(?:guitar ?hero|rock ?band)\b/g, ' ');
+  const branded = item !== title;
+  const model = /\b(?:riff ?master|fender (?:stratocaster|jaguar|mustang|telecaster)|red ?octane x ?plorer|x ?plorer guitar|guitar x ?plorer|les paul (?:wireless )?guitar)\b/;
+  if (!branded && !model.test(title)) return false;
+  if (/\b(?:no|without) (?:instruments?|guitars?|drums?|grip|controller)\b/.test(item)) return false;
+  // A guitar WITH a receiver is still a guitar. A receiver FOR a guitar isn't.
+  const main = item.replace(/\b(?:with|without|w|no|includes|including|plus|and)\b.*$/, '');
+  if (/\b(?:dongles?|receivers?|adapters?|cables?|pedals?|straps?|stands?|faceplates?|sticks?|drumsticks?|battery|cover|bags?|cases?|replacement|neck|pickguards?|repair kit)\b/.test(main)) return false;
+  if (!branded) return true;
+  return rhythmKind(name) === 'bundle'
+    || /\b(?:instruments?|controllers?|guitars?|bass|drums?|drumset|cymbals?|keyboards?|keytar|mics?|microphones?|grip|stratocaster|telecaster|les paul|jaguar|mustang|x ?plorer|riff ?master|band kit|band in a box)\b/.test(item);
+}
+
+function instrumentTrade(line) {
+  return (line.source === 'pc' || line.source === 'hw')
+    && !isCaseLine(line) && !isManualLine(line) && !isCaseManualLine(line)
+    && (bandInstrument(line.name) || bandInstrument(line.matchedFrom));
+}
+
 // Staff can type a line's cash offer (line.cashOverride, cents each). It is the final cash for the item, and
 // store credit keeps the line's normal credit-to-cash ratio. Management can also give one item a custom
 // store credit: credit = cash + line.creditBonus %.
@@ -961,8 +986,16 @@ function priceLine(line, s = settings) {
     // Custom items are always priced this way, so they don't get the "Cash edited" flag.
     p = { ...p, cash: line.cashOverride, credit: roundOffer(line.cashOverride * ratio, s), dontBuy: false, cashEdited: line.source !== 'custom', guideDontBuy: p.dontBuy };
   }
-  if (line.creditBonus == null || p.cash == null || p.dontBuy) return p;
-  return { ...p, credit: roundOffer((p.cash * (100 + line.creditBonus)) / 100, s), customCredit: true };
+  if (p.cash == null || p.dontBuy) return p;
+  if (line.creditBonus != null) {
+    p = { ...p, credit: roundOffer((p.cash * (100 + line.creditBonus)) / 100, s), customCredit: true };
+  }
+  // Divide the finished per-item offers once, after deductions and before quantity.
+  // A staff-entered Cash amount is already final. Keep the original value for inventory.
+  if (line.cashOverride == null && instrumentTrade(line)) {
+    return { ...p, cash: roundOffer(p.cash / 3, s), credit: roundOffer(p.credit / 3, s), instrumentRate: true };
+  }
+  return p;
 }
 
 // The line's normal credit bump (% more than cash), e.g. 50 for games, 20 for hardware.
@@ -1044,6 +1077,7 @@ function tradeManualNote(p) {
   const m = p.noManual;
   if (!m) return '';
   if (p.cashEdited) return 'Staff cash offer';
+  if (m.method === 'complete-copy' && p.instrumentRate) return 'CIB less manual, then instrument rate: ' + money(p.cash) + ' cash';
   if (m.method === 'complete-copy') return `CIB cash ${money(m.cibCash)} − manual ${money(m.manualCost)} = ${money(p.cash)}`;
   if (m.method === 'sell-as-is') return `Sell as-is: ${money(p.cash)} cash${m.manualCost == null ? ' · Manual cost unavailable' : ' · Better offer than completing'}`;
   return 'Completion not practical or prices missing — review and enter a cash offer';
@@ -1688,6 +1722,7 @@ function updateRow(tr, line) {
       flags.push(`<span class="badge info">${HW_PC_CONDITIONS[line.condition]} minimum: ${from} +${pctText(settings.boxedStepPct)}%</span>`);
     }
   }
+  if (p.instrumentRate) flags.push('<span class="badge guide">Instrument &middot; 1/3 cash and credit</span>');
   if (p.cashEdited) flags.push('<span class="badge edited">Cash edited</span>');
   if (p.guideDontBuy) flags.push(`<span class="badge warn">Guide says don't buy: ${esc(p.guide.note)}</span>`);
   if (p.customCredit) flags.push(`<span class="badge edited">Custom store credit +${line.creditBonus}%</span>`);
@@ -2088,17 +2123,22 @@ function basisPrice(raw, cond, category = guessCategory(raw['product-name'] || '
 // Result buttons show the flat price for steering wheels etc., which pay the same in any condition.
 const flatOr = (name, price) => (flatItemMatch(name) ? settings.flatItems.amount : price);
 const condBtn = (cond, label, price) => `<button type="button" class="cond-btn" data-cond="${cond}">${label} <b>${money(price)}</b></button>`;
-const thirdPartyBtn = (hw) => (takesThirdParty(hw) ? condBtn(THIRD_PARTY, '3rd party', flatOr(hw.name, thirdPartyPrice(hw))) : '');
 // CIB/New buttons for hardware, priced from a PriceCharting product (with the controller minimums when unit is given).
 const pcCondBtns = (p, hw) => Object.entries(HW_PC_CONDITIONS)
   .filter(([c]) => isPcCondition(offerCondition(hw, c)))
   .map(([c, label]) => condBtn(c, label, flatOr(p['product-name'], boxedPrice(slimProduct(p).prices, hw.unit, hw.category, c)))).join('');
 
-function guideCondBtns(hw) {
+function guideCondBtns(hw, matchedFrom) {
+  const line = { source: 'hw', name: hw.name, hwId: hw.id, hwPrices: hw, category: hw.category, matchedFrom };
+  // Buying guide buttons advertise cash, unlike the PriceCharting value buttons.
+  const instrument = instrumentTrade(line);
+  const cash = (condition, value) => instrument
+    ? priceLine({ ...line, condition }).cash : flatOr(hw.name, value);
   const buttons = Object.entries(hwConditionLabels(hw.category)).filter(([c]) => hw[c] != null)
-    .map(([c, label]) => condBtn(c, label, flatOr(hw.name, hw[c])));
-  if (hw.complete != null && offerCondition(hw, 'cib') === 'complete') buttons.push(condBtn('cib', 'CIB', flatOr(hw.name, hw.complete)));
-  return buttons.join('') + thirdPartyBtn(hw);
+    .map(([c, label]) => condBtn(c, label, cash(c, hw[c])));
+  if (hw.complete != null && offerCondition(hw, 'cib') === 'complete') buttons.push(condBtn('cib', 'CIB', cash('cib', hw.complete)));
+  if (takesThirdParty(hw)) buttons.push(condBtn(THIRD_PARTY, '3rd party', cash(THIRD_PARTY, thirdPartyPrice(hw))));
+  return buttons.join('');
 }
 
 function renderResults() {
@@ -2142,7 +2182,7 @@ function renderResults() {
       const hw = hardwareMatch(p);
       if (hw) { // priced from the buying guide, plus CIB/New from PriceCharting
         const i = search.items.push({ kind: 'hw', hw, product: p }) - 1;
-        const conds = guideCondBtns(hw);
+        const conds = guideCondBtns(hw, p['product-name']);
         html += `<div class="result" data-i="${i}">${sub} · buying guide price (${esc(hw.name)})</div></div>
           <div class="r-conds">${conds}${pcCondBtns(p, hw)}</div></div>`;
         continue;

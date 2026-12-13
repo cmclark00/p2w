@@ -698,6 +698,11 @@ Everyone in the store shares one internet address, so typos add up.
    **instrument** (search "rock band drum kit", "guitar hero guitar", etc.)
    as their own items, because PriceCharting's loose price for a bundle is
    often just the disc. The line's note reminds you.
+   **Rock Band and Guitar Hero instruments** and bundles with instruments
+   automatically pay **one third of the usual cash and store credit** after
+   deductions. A $30 cash or $36 credit offer becomes $10 or $12. The
+   calculator applies this once. Disc-only games keep their usual rates,
+   and any cash offer you type is final.
    **Something the calculator can't find?** Click **+ Custom item**,
    describe it, pick its type, and type the cash offer in the **Cash**
    column. Store credit fills in from the type.
