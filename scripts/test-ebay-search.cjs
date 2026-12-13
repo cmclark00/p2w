@@ -610,6 +610,23 @@ async function checkScarfaceShortSearch() {
   // Stagger the readers so the helper's in-flight dedupe cannot conceal
   // duplicate New/CIB requests. An eBay service page is never cached there.
   const originalTimer=ctx.setTimeout;
+  // A failed results page also paces original-item reads. A cancelled
+  // scan must never open an item after the pause.
+  {
+    let release, reads=0;
+    ctx.setTimeout=(fn,ms)=>{assert.equal(ms,3000);release=fn;};
+    const helper={search:async()=>outageResult,checkTargeted:async()=>{reads++;return sold;}};
+    const abort=new AbortController();
+    const c={product,condition:'cib',marketWindow:{condition:'cib',ebayController:abort}};
+    await invoke(ctx,'floorComparisonReader',c,helper).search('example',1,false);
+    const pending=invoke(ctx,'floorComparisonItem',c,helper,sold.url,false);
+    const other=invoke(ctx,'floorComparisonItem',{...c,marketWindow:null},helper,sold.url,false);
+    assert.equal(reads,0);
+    abort.abort();release();
+    assert.equal((await pending).reason,'cancelled');
+    assert.equal((await other).id,sold.id);
+    assert.equal(reads,1);
+  }
   ctx.setTimeout=(fn,ms)=>ms===1500 ? setImmediate(fn) : originalTimer(fn,ms);
   for(const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Mischief Makers','Nintendo 64'],['Puppeteer','Playstation 3']]) {
     const makeNew=()=>({product:{id:'453','product-name':name,'console-name':system,'cib-price':4600,'new-price':8000},
@@ -674,6 +691,33 @@ async function checkScarfaceShortSearch() {
   const comp=(n,grade,title)=>({...sold,id:String(100000000000+n),url:`https://www.ebay.com/itm/${100000000000+n}`,title,conditionText:grade,price:5000-n*100,shipping:0});
   const day = offset => new Date(Date.now() + offset * 86400000).toISOString().slice(0, 10);
   const anchor = { ...comp(10, 'Pre-Owned', 'WWE 2K20 PS4 CIB'), date: day(-8) };
+  // Replay the observed US Juiced 2 sale at the $15 research boundary.
+  {
+    const game={id:'123456','product-name':'Juiced 2 Hot Import Nights','console-name':'Playstation 3','cib-price':1500};
+    const c={product:game,condition:'cib',sales:{cib:[]},quickPricingEnabled:true};
+    const match=parse({title:'Juiced 2 Hot Import Nights PS3 Complete CIB',price:'$23.99',shipping:'+$6.50 delivery',
+      condition:'Pre-Owned',sold:'Sold Sep 18, 2026',url:'https://www.ebay.com/itm/188909866321'});
+    match.date=day(-10);
+    const wrong=Array.from({length:10},(_,i)=>({...comp(i,'Pre-Owned','Juiced 2 Hot Import Nights Xbox 360 Complete'),date:day(-5)}));
+    const requests=[], keys=[];
+    const cache=async(route,{params})=>{keys.push(params);return {now:Math.floor(Date.now()/1000),entry:null};};
+    const helper={search:async(q,p,r,s,grade)=>{
+      requests.push([p,r,grade]);return {...ready([...wrong,match]),partial:true,skipped:1};},
+      targetedAvailable:async()=>true,checkTargeted:async url=>url.includes(match.id) ? {...match,state:'sold'} : null};
+    await invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,helper,cache,null);
+    assert.deepEqual(requests,[[1,false,undefined]],'Discovery stays broad regardless of seller grade');
+    assert.ok(keys.length && keys.every(k=>k.store==='site'));
+    assert.ok(c.directEbay.result.partial && c.directEbay.result.issues.some(i=>i.code==='unreadable'));
+    await invoke(ctx,'runFloorTargetedEbay',c,()=>{},()=>false,helper);
+    assert.equal(c.ebayChecks.results[match.id].state,'sold');
+    assert.equal(result(c).b.basis,3049);
+    assert.equal(result(c).r.price,3000);
+    const other=searchCur(), attempts=[];
+    await invoke(ctx,'runFloorEbaySearch',other,()=>{},()=>false,{search:async(q,p,r)=>{
+      attempts.push(r);return r ? ready([anchor]) : {...ready(wrong),partial:true,skipped:1};
+    }},null,null);
+    assert.deepEqual(attempts,[false,true],'Still retry if every card is mismatched');
+  }
   const older = { ...comp(12, 'Pre-Owned', 'WWE 2K20 PS4 CIB'), date: day(-9) };
   const removedSale = { ...comp(11, 'Pre-Owned', 'WWE 2K20 PS4 CIB'), date: day(-1) };
   const newSale = { ...comp(7, 'Pre-Owned', 'WWE 2K20 PS4 CIB'), date: day(0) };

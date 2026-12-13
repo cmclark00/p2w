@@ -5802,11 +5802,27 @@ function floorComparisonRead(cur, cache, parts, fetchRaw, reusable) {
   pending.then(value => { if (!reusable(value)) discard(); }, discard);
   return pending;
 }
+// A temporary eBay error affects all automatic reads on this pricing page.
+// Let the existing retry delay overlap the pause. Keep the handshake, cache
+// lookups and other sources moving. Never carry a failed verdict forward.
+const floorEbayPauses = new WeakMap();
+async function floorPacedEbayRead(helper, signal, request) {
+  while (floorEbayPauses.has(helper) && !signal?.aborted) await floorEbayPauses.get(helper);
+  if (signal?.aborted) return {state:'unknown', reason:'cancelled'};
+  const value = await request();
+  if (value?.serviceError || value?.reason === 'ebay-service-error') {
+    const pause = delay(3000).then(() => {
+      if (floorEbayPauses.get(helper) === pause) floorEbayPauses.delete(helper);
+    });
+    floorEbayPauses.set(helper, pause);
+  }
+  return value;
+}
 function floorComparisonReader(cur, helper) {
   if (!helper?.search) return helper;
   const lookup = { product:cur.product, condition:cur.condition, marketWindow:cur.marketWindow };
   const read = (method, args) => floorComparisonRead(lookup, floorComparisonPages, [method, ...args.slice(0, -1)],
-    () => helper[method](...args), value => value?.state === 'ready' || value?.serviceError);
+    () => floorPacedEbayRead(helper, args.at(-1), () => helper[method](...args)), value => value?.state === 'ready' || value?.serviceError);
   return {
     search: (query, page, refresh, signal) => read('search', [query, page, refresh, signal]),
     searchRecent: helper.searchRecent && ((query, page, signal) => read('searchRecent', [query, page, signal]))
@@ -5817,7 +5833,8 @@ function floorComparisonReader(cur, helper) {
 // photos and description separately. A manual read never uses this map.
 function floorComparisonItem(cur, helper, url, retry) {
   return floorComparisonRead(cur, floorComparisonItems, [url, retry],
-    () => helper.checkTargeted(url, cur.marketWindow?.ebayController?.signal),
+    () => floorPacedEbayRead(helper, cur.marketWindow?.ebayController?.signal,
+      () => helper.checkTargeted(url, cur.marketWindow?.ebayController?.signal)),
     value => value?.reason === 'ebay-service-error' || !!value?.id);
 }
 async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => false,
@@ -5870,7 +5887,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   const read = async (product, evidence = {}, seed = null) => {
     delete state.resumedPages;
     const query = floorEbaySearchQuery(product);
-    const params = { id: String(product.id), query, condition };
+    const params = { id: String(product.id), query, condition, store:'site' };
     const scanKey = product === cur.product ? ownKey : keyFor(product);
     // Keep coverage that depended on an alternate query local to this card.
     const supplemental = product === cur.product && state.shortSearch?.sales?.length ? state.shortSearch : null;
@@ -6008,7 +6025,14 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       if (stopped()) return result;
       // Retry a dropped handshake once, including on later pages. Never
       // send a fresh-page command to a helper that lacks that capability.
-      if (value?.disconnected || (value?.state !== 'unavailable' && (!validPage(value, page) || unreadable(value)))) {
+      // One unreadable card on an otherwise useful page is common. Keep
+      // the warning and review-only cache, without fetching the whole page
+      // twice. Still retry sparse, malformed or entirely mismatched pages.
+      const usefulPartial = validPage(value, page) && value.skipped > 0 && value.sales.length >= 10 * value.skipped
+        && validSales(value).length === value.sales.length
+        && floorSales({ ...evidence, product, condition, directEbay:{ result:value } })
+          .some(s => s.directEbay && floorEbaySearchMatches(s));
+      if (value?.disconnected || (value?.state !== 'unavailable' && (!validPage(value, page) || unreadable(value) && !usefulPartial))) {
         const first = value;
         // Protect readable cards even if the staff deadline expires while
         // waiting for the refresh. Keep the cursor BEFORE this partial page.

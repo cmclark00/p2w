@@ -1209,8 +1209,12 @@ The site's **only server-side code**. Everything else is static.
     corresponding staff action and distinguish standard-game searches. Older
     partial results without diagnostic metadata explicitly say the cause was not
     reported. These labels never alter eligibility, partial flags or pricing and
-    work with existing helpers. Helper 1.1.9 adds a fresh-page retry capability:
-    app.js retries a failed/unverified/partial page once before publishing warnings,
+    work with existing helpers. Helper 1.1.9 adds a fresh-page retry capability.
+    Searches stay broad across seller grades.
+    Error pages pause automatic item and search requests in the pricing tab
+    for three seconds. Keep the warning without reloading a partial page if
+    at least ten valid rows per skipped card include an eligible direct match.
+    Otherwise app.js retries a failed/unverified/partial page once,
     bypassing that query/page's cached result. Successful pages remain cached;
     concurrent fresh requests share the existing job and normal tab/time limits.
     Failed retries retain first-attempt usable sales; two partial reads merge by ID
@@ -1276,7 +1280,9 @@ The site's **only server-side code**. Everything else is static.
     are included in the manual ZIP. Tests: test-ebay-search.cjs; parser fields verified
     against live s-card markup and The Order 1886 $40 sale on Oct. 26, 2026.
   - **Shared direct eBay sales cache (helper 1.1.12):** the staff-only
-    GET/POST ebay/sales-cache route authenticates staff and forwards their requests
+    GET/POST ebay/sales-cache route authenticates staff. Current clients use
+    store=site to keep snapshots on the same private host as checkpoints,
+    avoiding a second network dependency. Legacy requests still go
     over HTTPS to the separate cache service. It reads the endpoint and token from
     the GoDaddy private file `ebay-cache-upstream.json` (`url` points to the tunnel's
     `/cache` endpoint, `token` is the service's private bearer token). Missing or
