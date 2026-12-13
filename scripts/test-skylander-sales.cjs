@@ -13,6 +13,20 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Flocked variants allow extra descriptions without accepting ordinary figures or bundles', () => {
+    const e = engine();
+    e.ctx.p = { ...product, 'product-name': 'Trigger Happy - Swap Force, Flocked' };
+    const check = title => { e.ctx.title = title; return e.run('floorListingMismatch(title,p)'); };
+    for (const title of ['Skylanders Swap Force FLOCKED PINK Springtime Trigger Happy RARE!',
+      'SKYLANDERS SWAP FORCE SPRINGTIME TRIGGER HAPPY-*RARE FLOCKED*-FIGURE ONLY']) assert.equal(check(title), null, title);
+    for (const suffix of ['Springtime Pink', 'Not Flocked', 'Flocked Legendary', 'Flocked Springtime and Spyro', 'Flocked Blue'])
+      assert.ok(check('Skylanders Trigger Happy ' + suffix), suffix);
+    assert.ok(check('Skylanders Springtime Flocked Spyro'));
+    e.ctx.p = { ...product, 'product-name': 'Stump Smash - Flocked' };
+    assert.equal(check('Skylanders White Flocked Stump Smash'), null);
+    e.ctx.p = product;
+    assert.ok(check('Skylanders Flocked Pink Springtime Trigger Happy'));
+  });
   await test('Crystal Whirlwind screenshot uses finish aliases, marketing wording and correct conditions', () => {
     const e = engine();
     e.ctx.p = { ...product, 'product-name': 'Whirlwind - Crystal', 'loose-price': 21755 };

@@ -3870,7 +3870,7 @@ const FLOOR_TOY_UNCOMMON = 1500;
 // Canonical labels shared by classification, catalog searches and sold-title matching.
 const FLOOR_SKY_VARIANTS = /\b(?:spring time|legendary|lightcore|dark|nitro|jade|enchanted|crystal|chase|metallic|glitter|flocked|chrome|clear|gold|silver|glow in the dark|power blue|jolly|winterfest|frightful|halloween|pumpkin|snowderdash|mystical|birthday bash|missile tow|love potion|heartbreaker|egg ?cited|steel plated|polar|royal|scarlet|molten|gnarly|granite|volcanic|quickdraw|punch|patina|bronze|pearl|exclusive|variant|elite|e3|employee|toy fair|big bang|double dare|super shot|series [2-9]|purple|green|red|blue|white|black|pink|orange)\b/g;
 function floorSkyText(text) {
-  return norm(text).replace(/\bspringtime\b/g, 'spring time').replace(/\blight core\b/g, 'lightcore')
+  return norm(text).replace(/\bflocking\b/g, 'flocked').replace(/\bspringtime\b/g, 'spring time').replace(/\blight core\b/g, 'lightcore')
     .replace(/\b(?:gitd|glow in (?:the )?dark)\b/g, 'glow in the dark')
     .replace(/\bpowerblue\b/g, 'power blue').replace(/\beon s elite\b/g, 'elite')
     .replace(/\bno gold no glory\b/g, '').replace(/\beaster(?: egg)?\b/g, 'spring time')
@@ -3911,7 +3911,12 @@ function floorToyListingMismatch(title, product) {
   if (floorToyFamily(product) === 'skylanders') {
     const wanted = floorSkyVariants(name);
     const listed = floorSkyVariants(title).filter((v) => v !== 'chase' || wanted.includes('chase') || !wanted.length || !floorToyVariant(product).rare);
-    const missing = wanted.filter(v => !listed.includes(v)), different = listed.filter(v => !wanted.includes(v));
+    // Catalog entries can name only the flocked finish while sellers also
+    // describe its white coating or pink spring base. Never infer the finish.
+    if (wanted.includes('flocked') && /\b(?:not|non|no|un) ?flocked\b/.test(floorSkyText(title))) return 'Different figure variant: not flocked';
+    const finishOnly = wanted.length === 1 && wanted[0] === 'flocked' && listed.includes('flocked');
+    const descriptors = finishOnly && listed.includes('spring time') ? ['spring time', 'pink'] : finishOnly ? ['white'] : [];
+    const missing = wanted.filter(v => !listed.includes(v)), different = listed.filter(v => !wanted.includes(v) && !descriptors.includes(v));
     if (different.length) return `Different figure variant: ${different.join(', ')}`;
     if (missing.length) return `Listing does not confirm figure variant: ${missing.join(', ')}`;
     if (/\b(?:error box|box error|misprinted (?:box|packaging)|packaging error)\b/i.test(title)
@@ -4434,6 +4439,70 @@ function floorQuickPricing(cur) {
   return true;
 }
 
+// One budget per interactive condition. Background audits and Quick Price
+// use their own workflows. Re-renders never extend the deadline.
+function floorMarketWindow(cur, retry = false) {
+  if (!retry && cur.marketWindow && cur.marketWindow.condition === cur.condition) return cur.marketWindow;
+  const win = cur.marketWindow = { condition: cur.condition, seconds: retry ? 45 : 15,
+    controller: typeof AbortController === 'function' ? new AbortController() : null };
+  if (typeof setTimeout === 'function') {
+    const timer = setTimeout(() => {
+      win.finished = true;
+      if (floorCur === cur && expireFloorMarket(cur, win)) renderFloorPricer();
+    }, win.seconds * 1000);
+    timer?.unref?.();
+  }
+  return win;
+}
+
+function expireFloorMarket(cur, win) {
+  if (cur.marketWindow !== win || cur.condition !== win.condition || win.expired || floorQuickPricing(cur)) return false;
+  const holders = [cur, cur.cibComparison].filter(Boolean);
+  const scope = floorAiScope(cur, false), ai = cur.aiReviews?.[scope];
+  const amazon = amazonSet && (!cur.amazon || cur.amazon.loading);
+  const stock = cur.gamestopStock?.state === 'loading';
+  if (!amazon && !stock && !ai?.pending && !holders.some(c => c.directEbay?.loading || c.targetedEbay?.running)) return false;
+  win.expired = true;
+  win.controller?.abort();
+  if (amazon) {
+    cur.amazonLoadId = (cur.amazonLoadId || 0) + 1;
+    cur.amazon = { timedOut: true, error: 'Amazon time limit reached. No incomplete offer used.' };
+  }
+  if (stock) cur.gamestopStock = { state: 'unknown', timedOut: true };
+  if (ai?.pending) cur.aiReviews[scope] = { ...ai, pending: false, failed: true, timedOut: true };
+  for (const c of holders) {
+    // Replace in-flight objects so late helper replies cannot revise the card.
+    const search = c.directEbay;
+    if (search?.loading) {
+      const page = search.result || search.lastPage;
+      c.directEbay = { condition: c.condition, loading: false, timedOut: true,
+        result: { state: 'ready', sales: [], ...page, partial: true, stoppedAtMatch: false,
+          issues: [...(page?.issues || []), { code: 'timeout' }] } };
+    }
+    if (c.targetedEbay?.running) {
+      c.targetedEbay = { running: false, timedOut: true };
+      for (const holder of [c, c.standardGame]) {
+        for (const [key, value] of Object.entries(holder?.ebayChecks?.results || {}))
+          if (value.state === 'pending') delete holder.ebayChecks.results[key];
+      }
+    }
+  }
+  return true;
+}
+
+function retryFloorMarket(cur) {
+  floorMarketWindow(cur, true);
+  const scope = floorAiScope(cur, false);
+  if (cur.aiReviews?.[scope]?.timedOut) delete cur.aiReviews[scope];
+  for (const c of [cur, cur.cibComparison].filter(Boolean)) {
+    if (c.directEbay?.timedOut) c.directEbay = null;
+    if (c.targetedEbay?.timedOut) c.targetedEbay = null;
+  }
+  if (cur.gamestopStock?.timedOut) void loadFloorGameStopStock(cur);
+  if (cur.amazon?.timedOut) void loadFloorAmazon();
+  renderFloorPricer();
+}
+
 function startFloorResearch() {
   const cur = floorCur;
   if (!cur) return;
@@ -4447,6 +4516,7 @@ function startFloorResearch() {
     }
     return;
   }
+  floorMarketWindow(cur);
   const product = cur.product;
   if (!cur.salesRequested) { cur.salesRequested = true; void loadFloorSales(product); }
   if (cur.gamestopUrl && !cur.gamestopStock) void loadFloorGameStopStock(cur);
@@ -4480,12 +4550,18 @@ const AMAZON_RENEWED_RE = /\b(?:renewed|refurbished)\b/i;
 async function loadFloorAmazon() {
   const cur = floorCur;
   if (!cur || !amazonSet || floorQuickPricing(cur)) return;
+  const win = floorMarketWindow(cur);
+  if (win.expired) return;
   const condition = cur.condition, loadId = (cur.amazonLoadId || 0) + 1;
   cur.amazonLoadId = loadId;
   cur.amazon = { loading: true }; renderFloorPricer();
   const cancelled = () => floorCur !== cur || cur.condition !== condition || cur.amazonLoadId !== loadId || floorQuickPricing(cur);
   try {
-    const d = await fetchFloorAmazonRetry(cur.product, condition, { cancelled, onRetry: () => {
+    const request = createAmazonBatchRequest((route, options) => {
+      if (cancelled() || win.expired) throw new Error('Amazon check stopped.');
+      return api(route, { ...options, signal: win.controller?.signal || options.signal });
+    });
+    const d = await fetchFloorAmazonRetry(cur.product, condition, { request, cancelled, onRetry: () => {
       if (!cancelled()) { cur.amazon = { loading: true, retrying: true }; renderFloorPricer(); }
     } });
     if (floorCur === cur && cur.condition === condition && cur.amazonLoadId === loadId) cur.amazon = d;
@@ -4566,6 +4642,7 @@ function createAmazonBatchRequest(send = (route, options) => api(route, options)
   }
   return (route, params) => {
     if (route === 'floor/ai-amazon') return send(route, { method: 'POST', body: params, signal: AbortSignal.timeout(25000) });
+    if (route === 'amazon/catalog' && params.q) return send(route, { params: { ...params, cachedPages: 1 } });
     if (route !== 'amazon/offers' || !params.asin) return send(route, { params });
     const key = `${params.asin}:${params.cond}`;
     if (!pending.has(key)) {
@@ -4650,6 +4727,12 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         if (progress.responses.has(k)) return progress.responses.get(k);
         // Retain every successful page/member; server pacing still applies.
         const result = await request(route, params);
+        if (route === 'amazon/catalog' && params.q && Array.isArray(result.cachedPages)) {
+          for (const {token, page} of result.cachedPages) {
+            if (token && Array.isArray(page?.candidates))
+              progress.responses.set(requestKey(route, { ...params, pageToken:token }), page);
+          }
+        }
         progress.responses.set(k, result);
         return result;
       }
@@ -4747,10 +4830,18 @@ async function fetchFloorAmazonSingle(product, condition, request) {
             catch (err) { page.reject(err); }
           }
         });
+        // Do not let a broad, slow title query starve the other spellings.
+        // Keep barcode priority, process independent keyword searches two at
+        // a time, and finish all scheduled reads before grading the offers.
         try {
-          for (const page of firstPages) {
-            if (page.params.q) searched = true;
+          const titlePages = firstPages.filter(page => page.params.q);
+          for (const page of firstPages.filter(page => page.params.upc))
             await catalog(page.params, false, page.promise);
+          searched = !!titlePages.length;
+          for (let i = 0; i < titlePages.length; i += 2) {
+            const pair = await Promise.allSettled(titlePages.slice(i, i + 2).map(page => catalog(page.params, false, page.promise)));
+            const failure = pair.find(r => r.status === 'rejected');
+            if (failure) throw failure.reason;
           }
         } finally { await Promise.allSettled(prefetch); }
         await finishOffers();
@@ -4764,10 +4855,10 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         // even when the regular catalog already has a price.
         if (condition !== 'new' && (!regularPrices.length || condition === 'cib' && regularPrices.some(a => a.newReference))) {
           renewedChecked = true;
-          for (const platform of searchPlatforms) {
-            const q = `${product['product-name']} ${platform} renewed`.trim();
-            await catalog({ q }, true);
-          }
+          const renewals = await Promise.allSettled(searchPlatforms.map(platform =>
+            catalog({ q: (product['product-name'] + ' ' + platform + ' renewed').trim() }, true)));
+          const failedRenewal = renewals.find(r => r.status === 'rejected');
+          if (failedRenewal) throw failedRenewal.reason;
           await finishOffers();
         }
       } catch (err) { await Promise.allSettled(offerChecks); searchError = err.message; }
@@ -5048,7 +5139,7 @@ async function loadFloorSales(product) {
 }
 
 const FLOOR_EBAY_LABELS = { search: 'Sold shown in search — item not checked', sold: 'Sold price verified', 'multi-sold': 'Sold search + units sold — review price', ended: 'Ended — not a confirmed sale', offer: 'Accepted offer — price hidden',
-  price: 'Sale price differs — review', mismatch: 'eBay item does not match', location: 'Seller outside North America', 'photo-unclear': 'Edition unconfirmed from photos · review', 'photo-deferred': 'Photo review unavailable · daily limit', unknown: 'Unverified — review manually', pending: 'Checking sale…', historical: 'Historical evidence — not verified' };
+  price: 'Sale price differs — review', mismatch: 'eBay item does not match', location: 'Seller outside North America', 'photo-unclear': 'Edition unconfirmed from photos · review', 'photo-deferred': 'Photo review unavailable · daily limit', timeout: 'Time limit reached — unverified', unknown: 'Unverified — review manually', pending: 'Checking sale…', historical: 'Historical evidence — not verified' };
 function floorOutsideEbayWindow(sale, now = Date.now()) {
   const date = sale?.date;
   return /^\d{4}-\d{2}-\d{2}$/.test(date || '') && Number.isFinite(Date.parse(date))
@@ -5250,7 +5341,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
 }
 async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => false,
   helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null, cacheRequest = auth.enabled ? api : null, aiRequest = api) {
-  if (floorQuickPricing(cur) || floorSwitchGsBasis(cur) || floorSwitchMsrpBasis(cur)) return; // Quick/fixed prices do not need sold-search tabs.
+  if (cur.marketWindow?.expired || floorQuickPricing(cur) || floorSwitchGsBasis(cur) || floorSwitchMsrpBasis(cur)) return; // Quick/fixed prices do not need sold-search tabs.
   const previous = cur.directEbay;
   const resume = (result, evidence) => result?.state === 'ready' && result.stoppedAtMatch && (result.more || result.sharedCache)
     && !floorSales({ ...evidence, condition: cur.condition, directEbay: { result } })
@@ -5430,6 +5521,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       if (value.skipped > 0 || sales.length !== value.sales.length) result.issues.push({ code: 'unreadable', page });
       else if (value.partial) result.issues.push({ code: 'unspecified', page });
       Object.assign(result, { sales: [...rows.values()], pages: page, checkedAt: value.checkedAt, more: !!value.more, partial });
+      if (product === cur.product) state.lastPage = { ...result };
       // Use the same identity, condition, offer and outlier rules as pricing.
       // Do not stop for a mismatched bundle, hidden offer, or unreadable condition.
       const candidates = floorSales({ ...evidence, product, condition, directEbay: { result } });
@@ -5499,6 +5591,7 @@ function floorSearchWarnings(result, product) {
     'page-failed': ['Search page unavailable', 'Retry search. If eBay asks you to sign in, do so in Chrome; otherwise check that page manually.'],
     'page-unverified': ['Search page not verified', 'Retry search or open it and confirm the page and highest-price sorting.'],
     'no-progress': ['No new results on next page', 'Open search and review the remaining pages; the helper received duplicate or unreadable results.'],
+    timeout: ['Search time limit reached', 'Retry unfinished checks to continue looking for matches.'],
     limit: ['Search page limit reached', 'Review remaining results manually; the search reached its 50-page safety limit.'],
     helper: ['Helper not connected or outdated', 'Check the helper status and manual download instructions above, then refresh and retry.'],
     unspecified: ['Search details need review', 'Open search and review the results. The helper did not report a specific cause; retry to check again.']
@@ -5879,7 +5972,7 @@ function floorEbayCandidates(cur, limit, early = false) {
 }
 async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => false,
   helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null) {
-  if (floorQuickPricing(cur) || floorSwitchGsBasis(cur)) return;
+  if (cur.marketWindow?.expired || floorQuickPricing(cur) || floorSwitchGsBasis(cur)) return;
   if (cur.targetedEbay?.running || cur.ebayChecks?.loading || cancelled() || cur.typed != null) return;
   const previous = cur.targetedEbay;
   // A search that returned actual rows proves the bridge can respond. Recover
@@ -5975,8 +6068,11 @@ async function fetchFloorGameStopStock(product, url, request = (route, params) =
 async function loadFloorGameStopStock(cur) {
   if (floorQuickPricing(cur) && !floorLooseSwitch(cur)) return;
   if (!cur.gamestopUrl) return;
-  cur.gamestopStock = { state: 'loading' };
-  cur.gamestopStock = await fetchFloorGameStopStock(cur.product, cur.gamestopUrl);
+  if (cur.marketWindow?.expired && !floorQuickPricing(cur)) return;
+  const loading = cur.gamestopStock = { state: 'loading' };
+  const stock = await fetchFloorGameStopStock(cur.product, cur.gamestopUrl);
+  if (cur.gamestopStock !== loading) return;
+  cur.gamestopStock = stock;
   if (floorCur === cur) renderFloorPricer();
 }
 
@@ -6015,6 +6111,11 @@ function floorSales(cur = floorCur, previewMatches = false) {
     // particular a SOLD search card cannot erase an ENDED or unreadable result.
     let verification = !invalid ? checked || s.searchVerification : null;
     if (!invalid && dailyPhotoLimit && (!checked || checked.state === 'unknown')) verification = { state:'photo-deferred' };
+    // A timed-out item check must not promote the next unchecked search
+    // card. Keep confirmed sales and their ordinary review/price rules.
+    if (!invalid && (cur.targetedEbay?.timedOut || cur.directEbay?.timedOut)
+      && (!verification || ['search', 'unknown', 'pending'].includes(verification.state)))
+      verification = { state: 'timeout', skipped: true };
     // Age cannot override an observed Ended result. Only untested/unreadable
     // history can remain a provisional reference; pending checks retain their
     // state so concurrent renders cannot schedule the same listing twice.
@@ -7442,7 +7543,7 @@ function floorCibCur(cur) {
   const saved = cur.cibComparison || {};
   const amazon = cur.amazon?.cibComparison || (cur.amazon?.loading ? cur.amazon
     : saved.amazon && !saved.amazon.loading ? saved.amazon : (cur.amazon ? { error: 'CIB Amazon comparison unavailable.' } : null));
-  return { ...cur, ...saved, product: cur.product, condition: 'cib', manualMissing: false,
+  return { ...cur, ...saved, marketWindow: cur.marketWindow, product: cur.product, condition: 'cib', manualMissing: false,
     pick: null, typed: null, cibComparison: null, amazon,
     sales: cur.sales, salesError: cur.salesError, salesLoading: cur.salesLoading, fullLoading: cur.fullLoading,
     gamestopStock: cur.gamestopStock,
@@ -7518,7 +7619,8 @@ function runFloorAi(cur) {
   const quick = floorQuickPricing(cur);
   if (quick ? !cur.quickSales || cur.quickSales.loading : !cur.sales && !cur.salesError) return;
   const reviews = cur.aiReviews ||= {};
-  const state = reviews[floorAiScope(cur, quick)] ||= { checked: new Set(), excluded: {}, restored: {}, calls: 0 };
+  const scope = floorAiScope(cur, quick);
+  const state = reviews[scope] ||= { checked: new Set(), excluded: {}, restored: {}, calls: 0 };
   if (state.pending || state.failed || state.calls >= 2) return;
   // Reserve the second pass for the completed marketplace search.
   if (state.calls && (cur.fullLoading || cur.salesLoading || cur.directEbay?.loading || cur.amazon?.loading)) return;
@@ -7559,6 +7661,7 @@ function runFloorAi(cur) {
   state.calls++;
   state.pending = true;
   return api('floor/ai-price', { method: 'POST', body: evidence, signal: AbortSignal.timeout(25000) }).then(answer => {
+    if (reviews[scope] !== state) return;
     if (!Array.isArray(answer?.excluded)) throw new Error('Invalid listing review');
     if (typeof answer.model === 'string') state.model = answer.model;
     for (const { index, reason, quote } of answer.excluded) {
@@ -7640,6 +7743,8 @@ function floorShelfSettled(cur, b) {
 }
 
 function floorAiBasis(cur, b) {
+  if (cur.marketWindow?.expired && !floorQuickPricing(cur)) b = { ...b, marketIncomplete: true,
+    checks: [...b.checks, 'Marketplace checks timed out. Only available evidence was used. Retry unfinished checks for a longer search.'] };
   if (!floorAiGame(cur)) {
     if (b.ebayChecking && floorShelfSettled(cur, b))
       return { ...b, ebayChecking: false, checks: [...b.checks, 'Remaining listing checks give the same rounded shelf price.'] };
@@ -7840,7 +7945,8 @@ function renderFloorPricer() {
     const check = checkFloorQuickLoose(cur, () => floorCur === cur && cur.condition === 'loose', api, globalThis.window?.P2WEbayHelper);
     if (check) void check.then(() => { if (floorCur === cur) renderFloorPricer(); });
   }
-  runFloorAi(cur);
+  if (!quick) floorMarketWindow(cur);
+  if (quick || !cur.marketWindow.expired) runFloorAi(cur);
   if (quick && !cur.quickSales) startFloorResearch(); // Stock checks may return a loose Switch game to quick mode.
   if (!quick && floorLooseSwitch(cur) && cur.gamestopStock?.state === 'in'
     && !cur.amazon && !cur.fullLoading && amazonSet) void loadFloorAmazon();
@@ -7889,7 +7995,7 @@ function renderFloorPricer() {
   const reviewNotes = [...new Set(b.checks)];
   const excluded = quick ? 0 : sales.filter((s) => s.mismatch && !s.unrelatedSuggestion).length + (cur.amazon?.rejected?.length || 0);
   const outliers = sales.filter((s) => s.outlier).length;
-  const incomplete = !quick && !!(cur.fullError || cur.salesError || cur.amazon?.error || cur.amazon?.incomplete || cur.amazon?.standard?.error || cur.amazon?.standard?.incomplete);
+  const incomplete = !quick && !!(cur.marketWindow?.expired || cur.fullError || cur.salesError || cur.amazon?.error || cur.amazon?.incomplete || cur.amazon?.standard?.error || cur.amazon?.standard?.incomplete);
   el.innerHTML = `
     <div class="floor-pinned-header">
     <div class="floor-price-actions" role="group" aria-label="Game, condition, and price">
@@ -7903,7 +8009,7 @@ function renderFloorPricer() {
         ${cur.condition === 'cib' && !hw ? `<label class="check floor-pinned-manual"><input type="checkbox" data-floor-field="manual"${cur.manualMissing ? ' checked' : ''}> Manual missing</label>` : ''}
       </div>
       <div class="floor-price${showTyped ? ' is-editing' : ''}">
-        <div class="floor-price-value"><span class="eyebrow">${researching ? 'Researching' : b.ownerReview ? 'Owner review' : quick ? b.checkingLoose ? 'Checking loose condition' : b.waiting ? 'Checking PriceCharting' : b.quickFallback ? 'PriceCharting fallback' : 'Quick price' : b.ebayChecking ? 'Checking sales' : estimate ? 'Estimate' : b.ebayReview || b.cibReview ? 'Needs review' : 'Shelf price'}</span><strong>${result || estimate ? money((result || estimate).price) : '—'}</strong></div>
+        <div class="floor-price-value"><span class="eyebrow">${researching ? 'Researching' : b.ownerReview ? 'Owner review' : quick ? b.checkingLoose ? 'Checking loose condition' : b.waiting ? 'Checking PriceCharting' : b.quickFallback ? 'PriceCharting fallback' : 'Quick price' : b.ebayChecking ? 'Checking sales' : estimate ? 'Estimate' : b.ebayReview || b.cibReview || b.marketIncomplete ? 'Needs review' : 'Shelf price'}</span><strong>${result || estimate ? money((result || estimate).price) : '—'}</strong></div>
         <div class="floor-price-edit">
           <label class="floor-typed"${showTyped ? '' : ' hidden'}><span>Your price</span>
             <span class="money-input"><span>$</span><input type="text" inputmode="decimal" autocomplete="off" data-floor-field="typed" value="${esc(plain(cur.typed))}" placeholder="0.00"></span>
@@ -7930,6 +8036,7 @@ function renderFloorPricer() {
         ${b.waiting ? `<p class="muted small-print"><span class="spinner"></span>${estimate ? 'Estimate may change · ' : ''}${b.checkingLoose ? 'Checking original listings for loose condition…' : b.cibWaiting ? 'Checking CIB comparison…' : b.aiChecking ? 'Checking listing titles…' : b.ebayChecking || cur.targetedEbay?.running ? 'Checking eBay sales…' : cur.fullLoading ? 'Checking product…' : b.from === 'msrp' ? 'Checking MSRP…' : !cur.sales && !cur.salesError ? 'Checking sold prices…' : cur.salesLoading ? 'Checking related editions…' : floorGs(cur.product) && cur.gamestopStock?.state === 'loading' ? 'Checking GameStop stock…' : cur.directEbay?.loading ? 'Searching eBay sold listings…' : 'Checking Amazon…'}</p>` : ''}
         ${b.need ? `<p class="floor-need">${b.ownerReview ? 'Set aside for owner review. See review notes.' : esc(b.need)}</p>` : ''}
         ${b.cibReview ? '<p class="muted small-print">CIB comparison needs review · see review notes.</p>' : ''}
+        ${!quick && cur.marketWindow.expired ? `<p class="small-print">Marketplace checks incomplete after ${cur.marketWindow.seconds} seconds · <button type="button" class="link" data-floor-act="retry-market">Retry unfinished checks</button></p>` : ''}
         <div class="floor-review-summary">
           ${b.aiReviewed ? '<span class="badge info">AI checked listing titles</span>' : ''}
           ${b.aiUnavailable ? '<span class="badge warn">AI unavailable · store rules used</span>' : ''}
@@ -8128,6 +8235,7 @@ function onFloorPricerClick(e) {
   const cond = e.target.closest('[data-floor-cond]')?.dataset.floorCond;
   if (cond) {
     const amazonChanged = cond !== floorCur.condition;
+    if (amazonChanged) floorCur.marketWindow = null;
     if (amazonChanged && floorCur.condition === 'new') floorCur.cibComparison = null;
     if (amazonChanged && floorCur.condition === 'cib') {
       // Preserve completed checks, not an employee's manual price or deduction.
@@ -8159,6 +8267,13 @@ function onFloorPricerClick(e) {
   if (act === 'add') { addFloorItem(); return; }
   if (act === 'all') { floorCur.showAll = !floorCur.showAll; renderFloorPricer(); return; }
   if (act === 'auto') { floorCur.typed = null; floorCur.pick = null; renderFloorPricer(); return; }
+  const manualMarket = ['amazon','ebay-search','ebay-resume'].includes(act);
+  if (act === 'retry-market' || (floorCur.marketWindow?.expired && manualMarket
+      && (act === 'amazon' ? floorCur.amazon?.timedOut : floorCur.directEbay?.timedOut || floorCur.targetedEbay?.timedOut))) {
+    retryFloorMarket(floorCur);
+    return;
+  }
+  if (manualMarket && floorCur.marketWindow?.finished) floorMarketWindow(floorCur, true);
   if (act === 'amazon') { loadFloorAmazon(); return; }
   if (act === 'ebay-resume') {
     if (floorCur.targetedEbay?.unavailable && !floorCur.targetedEbay.running) {

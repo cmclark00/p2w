@@ -17,6 +17,33 @@ function engine(request) {
   return { ctx, element, run: js => vm.runInContext(js, ctx) };
 }
 (async () => {
+  {
+    const market = engine(() => { throw Error('No network expected'); });
+    market.ctx.AbortController = AbortController;
+    market.run(`amazonSet=true; settings.floorPremiums=[{phrase:'Example Game',pct:10}];
+      floorCur={product,condition:'cib',typed:null,pick:null,amazon:{loading:true},gamestopStock:{state:'loading'},
+        sales:{cib:[sale,{...sale,price:3800,url:'https://www.ebay.com/itm/123456789013'}]},
+        directEbay:{loading:true,condition:'cib'}, targetedEbay:{running:true},
+        ebayChecks:{results:{'123456789012':{state:'sold',price:2500},'123456789013':{state:'pending'}}}};
+      const win=floorMarketWindow(floorCur), stale=floorCur.directEbay;
+      renderFloorPricer();`);
+    assert.equal(market.run('win.seconds'),15);
+    assert.equal(market.run('floorResult(floorCur).b.waiting'),true);
+    assert.equal(market.run('expireFloorMarket(floorCur,win)'),true);
+    market.run("stale.result={state:'ready',sales:[]};renderFloorPricer()");
+    assert.equal(market.run('win.controller.signal.aborted'),true);
+    assert.equal(market.run('floorCur.directEbay.result.partial'),true);
+    assert.equal(market.run('floorResult(floorCur).b.basis'),2500);
+    assert.equal(market.run('floorResult(floorCur).r.price'),3000,'premium and rounding on verified sale');
+    assert.match(market.element('#floorPricer').innerHTML,/Retry unfinished checks/);
+    assert.doesNotMatch(market.element('#floorPricer').innerHTML,/data-floor-act="add" disabled/);
+    market.run("amazonSet=false;retryFloorMarket(floorCur)");
+    assert.equal(market.run('floorCur.marketWindow.seconds'),45);
+    assert.equal(market.run('expireFloorMarket(floorCur,win)'),false);
+    assert.equal(market.run("floorCur.ebayChecks.results['123456789012'].state"),'sold');
+    assert.equal(market.run("floorCur.condition='loose';expireFloorMarket(floorCur,floorCur.marketWindow)"),false);
+    console.log('PASS market deadline, stale responses, verified fallback, premiums and manual retry');
+  }
   for (const [game, platform, unit] of [['Star Ocean First Departure','PSP','UMD'],['Mario Kart DS','Nintendo DS','Cartridge']]) {
     const evidence = deferred(), lookedUp = [];
     const loose = engine((route, params) => {

@@ -1166,6 +1166,21 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
     assert.ok(html.includes('$25.00') && html.includes('reference only') && html.includes('Retry Amazon'));
     assert.ok(!html.includes('lowest matching offer used'));
   });
+  await test('warm catalog pages reuse the matching query and still compare later offers', async () => {
+    const a=candidate('B000000001'), b=candidate('B000000002');
+    const e=engine(async(route,params)=>{
+      if(route==='amazon/offers') return offer(params.asin===a.asin?a:b,params.asin===a.asin?5000:2000);
+      if(params.upc) return {candidates:[a]};
+      assert.ok(!params.pageToken, 'cached pages should not require another request');
+      return {candidates:[],more:true,nextToken:'two',cachedPages:[
+        {token:'two',page:{candidates:[],more:true,nextToken:'three'}},
+        {token:'three',page:{candidates:[b]}}]};
+    });
+    const result=await e.fetch();
+    assert.equal(result.incomplete,undefined);
+    assert.equal(result.asin,b.asin);
+    assert.equal(result.offers[0].price,2000);
+  });
   await test('large searches finish every page automatically without repeating completed requests', async () => {
     const a=candidate('B000000001'), b=candidate('B000000002'), calls=[];
     const e=engine(async(route,params)=>{

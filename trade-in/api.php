@@ -672,7 +672,27 @@ function amazon_catalog_items(array $keys, string $upc = '', string $q = '', str
 function amazon_catalog(string $upc, string $q, string $pageToken = ''): void {
   $keys = amazon_keys();
   if (!$keys) fail(400, 'Amazon is not set up. A manager can add the keys in Settings.');
-  respond(200, amazon_catalog_items($keys, $upc, $q, '', $pageToken));
+  $result = amazon_catalog_items($keys, $upc, $q, '', $pageToken);
+  // Follow only warm keyword pages. One HTTP response can carry a run of
+  // cached pages without issuing any additional Amazon calls or taking locks.
+  // Preserve page tokens so clients still apply the same pagination checks.
+  if ($q !== '' && $upc === '' && ($_GET['cachedPages'] ?? '') === '1') {
+    $page = $result;
+    $seen = [$pageToken => true];
+    $budget = 768 * 1024;
+    for ($i = 1; $i < 10 && !empty($page['more']); $i++) {
+      $token = $page['nextToken'] ?? '';
+      if (!is_string($token) || $token === '' || isset($seen[$token])) break;
+      $seen[$token] = true;
+      $query = ['marketplaceIds'=>AMZ_MARKETPLACE, 'includedData'=>'summaries,attributes,identifiers,images',
+        'pageSize'=>20, 'keywords'=>trim($q), 'keywordsLocale'=>'en_US', 'pageToken'=>$token];
+      $file = amazon_cache_file($keys, 'catalog-v3', ['/catalog/2022-04-01/items', $query]);
+      $page = amazon_cached($file);
+      if (!$page || ($budget -= strlen(json_encode($page))) < 0) break;
+      $result['cachedPages'][] = ['token'=>$token, 'page'=>$page];
+    }
+  }
+  respond(200, $result);
 }
 
 // Both transports use this same output shape; title/platform always come from

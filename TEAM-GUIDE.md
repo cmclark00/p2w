@@ -1105,6 +1105,12 @@ item prices agree. Hidden offers and ended listings stay excluded.
      The highest of those three numbers sets the baseline. Specific rules
      and premiums take priority afterward. For example, eBay $150,
      Amazon $134, and GameStop below $150 gives a $150 shelf price.
+   - **Slow marketplace checks** get 15 seconds during automatic research.
+     The card marks unfinished checks for review and uses available evidence
+     under the usual pricing rules. A partial Amazon search cannot set a price.
+     **Retry unfinished checks** allows 45 seconds and reuses completed work.
+     PriceCharting and required product details load separately. If a figure
+     has no qualifying sale, set it aside for review.
    - **Sale age and location:** use sales from the last six months. If fewer
      than three valid matching sales are found, older sales can remain as
      clearly labeled slow-selling evidence. An incomplete search does not prove
@@ -1414,6 +1420,8 @@ item prices agree. Hidden offers and ended listings stay excluded.
    Matching special figures may say **Rare**, **Special**, **Chase Variant**,
    **Exclusive**, or **Limited Edition** without being excluded just for those
    descriptions. The actual character and finish still need to match.
+   If the catalog says only **Flocked**, a seller may also describe a white
+   finish or a pink Springtime figure. The listing must confirm Flocked.
    **Crystal**, **Clear**, and **Crystal Clear** are equivalent finish names;
    **GITD** and **Glow in Dark** also match. Missing or conflicting variant
    labels now say which label needs review. Error-box/misprinted packaging
