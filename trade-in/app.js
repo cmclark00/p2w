@@ -385,6 +385,21 @@ let tokenSet = false;
 // The shop's Amazon SP-API keys are saved on the server (Settings), and whether they're the sandbox app's.
 let amazonSet = false;
 let floorAiSet = false;
+// Only the local budget has a known reset. A provider or network error
+// still gets the usual recovery, even if its HTTP status is also 429.
+const floorAiBudgetError = err => err?.status === 429 && err.message === 'Daily AI request limit reached.';
+const floorPhotoBudgetHit = cur => Object.values(cur?.ebayChecks?.results || {}).some(v => v?.dailyPhotoLimit);
+function floorAiBudgetHit(cur) {
+  return floorPhotoBudgetHit(cur) || floorPhotoBudgetHit(cur.standardGame)
+    || cur.directEbay?.shortSearch?.dailyLimit || cur.aiReviews?.[floorAiScope(cur, floorQuickPricing(cur))]?.dailyLimit
+    || cur.amazon?.dailyLimit || cur.amazon?.standard?.dailyLimit || cur.amazon?.cibComparison?.dailyLimit;
+}
+function floorAiBadges(cur, b) {
+  if (floorAiBudgetHit(cur) || floorNeedsCibFloor(cur) && floorAiBudgetHit(floorCibCur(cur)))
+    return '<span class="badge warn">Daily AI limit reached · ' + (b.aiReviewed ? 'some titles checked' : 'checks incomplete') + ' · resets at midnight UTC</span>';
+  if (b.aiUnavailable) return '<span class="badge warn">' + (b.aiReviewed ? 'AI checked some titles · review incomplete' : 'AI unavailable · store rules used') + '</span>';
+  return b.aiReviewed ? '<span class="badge info">AI checked listing titles</span>' : '';
+}
 let floorAiKeySaved = false;
 let floorAiSaving = false;
 let floorAiVersion = 0;
@@ -4772,19 +4787,18 @@ function retryFloorMarket(cur) {
   renderFloorPricer();
 }
 
+function ensureFloorQuickSales(cur) {
+  if (cur.quickSales) return;
+  cur.quickSales = { loading: true };
+  void fetchFloorQuickSales(cur.product).then(data => {
+    cur.quickSales = data;
+    if (floorCur === cur) renderFloorPricer();
+  });
+}
 function startFloorResearch() {
   const cur = floorCur;
   if (!cur) return;
-  if (floorQuickPricing(cur)) {
-    if (!cur.quickSales) {
-      cur.quickSales = { loading: true };
-      void fetchFloorQuickSales(cur.product).then(data => {
-        cur.quickSales = data;
-        if (floorCur === cur) renderFloorPricer();
-      });
-    }
-    return;
-  }
+  if (floorQuickPricing(cur)) return ensureFloorQuickSales(cur);
   floorMarketWindow(cur);
   const product = cur.product;
   if (!cur.salesRequested) { cur.salesRequested = true; void loadFloorSales(product); }
@@ -4869,7 +4883,7 @@ async function fetchFloorAmazonRetry(product, condition, {
   request = floorAmazonRequest, cancelled = () => false, onRetry = () => {}, onComplete,
   pause = () => new Promise(resolve => setTimeout(resolve, 1000)),
 } = {}) {
-  const failed = value => !!(value?.error || value?.incomplete || value?.identityUnavailable || value?.standard && failed(value.standard)
+  const failed = value => !!(value?.error || value?.incomplete || value?.identityUnavailable && !value.dailyLimit || value?.standard && failed(value.standard)
     || value?.cibComparison && failed(value.cibComparison));
   // The normal recovery pass also covers a failed identity request. Reuse
   // completed decisions for this scan, including explicit mismatches. A real
@@ -5016,7 +5030,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
       let searched = false, searchError = null, renewedChecked = false;
       const referenceErrors = {};
       const identityReviews = new Map();
-      let identityUnavailable = false;
+      let identityUnavailable = false, dailyLimit = false;
       // An empty platform field or "No Operating System" can go to image
       // review. A named conflicting console still fails the catalog check.
       function previewIssue(item, targetCondition, fallback) {
@@ -5037,9 +5051,10 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         if (!identityReviews.has(offer.asin)) {
           identityReviews.set(offer.asin, request('floor/ai-amazon', {
             game: product['product-name'], platform: product['console-name'], asin: offer.asin,
-          }).catch(() => ({ decision: 'unavailable' })));
+          }).catch(err => ({ decision: 'unavailable', dailyLimit:floorAiBudgetError(err) })));
         }
         const response = await identityReviews.get(offer.asin);
+        if (response?.dailyLimit) dailyLimit = true;
         const review = ['match', 'mismatch', 'unclear'].includes(response?.decision) ? response : { decision: 'unavailable' };
         if (review.decision === 'unavailable') identityUnavailable = true;
         const checked = { ...offer, amazonIdentity:review };
@@ -5266,7 +5281,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, amazonIdentity: a.amazonIdentity, msrp: a.msrp, msrpSource: a.msrpSource, url: a.url }));
       const publisherCandidates = verified.filter(a => !a.renewedFallback && !AMAZON_RENEWED_RE.test(a.title || ''))
         .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, amazonIdentity: a.amazonIdentity, publishers: a.publishers, publisherSource: a.publisherSource }));
-      return { ...(selected || { found: false }), rejected, matchNotes, searched, references, referenceErrors, renewedChecked, identityUnavailable,
+      return { ...(selected || { found: false }), rejected, matchNotes, searched, references, referenceErrors, renewedChecked, identityUnavailable, ...(dailyLimit ? {dailyLimit:true} : {}),
         msrpCandidates, publisherCandidates, ...(searchError ? { incomplete: true, searchError } : {}) };
     })();
     const entry = { pending, started: Date.now() };
@@ -5690,6 +5705,9 @@ const floorSearchServiceError = result => result?.issues?.some(issue => issue.co
 async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   const state = cur.directEbay;
   if ([state.result, state.standard?.result].some(r => r?.interruptedAt || floorSearchServiceError(r))) return;
+  // Unchecked originals are deferred at the daily photo limit. Additional
+  // search pages cannot qualify them on this scan.
+  if (floorPhotoBudgetHit(cur)) return;
   if (!request || !helper?.search || !floorAiGame(cur) || state.loading || state.shortSearch || state.result?.state !== 'ready'
     || cur.fullLoading || cur.salesLoading || (!cur.sales && !cur.salesError)) return;
   const words = floorSearchTitleWords(cur.product);
@@ -5731,7 +5749,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
       attempt.missingShipping = driver.shipping == null;
       attempt.missingLocation = floorSaleLocation(driver) === 'unknown';
     }
-  } catch (_) { attempt.failed = true; }
+  } catch (err) { attempt.failed = true; attempt.dailyLimit = floorAiBudgetError(err); }
   finally {
     attempt.pending = false;
     if (stopped()) delete state.shortSearch;
@@ -5785,7 +5803,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null, cacheRequest = auth.enabled ? api : null, aiRequest = api) {
   if (cur.marketWindow?.expired || floorQuickPricing(cur) || floorSwitchGsBasis(cur) || floorSwitchMsrpBasis(cur)) return; // Quick/fixed prices do not need sold-search tabs.
   const previous = cur.directEbay;
-  const resume = (result, evidence) => result?.state === 'ready' && !floorSearchServiceError(result)
+  const resume = (result, evidence) => !floorPhotoBudgetHit(evidence) && result?.state === 'ready' && !floorSearchServiceError(result)
     && !previous?.shortSearch?.serviceError && result.stoppedAtMatch && (result.more || result.sharedCache)
     && !floorSales({ ...evidence, condition: cur.condition,
       directEbay: floorRankedEvidence(result, evidence === cur ? previous.shortSearch : null) })
@@ -6325,7 +6343,7 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
         && review.observation && checkDescription ? { photoMatched:true } : {}), aiNote: notes.join(' · ') };
     } catch (err) {
       if (abandoned()) return { state:'unknown' };
-      if (requirePhoto && attempt === 1 && err.status === 429 && err.message === 'Daily AI request limit reached.')
+      if (requirePhoto && attempt === 1 && floorAiBudgetError(err))
         return { ...original, state:'photo-unclear', dailyPhotoLimit:true, photoIssue:'daily photo limit', aiNote:'Photo retry reached the daily AI limit. Edition unconfirmed.' };
       if (!requirePhoto) return { ...original, aiNote:'AI original-listing check unavailable' };
       photoIssue = err.name === 'TimeoutError' ? 'photo check timed out' : 'photo check unavailable';
@@ -6602,6 +6620,7 @@ function floorBasis(cur = floorCur) {
   const message = checking ? `Checking eBay sales (${state.attempts} checked or in progress); historical references do not stop checks of the next eligible sales.`
     : state?.serviceError ? 'eBay returned its temporary error page. Unchecked listings are not confirmed sold or ended. Retry sale checks later.'
     : evidenceWarning ? evidenceWarning + '. Review the selected eBay sale before labeling.'
+    : topHold?.verification.dailyPhotoLimit ? 'The store reached its daily AI request limit. The photo check could not confirm this sale. Only completed checks can support a higher price.'
     : photoReview ? 'A higher eBay sale was set aside after two photo checks. Review its pictured edition in the excluded listings.'
     : multiSold ? 'Review multi-quantity eBay evidence: Sold appears in search and the original item shows units sold at the same displayed price. Individual transaction prices are not confirmed.'
     : searchReview ? floorSearchReviewWarnings(cur).map(w => w.detail).join(' ')
@@ -6809,7 +6828,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
   const pool = floorToyFamily(cur.product) ? Object.entries(cur.sales || {}).flatMap(([condition, rows]) =>
     rows.filter((s) => floorFigureSaleCondition(s, condition) === cur.condition)) : cur.sales?.[cur.condition] || [];
   const unique = floorMergedSales(cur, floorToyFamily(cur.product) ? [...new Map(pool.map((s) => [floorSaleKey(s), s])).values()] : pool);
-  const dailyPhotoLimit = Object.values(cur.ebayChecks?.results || {}).some(v => v?.dailyPhotoLimit);
+  const dailyPhotoLimit = floorPhotoBudgetHit(cur);
   const sales = unique.map((s, i) => {
     const titleIssue = floorSaleListingMismatch(s, cur.product);
     const aiTitleMatch = floorAiTitleMatch(cur, s, false, titleIssue);
@@ -9278,7 +9297,9 @@ function floorCibCur(cur) {
   const saved = cur.cibComparison || {};
   const amazon = cur.amazon?.cibComparison || (cur.amazon?.loading ? cur.amazon
     : saved.amazon && !saved.amazon.loading ? saved.amazon : (cur.amazon ? { error: 'CIB Amazon comparison unavailable.' } : null));
-  return { ...cur, ...saved, marketWindow: cur.marketWindow, product: cur.product, condition: 'cib', manualMissing: false,
+  // The scan owns the selected-page snapshot. The CIB copy must never
+  // shadow a completed read with its earlier loading placeholder.
+  return { ...cur, ...saved, quickSales: cur.quickSales, marketWindow: cur.marketWindow, product: cur.product, condition: 'cib', manualMissing: false,
     pick: null, typed: null, cibComparison: null, amazon,
     sales: cur.sales, salesError: cur.salesError, salesLoading: cur.salesLoading, fullLoading: cur.fullLoading,
     gamestopStock: cur.gamestopStock,
@@ -9413,7 +9434,7 @@ function runFloorAi(cur, owner = cur) {
         state.restored[item.key] = { reason: item.reconsider, quote };
     }
     fresh.forEach(item => state.checked.add(item.key));
-  }).catch(() => { state.failed = true; }).finally(() => {
+  }).catch(err => { state.failed = true; state.dailyLimit = floorAiBudgetError(err); }).finally(() => {
     state.pending = false;
     if (reviews[scope] === state && floorCur === owner && owner.aiReviews === reviews
       && (owner.condition === evidence.condition || evidence.condition === 'cib' && floorNeedsCibFloor(owner))) renderFloorPricer();
@@ -9503,7 +9524,7 @@ function floorAiBasis(cur, b) {
   }
   const quick = floorQuickPricing(cur), state = cur.aiReviews?.[floorAiScope(cur, quick)];
   const checks = [...b.checks];
-  if (state?.failed) checks.push('AI listing check unavailable. Store pricing rules applied.');
+  if (state?.failed) checks.push(state.dailyLimit ? 'Daily AI request limit reached. Earlier title decisions still apply.' : 'AI listing check unavailable. Store pricing rules applied.');
   if (state?.checked.size) checks.push(`${state.model || 'AI'} checked ${state.checked.size} listing titles. Store pricing rules selected the price.`);
   if (b.sale?.aiTitleMatch) checks.push(`AI recovered a comparable originally excluded by title: "${b.sale.title}". Matching evidence: "${b.sale.aiTitleMatch}".`);
   const fixed = b.basis > 0 && (b.from === 'msrp' || b.from === 'switchgs');
@@ -9748,7 +9769,7 @@ function floorHistoryDecision(cur, b, r, sales, incomplete) {
     amazon:quick ? null : floorAmazonLowest(amzCur), used:reference('used'), new:reference('new'), renewed:reference('renewed'),
     amazonStatus:quick ? 'Skipped' : !a ? 'Not checked' : a.error || a.incomplete || floorAmazonIdentityUnavailable(a)
       ? 'Incomplete' : a.loading ? 'Pending' : !a.found ? 'No verified match' : (amzCur === origin ? '' : 'Standard · ') + (r.cibFloor ? 'CIB · ' : '') + kind,
-    helper:floorHelperSummary, ai:b.aiUnavailable || aiState?.failed ? 'Unavailable' : b.aiReviewed || aiState?.checked?.size ? 'Titles checked'
+    helper:floorHelperSummary, ai:floorAiBudgetHit(cur) || floorAiBudgetHit(origin) ? 'Daily AI limit reached' : b.aiUnavailable || aiState?.failed ? 'Unavailable' : b.aiReviewed || aiState?.checked?.size ? 'Titles checked'
       : !floorAiSet ? 'Off' : aiState?.pending ? 'Pending when priced' : 'No title decision',
     research:quick ? 'Quick pricing' : [direct?.result?.state || 'No direct search', target?.serviceError && 'Item check unavailable',
       ...warnings, incomplete && 'Incomplete'].filter(Boolean).join(' · ')
@@ -9843,6 +9864,9 @@ function renderFloorPricer() {
     && !cur.amazon && !cur.fullLoading && amazonSet) void loadFloorAmazon();
   if (cur.condition === 'new' && cur.typed != null) cur.cibComparison = null;
   if (!quick && floorNeedsCibFloor(cur)) {
+    // Full New research can still have a quick CIB minimum. Use the
+    // selected catalog page only, never full research's merged editions.
+    if (floorQuickPricing({ ...cur, condition:'cib' })) ensureFloorQuickSales(cur);
     const comparison = floorCibCur(cur);
     const cib = cur.cibComparison ||= {};
     if (cib.standardGame && comparison.standardGame) {
@@ -9932,8 +9956,7 @@ function renderFloorPricer() {
           : b.cibReview ? '<p class="muted small-print">CIB comparison needs review · see review notes.</p>' : ''}
         ${!quick && cur.marketWindow.expired ? `<p class="small-print">Marketplace checks stalled after retry · <button type="button" class="link" data-floor-act="retry-market">Retry unfinished checks</button></p>` : ''}
         <div class="floor-review-summary">
-          ${b.aiReviewed ? '<span class="badge info">AI checked listing titles</span>' : ''}
-          ${b.aiUnavailable ? '<span class="badge warn">AI unavailable · store rules used</span>' : ''}
+          ${floorAiBadges(cur, b)}
           ${b.msrpReview ? '<span class="badge info">Automatic price · MSRP review later</span>' : ''}
           ${b.ebayReview ? `<span class="badge warn">Price needs review · ${b.photoWarning ? esc(b.photoWarning) : b.multiSoldReview ? 'eBay multi-quantity price' : b.searchReview ? esc(floorSearchReviewWarnings(cur).map(w => w.label).join(' · ')) : 'eBay sale unverified'}</span>` : ''}
           ${b.renewedReference ? '<span class="badge info">Renewed reference</span>' : ''}
@@ -10313,7 +10336,10 @@ async function recheckFloorPrices() {
       if (floorQuickPricing(cur)) {
         cur.quickSales = await fetchFloorQuickSales(product);
       } else {
+        const quickCib = floorNeedsCibFloor(cur) && floorQuickPricing({ ...cur, condition:'cib' })
+          ? fetchFloorQuickSales(product) : null;
         Object.assign(cur, await fetchFloorProductSales(product));
+        if (quickCib) cur.quickSales = await quickCib;
         if (amazonSet) cur.amazon = await fetchFloorAmazon(product, it.condition).catch((err) => ({ error: err.message }));
         cur.gamestopStock = await fetchFloorGameStopStock(product, cur.gamestopUrl);
       }

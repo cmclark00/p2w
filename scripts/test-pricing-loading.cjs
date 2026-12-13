@@ -461,6 +461,36 @@ function engine(request) {
   assert.equal(quickFailure.run('floorBasis().quickFallback'),true);
   assert.equal(quickFailure.run('floorBasis().waiting'),undefined,'Failed quick lookup cannot get stuck loading');
   console.log('PASS quick lookup failures and late responses preserve fallback and full research');
+  for (const [name,system,title,wrong] of [
+    ['Mortal Kombat vs. DC Universe [Greatest Hits]','Playstation 3','Mortal Kombat vs DC Universe PS3 Greatest Hits','Mortal Kombat vs DC Universe PS3 Black Label'],
+    ['Grand Theft Auto IV [Platinum Hits]','Xbox 360','Grand Theft Auto IV Platinum Hits Xbox 360','Grand Theft Auto IV Platinum Hits PS3']
+  ]) {
+    const page=deferred();
+    let reads=0;
+    const mixed=engine(route=>{assert.equal(route,'pc/sales');reads++;return page.promise;});
+    mixed.ctx.p={id:'431','product-name':name,'console-name':system,'cib-price':1299,'new-price':2500,'gamestop-price':0};
+    mixed.run("amazonSet=false; floorCur={product:p,condition:'new',quickPricingEnabled:true,typed:null,pick:null,amazon:{found:false},sales:{new:[],cib:[]},directEbay:{condition:'new',result:{state:'ready',sales:[]}}};renderFloorPricer();renderFloorPricer()");
+    assert.equal(mixed.run('floorQuickPricing(floorCur)'),false);
+    assert.equal(mixed.run('floorQuickPricing(floorCibCur(floorCur))'),true);
+    assert.equal(mixed.run('floorResult(floorCur).b.cibWaiting'),true);
+    await tick();
+    assert.equal(reads,1,'A New scan must start its quick CIB comparison exactly once');
+    page.resolve({sales:{new:[],loose:[],cib:[{title:wrong+' CIB',price:4799},{title:title+' CIB',price:2899}]}});
+    await tick();await tick();
+    assert.equal(mixed.run('floorResult(floorCur).r?.price'),3000,name);
+    assert.equal(mixed.run('floorResult(floorCur).r.cibFloor'),3000);
+    // The price-raising original failed photo review. No verified New sale
+    // remains and no matching CIB sale beats the guide.
+    mixed.ctx.sealedTitle=title+' New Sealed';
+    mixed.run("floorCur.quickSales={sales:{cib:[]}};floorCur.sales.new=[{...sale,title:sealedTitle,price:3841}];floorCur.ebayChecks={results:{'123456789012':{state:'photo-unclear',dailyPhotoLimit:true,photoIssue:'daily photo limit'}}};renderFloorPricer()");
+    assert.equal(mixed.run('floorResult(floorCur).r?.price'),2500);
+    assert.equal(mixed.run('floorResult(floorCur).b.from'),'pricecharting');
+    assert.match(mixed.element('#floorPricer').innerHTML,/Daily AI limit reached/);
+    assert.match(mixed.element('#floorPricer').innerHTML,/\$38\.41 excluded/);
+    assert.doesNotMatch(mixed.element('#floorPricer').innerHTML,/Checking CIB comparison|data-floor-act="add" disabled/);
+    assert.equal(reads,1);
+  }
+  console.log('PASS full New scans resolve under-$15 CIB comparison, exact editions only');
   const sealed = engine();
   sealed.run(`amazonSet=false; pendingComparisons=[];
     runFloorEbaySearch=(cur,progress,cancelled)=>{

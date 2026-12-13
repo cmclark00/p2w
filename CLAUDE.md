@@ -500,6 +500,12 @@ updater so it fetches the new JavaScript dependency.
 
 The site's **only server-side code**. Everything else is static.
 
+- **New pricing and its CIB minimum** can use different paths. When only
+  CIB qualifies for quick pricing, explicitly load the selected PriceCharting
+  page once for the comparison, including on saved rechecks. Read the current
+  snapshot from the scan so an old loading placeholder cannot block pricing.
+  A daily AI cap is shared across review types. Show partial title checks,
+  retain confirmed evidence, and keep unconfirmed price-raising sales out.
 - **Interactive full research** has no total time cutoff. Each real marketplace
   request renews a 60-second inactivity watchdog. A stall gets one automatic
   retry with completed evidence preserved. If eBay stalls again, the guide

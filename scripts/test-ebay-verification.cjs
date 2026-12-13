@@ -568,6 +568,15 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   assert.equal(quotaCalls,2,'one real retry, then the known daily limit stops further checks');
   assert.equal(result(capped).r.price,2500,'a previously confirmed match still wins');
   assert.equal(invoke('floorSales',capped).find(s=>s.price===4000).verification.state,'photo-deferred');
+  const badge=invoke('floorAiBadges',capped,{aiReviewed:true,aiUnavailable:true});
+  assert.match(badge,/Daily AI limit reached .*some titles checked/);
+  assert.doesNotMatch(badge,/AI unavailable/);
+  assert.match(invoke('floorAiBadges',{product},{aiReviewed:true,aiUnavailable:true}),/review incomplete/);
+  assert.equal(invoke('floorAiBudgetError',{status:429,message:'Provider rate limit'}),false);
+  const budgetScan={...capped,directEbay:{condition:'cib',result:{state:'ready',sales:[],stoppedAtMatch:true,more:true}}};
+  let extraCalls=0;
+  await invoke('runFloorEbaySearch',budgetScan,()=>{},()=>false,{search:async()=>{ extraCalls++; }},null,async()=>{extraCalls++;});
+  assert.equal(extraCalls,0,'No new pages or shorter search after all unchecked photos are deferred');
   delete capped.ebayChecks.results['111111111113'];
   assert.equal(result(capped).r.price,3000,'the market fallback applies if there is no confirmed sale');
   ctx.originalApi=originalApi; vm.runInContext('api=originalApi; floorAiSet=false',ctx);
