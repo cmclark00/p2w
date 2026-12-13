@@ -147,6 +147,81 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     assert.equal(result(game).r.price,retry==='consistent'?6000:1500);
     if(retry==='unclear') assert.match(invoke('floorBasis',game).photoWarning,/\$59\.88 excluded/);
   }
+  // Screenshot-shaped pool: the $59.88 original is an isolated high
+  // before the helper even gets to see the photos. Prices in cents.
+  for (const mode of ['gallery','seller','conflict','inconclusive','ended','bare','image mismatch','guide cap']) {
+    const highPrice=mode==='guide cap'?9000:5988;
+    const rows=[gtTitle,'** Clean Disc ** Ps3 Gran Turismo 6 Anniversary Ed. PlayStation 3, 2014 PS3',
+      'Gran Turismo 6 Anniversary Edition PS3 PlayStation 3 Tested CIB Free Shipping',
+      'Gran Turismo 6 Anniversary Edition PS3 Complete (Sony PlayStation 3 Game) Tested',
+      'Gran Turismo 6 Anniversary Edition PS3 CIB Tested'].map((title,i)=>{
+        const id=String(318756451646+i);
+        return {...sale([highPrice,2799,2999,2299,2197][i],id,title),id,state:'sold',date:recentDate,
+          shipping:[0,599,0,645,699][i],conditionText:i?'Pre-Owned':'New (Other)'};
+      });
+    const game=cur(gt,[sale(1500,'407413124036','Gran Turismo 6 Anniversary Edition Sony PlayStation 3, 2013')]);
+    game.quickPricingEnabled=true;
+    game.directEbay={result:{state:'ready',sales:rows}};
+    const calls=[];
+    ctx.photoApi=async (route,{body})=>{
+      const high=body.item===rows[0].id;
+      if(high) calls.push(body.retryPhoto);
+      if(!high || mode==='gallery') return {photo:'consistent',photosRead:true,observation:'PS3 ESRB Anniversary Edition'};
+      return {photo:mode==='image mismatch'?'mismatch':'unclear',observation:mode==='image mismatch'?'CERO import':'',
+        photosRead:mode==='inconclusive'||mode==='image mismatch',saleConfirmed:true,exactTitle:true,
+        descriptionRead:true,sellerSupported:mode!=='bare',descriptionConflict:mode==='conflict'?'Only a case':''};
+    };
+    vm.runInContext('api=photoApi',ctx);
+    const helper={targetedAvailable:async()=>true,checkTargeted:async url=>{
+      const row=rows.find(r=>r.url===url), high=row===rows[0];
+      // Like New on the original is omitted by the current reader (see
+      // test-ebay-helper). The matching sold card supplied New (Other).
+      return {...verified(row.id,row.price,row.title,high&&mode==='ended'?'ended':'sold'),
+        photos:high && mode!=='gallery'?[]:page.photos};
+    }};
+    await invoke('runFloorTargetedEbay',game,()=>{},()=>false,helper);
+    const {b,r}=result(game);
+    if (['gallery','seller'].includes(mode)) {
+      assert.equal(b.basis,5988,mode);
+      assert.equal(r.price,6000,mode);
+      assert.equal(b.ebayReview,true);
+      assert.match(b.photoWarning,mode==='gallery'?/original photos/:/seller description matched/);
+      assert.deepEqual(calls,mode==='gallery'?[false]:[false,true]);
+    } else {
+      assert.equal(r.price,3500,mode);
+      if (['ended','guide cap'].includes(mode)) assert.equal(calls.length,0);
+    }
+  }
+  // A title can rely on a second independently verified sale, never
+  // another provisional match. Removing that evidence withdraws the basis.
+  for (const [name,platform,tag] of [['Forza Motorsport 4','Xbox 360','Xbox 360'],['Pikmin 1 + 2','Nintendo Switch','Nintendo Switch']]) {
+    const item={...product,'product-name':name,'console-name':platform};
+    const titles=[name+' '+tag+' CIB',name+' '+tag+' Complete'];
+    const [a,b]=['111222333444','111222333445'];
+    const game=cur(item,[sale(4488,a,titles[0]),sale(3900,b,titles[1])].map(s=>({...s,date:recentDate})));
+    game.quickPricingEnabled=true;
+    ctx.photoApi=async()=>({photo:'unclear',saleConfirmed:true,exactTitle:true,photosRead:false,sellerSupported:false});
+    vm.runInContext('api=photoApi',ctx);
+    const driver=invoke('floorSales',game)[0];
+    const held=await invoke('reviewFloorEbaySale',game,game,driver,{...verified(a,4488,titles[0]),photos:[]});
+    assert.equal(held.state,'photo-unclear',name);
+    assert.equal(held.needsComparable,true,name);
+    game.ebayChecks={results:{[a]:held,[b]:{state:'sold',price:3900}}};
+    assert.equal(result(game).b.sale.verification.textSupport,'sale',name);
+    assert.equal(result(game).r.price,4500,name);
+    assert.equal(result(game).b.ebayReview,true);
+    for(const alternate of [{state:'sold',price:3900,textSupport:'sale'},{state:'ended'},{state:'search'},{state:'offer'}]){
+      game.ebayChecks.results[b]=alternate;
+      assert.equal(invoke('floorSales',game)[0].odd,true,name);
+    }
+    game.ebayChecks.results[b]={state:'sold',price:3900};
+    game.sales.cib[1].price=game.ebayChecks.results[b].price=3400;
+    assert.equal(invoke('floorSales',game)[0].odd,true,'Lower sale too far away');
+    game.sales.cib[1].price=game.ebayChecks.results[b].price=3900;
+    game.sales.cib[0].price=4588;
+    assert.equal(invoke('floorSales',game)[0].odd,true,'Changed price lost its supporting evidence');
+  }
+  console.log('PASS GT6 $59.88 to $60 from gallery or seller proof, missing-photo controls and independent sales');
   const capped=cur(product,[50,40,25].map((n,i)=>({...sale(n*100,String(111111111111+i)),date:recentDate})));
   capped.quickPricingEnabled=true;
   capped.ebayChecks={results:{'111111111113':{state:'sold'}}};

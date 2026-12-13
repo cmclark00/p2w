@@ -72,7 +72,11 @@ function readEbaySale(doc, id, href) {
   if (state === 'unknown' && (statuses.length !== 1 || !/\bsold\b/i.test(statuses[0])
     || /\b(?:out|unsold|not|no|if|may|could|similar|previously|ended|offer|units?|items?|\d+\s+sold)\b/i.test(statuses[0]))) return unknown;
   const photos = new Map();
-  for (const img of main.querySelectorAll('.ux-image-carousel-item.image-treatment img, .ux-image-carousel-item img, .ux-image-filmstrip-carousel-item img')) {
+  // Some originals put the gallery beside #mainContent, which holds
+  // only the purchase summary. Never scan recommendation carousels.
+  const panel = doc.querySelector('#PicturePanel');
+  const images = root => root.querySelectorAll('.ux-image-carousel-item img, .ux-image-filmstrip-carousel-item img');
+  for (const img of panel ? [...images(panel), ...images(main)] : images(main)) {
     if (!visible(img) || /\bstock\s+(?:photo|image)\b/i.test(img.alt || '')) continue;
     const url = img.getAttribute?.('data-zoom-src') || img.currentSrc || img.src || '';
     const match = /^https:\/\/i\.ebayimg\.com\/images\/g\/([\w~-]{1,160})\/s-l\d{2,4}\.(?:jpe?g|png|webp)$/i.exec(url);

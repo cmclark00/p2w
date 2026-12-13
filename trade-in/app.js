@@ -4190,7 +4190,7 @@ const floorAmazonProgress = new Map(); // successful request results retained on
 const amazonCond = (condition) => (condition === 'new' ? 'new' : 'used');
 const AMZ_SUB = { new: 'New', mint: 'Mint', like_new: 'Like new', very_good: 'Very good', good: 'Good', acceptable: 'Acceptable', poor: 'Poor', club: 'Club', oem: 'OEM', warranty: 'Warranty', refurbished_warranty: 'Refurbished', refurbished: 'Refurbished', open_box: 'Open box', other: 'Other' };
 
-const FLOOR_HELPER_RECOMMENDED = '1.1.16';
+const FLOOR_HELPER_RECOMMENDED = '1.1.17';
 function floorHelperStatusInfo(helper) {
   if (!helper?.available) return { state: 'missing', text: 'Not connected', hint: 'Enable the helper in this Chrome profile, then refresh the page. No response does not prove it is uninstalled.' };
   const version = typeof helper.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(helper.version) ? helper.version : null;
@@ -5634,6 +5634,13 @@ function floorDirectSearchHtml(cur) {
   const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query, cur.condition))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>${short.partial ? ' (some results unreadable)' : ''}` : '';
   return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(floorEbaySearchUrl(floorEbaySearchQuery(cur.product), cur.condition))}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${retryLabel}</button>` : ''}</p>`;
 }
+// Scope the new photo and text evidence to the listing actually reviewed.
+function floorPhotoEvidenceMatches(sale, checked) {
+  const item = checked.photoListing;
+  return item && item.direct === !!sale.directEbay && item.title === sale.title && item.date === sale.date
+    && item.conditionText === sale.conditionText && item.total === sale.price && checked.price === (sale.itemPrice ?? sale.price)
+    && sale.searchVerification?.state !== 'offer';
+}
 function floorEbayResult(sale, product, result, condition) {
   const id = floorSaleKey(sale);
   if (!result || result.id !== id || !['sold', 'multi-sold', 'ended', 'offer'].includes(result.state)) return { state: 'unknown' };
@@ -5683,9 +5690,10 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
   const candidate = ambiguous ? floorEbayResult(sale, target.product, { ...result, state: 'sold' }, condition) : original;
   if (!['sold','multi-sold'].includes(candidate.state)) return original;
   const basis = floorBasis(cur);
-  const checkDescription = !floorShelfSettled(cur, basis);
+  const photoListing = { direct: !!sale.directEbay, title: sale.title, date: sale.date, conditionText: sale.conditionText, total: sale.price };
+  const checkDescription = !!sale.checkIsolated || !floorShelfSettled(cur, basis);
   const photos = Array.isArray(result.photos) ? result.photos : [];
-  const requirePhoto = !floorIsHardware(target.product) && checkDescription && floorSaleCouldRaisePrice(cur, target, sale);
+  const requirePhoto = !floorIsHardware(target.product) && checkDescription && (sale.checkIsolated || floorSaleCouldRaisePrice(cur, target, sale));
   if (!ambiguous && !photos.length && !checkDescription) return original;
   let photoIssue, detail;
   for (let attempt = 0; attempt <= Number(requirePhoto); attempt++) {
@@ -5699,6 +5707,23 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
       const havePhotos = photos.length > 0 || review.photosRead === true;
       if (havePhotos && review.photo === 'mismatch' && review.observation)
         return { ...original, state:'mismatch', aiNote:`AI photo mismatch · ${review.observation}` };
+      // Only a successful second read with no images can use text.
+      // A visual conflict, unclear image, failed API or inferred sale cannot.
+      if (requirePhoto && attempt === 1 && !havePhotos && review.photosRead === false
+        && review.photo === 'unclear' && review.exactTitle === true && review.saleConfirmed === true
+        && original.state === 'sold' && sale.searchVerification?.state !== 'offer'
+        && !floorSaleListingMismatch(sale, target.product, result.title)
+        && !floorSaleListingMismatch(sale, target.product)
+        && floorAmazonPlatformConfirmed({ title: result.title }, target.product)) {
+        if (review.descriptionRead === true && review.sellerSupported === true) {
+          return { ...original, photoListing, textSupport: 'seller',
+            aiNote:'No original photos \u00b7 AI matched title and seller description \u00b7 review' };
+        }
+        // Resolve against the final checked rows, independent of pair order.
+        return { ...original, state:'photo-unclear', photoListing, needsComparable:true,
+          photoIssue:'no original photos available',
+          aiNote:'No original photos or independent confirmation after retry' };
+      }
       if (requirePhoto && (!havePhotos || review.photo !== 'consistent' || !review.observation)) {
         photoIssue = havePhotos ? 'photos inconclusive' : 'no original photos available';
         detail = havePhotos && review.observation ? String(review.observation).slice(0, 240) : '';
@@ -5709,7 +5734,8 @@ async function reviewFloorEbaySale(cur, target, sale, result) {
       if (checkDescription) notes.push(review.descriptionRead ? 'AI checked seller description' : 'Seller description unavailable');
       if (ambiguous && value === candidate) notes.push(`AI checked eBay status · ${result.statusText}`);
       if (photos.length || requirePhoto) notes.push(review.photo === 'consistent' ? 'AI checked listing photos' : 'Listing photos inconclusive');
-      return { ...value, aiNote: notes.join(' · ') };
+      return { ...value, ...(original.state === 'sold' && havePhotos && review.photo === 'consistent'
+        && review.observation && checkDescription ? { photoMatched:true, photoListing } : {}), aiNote: notes.join(' · ') };
     } catch (err) {
       if (requirePhoto && attempt === 1 && err.status === 429 && err.message === 'Daily AI request limit reached.')
         return { ...original, state:'photo-unclear', dailyPhotoLimit:true, photoIssue:'daily photo limit', aiNote:'Photo retry reached the daily AI limit. Edition unconfirmed.' };
@@ -5916,7 +5942,11 @@ function floorBasis(cur = floorCur) {
   const checking = !!(driver && state?.running && !['sold', 'multi-sold'].includes(driver.sale.verification?.state));
   const checkedSales = [cur, b.standardReference?.cur].filter(Boolean).flatMap(c => floorSales(c));
   const photoHolds = checkedSales.filter(s => s.verification?.state === 'photo-unclear');
-  const photoReview = photoHolds.length > 0;
+  const textSupport = driver?.sale.verification?.textSupport;
+  const highSale = driver?.sale.confirmedHigh;
+  const evidenceWarning = textSupport ? 'No original photos \u00b7 ' + (textSupport === 'seller' ? 'seller description matched' : 'comparable sale matched')
+    : highSale ? 'High sale confirmed with original photos' : '';
+  const photoReview = photoHolds.length > 0 || !!evidenceWarning;
   const topHold = photoHolds.reduce((top, sale) => !top || top.price < sale.price ? sale : top, null);
   const photoWarning = topHold && (!b.basis || topHold.price > b.basis)
     ? money(topHold.price) + ' excluded · ' + (topHold.verification.photoIssue || 'photos inconclusive') : '';
@@ -5930,12 +5960,15 @@ function floorBasis(cur = floorCur) {
   const review = multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
   if (!review && !checking) return b;
   const message = checking ? `Checking eBay sales (${state.attempts} checked or in progress); historical references do not stop checks of the next eligible sales.`
+    : evidenceWarning ? evidenceWarning + '. Review the selected eBay sale before labeling.'
     : photoReview ? 'A higher eBay sale was set aside after two photo checks. Review its pictured edition in the excluded listings.'
     : multiSold ? 'Review multi-quantity eBay evidence: Sold appears in search and the original item shows units sold at the same displayed price. Individual transaction prices are not confirmed.'
     : searchReview ? floorSearchReviewWarnings(cur).map(w => w.detail).join(' ')
     : historical ? 'Historical PriceCharting sale retained. Its date is highlighted; current eBay sold status is unavailable. Review the evidence or Product Research before labeling.'
     : 'Price needs review: some eBay evidence could not be verified. Recent unreadable checked listings are skipped, not treated as sold. Review the marked listings or Product Research before labeling.';
-  return { ...b, ebayReview: review, photoWarning: photoWarning || itemWarning, multiSoldReview: multiSold, searchReview, ebayChecking: checking, checks: [...b.checks, message, ...(state?.unavailable ? ['Automatic eBay check needs Chrome Market Helper 1.1.4 or later. Reload the updated helper and refresh the pricing tool; review the sale manually until connected.'] : [])] };
+  const checks = [...b.checks, message];
+  if (highSale) checks.push('This sale is unusually high compared with the next match. The original sold price and listing evidence were checked.');
+  return { ...b, ebayReview: review, photoWarning: photoWarning || itemWarning || evidenceWarning, multiSoldReview: multiSold, searchReview, ebayChecking: checking, checks: [...checks, ...(state?.unavailable ? ['Automatic eBay check needs Chrome Market Helper 1.1.4 or later. Reload the updated helper and refresh the pricing tool; review the sale manually until connected.'] : [])] };
 }
 // Predict only the next possible driver if the current one is rejected. All
 // hypothetical exclusions stay in a copy, never in the actual pricing evidence.
@@ -5943,6 +5976,10 @@ function floorEbayCandidates(cur, limit, early = false) {
   const copy = value => ({ ...value, ebayChecks: { ...value.ebayChecks, results: { ...value.ebayChecks?.results } } });
   const shadow = copy(cur);
   if (cur.standardGame) shadow.standardGame = copy(cur.standardGame);
+  if (floorAiSet && cur.quickPricingEnabled) {
+    shadow.probeIsolated = true;
+    if (shadow.standardGame) shadow.standardGame.probeIsolated = true;
+  }
   // Plan from available evidence while stock/Amazon/siblings load.
   // These provisional changes never publish a price or alter real source status.
   if (early && floorUnverifiedBasis(cur).waiting) {
@@ -6112,6 +6149,8 @@ function floorSales(cur = floorCur, previewMatches = false) {
     // Search cards discover candidates; the original item's check wins. In
     // particular a SOLD search card cannot erase an ENDED or unreadable result.
     let verification = !invalid ? checked || s.searchVerification : null;
+    if (verification?.photoListing && !floorPhotoEvidenceMatches(s, verification))
+      verification = {state:'unknown', skipped:true, aiNote:'Listing changed since photo review'};
     if (!invalid && dailyPhotoLimit && (!checked || checked.state === 'unknown')) verification = { state:'photo-deferred' };
     // A timed-out item check must not promote the next unchecked search
     // card. Keep confirmed sales and their ordinary review/price rules.
@@ -6136,22 +6175,43 @@ function floorSales(cur = floorCur, previewMatches = false) {
       sale.exclusion = 'Seller outside North America'; sale.odd = true;
     }
   }
+  // Text alone needs a second original transaction for this same product
+  // and condition. Never chain text fallbacks, use unchecked cards, or
+  // transfer proof to a changed item price. Compare totals with known shipping.
+  const { today, cutoff } = floorSaleAgeWindow();
+  const pcMarket = Number(cur.product?.[PC_FIELDS.market[cur.condition]]);
+  const specificPricing = !!floorPricingRule(name, cur.product?.['console-name']);
+  const pcLimit = !specificPricing && !floorToyFamily(cur.product) && Number.isFinite(pcMarket) && pcMarket > 0
+    ? pcMarket * FLOOR_SALE_PC_LIMIT_RATIO + FLOOR_PRICE_CUTOFF_BUFFER : Infinity;
+  for (const row of sales) {
+    const v = row.verification;
+    if (!v?.needsComparable || v.state !== 'photo-unclear' || row.mismatch
+      || v.price !== (row.itemPrice ?? row.price) || !floorPhotoEvidenceMatches(row, v)
+      || row.searchVerification?.state === 'offer' || !(row.date >= cutoff && row.date <= today)
+      || (!floorAllowsOverseasSellers(cur.product) && floorSaleLocation(row) === 'outside-north-america')) continue;
+    // Compare to the higher delivered amount, so the threshold is symmetric.
+    const peer = sales.find(other => !other.odd && other.price <= pcLimit && other.verification?.state === 'sold'
+      && !other.verification.textSupport && other.verification.price === (other.itemPrice ?? other.price)
+      && other.date >= cutoff && other.date <= today && floorSaleKey(other) !== floorSaleKey(row)
+      && Math.min(other.price, row.price) * 5 >= Math.max(other.price, row.price) * 4);
+    if (peer) {
+      row.odd = false;
+      row.verification = { ...v, state:'sold', textSupport:'sale',
+        aiNote:'No original photos \u00b7 AI matched title, corroborated by ' + money(peer.price) + ' verified sale \u00b7 review' };
+    }
+  }
   // This reference guard does not require a large sample. Use the selected
   // product/condition's market value, never retail estimates or another edition.
-  const pcMarket = Number(cur.product?.[PC_FIELDS.market[cur.condition]]);
   // Specific configured rules (including explicit 0% exceptions) outrank
   // generic price-only exclusions. Invalid listing evidence still stays out.
-  const specificPricing = !!floorPricingRule(name, cur.product?.['console-name']);
   // Toys-to-life retain their specific common-average / uncommon-high-sale policy.
-  if (!specificPricing && !floorToyFamily(cur.product) && Number.isFinite(pcMarket) && pcMarket > 0) {
-    const pcLimit = pcMarket * FLOOR_SALE_PC_LIMIT_RATIO + FLOOR_PRICE_CUTOFF_BUFFER;
+  if (Number.isFinite(pcLimit)) {
     for (const sale of sales) {
       if (!sale.odd && Number.isFinite(sale.price) && sale.price > pcLimit) {
         sale.outlier = { pcMarket, pcLimit };
       }
     }
   }
-  const { today, cutoff } = floorSaleAgeWindow();
   const dated = sales.filter(s => !s.odd && !s.outlier && /^\d{4}-\d{2}-\d{2}$/.test(s.date || '')
     && Number.isFinite(Date.parse(s.date)) && new Date(s.date).toISOString().slice(0, 10) === s.date);
   // Count PriceCharting's dated matching history without claiming eBay verified it.
@@ -6205,6 +6265,21 @@ function floorSales(cur = floorCur, previewMatches = false) {
         sale.outlier = { nextPrice: below, lowerCount: normal.length - count, median, groupCount: count };
       }
       break;
+    }
+  }
+  // A single high sold card can merit an original check. Only the planning
+  // copy can probe it. Keep guide caps and median-group exclusions intact.
+  const high = normal[0];
+  if (high?.outlier && !high.outlier.groupCount && high.directEbay
+    && high.searchVerification?.state === 'search' && high.shipping != null
+    && high.date >= cutoff && high.date <= today && !floorToyFamily(cur.product) && !floorIsHardware(cur.product)) {
+    const proof = high.verification;
+    if (proof?.state === 'sold' && proof.photoListing?.direct && (proof.photoMatched || proof.textSupport === 'seller')) {
+      high.confirmedHigh = true;
+      delete high.outlier;
+    } else if (cur.probeIsolated && proof?.state === 'search') {
+      high.checkIsolated = true;
+      delete high.outlier;
     }
   }
   return sales;
@@ -8110,6 +8185,8 @@ function renderFloorPricer() {
             <li>When Renewed supplies the Amazon reference, compare it with eligible eBay sales and GameStop using the normal shelf-pricing rules.</li>
             <li>Outside the recent Switch fixed-price rule, specific premiums and deductions take priority. PriceCharting is the last fallback.</li>
             <li>General high-sale outlier filters do not apply when a specific pricing rule matches. Invalid listings remain excluded.</li>
+            <li>If the original photos are still missing after one retry, a confirmed sale needs an exact title plus seller evidence or another independently verified sale within 20% of the higher total. Review these prices. A conflicting or inconclusive photo cannot use this fallback.</li>
+            <li>A single unusually high direct sale needs matching original photos or supporting seller text before it can qualify for review. PriceCharting caps and group exclusions still apply.</li>
             <li>General rounding (except toy steps): through $80, nearest $5 ($22 → $20; $22.50 → $25; $27.99 → $30). Over $80 through $500, nearest $10 or $25. Above $500, nearest $50. Round once after adjustments; ties up.</li>
           </ul>` : ''}
         </details>

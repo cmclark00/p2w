@@ -41,6 +41,27 @@ const evidence = vm.runInContext('readEbaySale(doc,"404870222598",href)',reader)
 assert.equal(evidence.state,'unknown');
 assert.equal(evidence.statusText,'Sold on October 19.');
 assert.deepEqual(Array.from(evidence.photos),[galleryUrl]);
+// GT6, eBay 318756451646: #mainContent has the price but no images.
+// Its sibling #PicturePanel has thumbnails and 3 original carousel images.
+{
+  const doc=fixture({price:'US $59.88',status:'This listing sold on Mon, Oct 5 at 7:57 PM.',condition:'Like New'});
+  const main=doc.querySelector('#mainContent'), lookup=main.querySelector;
+  main.querySelector=s=>s==='h1.x-item-title__mainTitle' ? el('Gran Turismo 6 Anniversary Edition PlayStation 3 PS3 Racing Game') : lookup(s);
+  const originals=['C7MAAeSwRqBqhlFL','lrQAAeSwhq5qhlFr','EkEAAeSwzkRqhlFr'].map(id=>'https://i.ebayimg.com/images/g/'+id+'/s-l1600.webp');
+  const panel={querySelectorAll:s=>s.includes('ux-image-carousel-item') ? [
+    {...image(galleryUrl),alt:'Stock photo'}, image('https://example.org/other.jpg'),
+    ...originals.map(url=>({...image(url.replace('1600','960')),getAttribute:k=>k==='data-zoom-src'?url:null}))
+  ]:[]};
+  doc.querySelector=s=>s==='#PicturePanel'?panel:s==='#mainContent'?main:null;
+  reader.splitDoc=doc;
+  const split=vm.runInContext('readEbaySale(splitDoc,"318756451646","https://www.ebay.com/itm/318756451646?nordt=true&rt=nc")',reader);
+  assert.equal(split.state,'sold');
+  assert.equal(split.price,5988);
+  assert.deepEqual(Array.from(split.photos),originals);
+  doc.querySelector=s=>s==='#PicturePanel'?panel:null;
+  assert.equal(vm.runInContext('readEbaySale(splitDoc,"318756451646","https://www.ebay.com/itm/318756451646")',reader).state,'unknown');
+}
+
 assert.equal(parse({status:'This item has not sold'}).statusText,undefined);
 assert.equal(parse({condition:'Brand New: unopened'}).conditionText,'Brand New');
 assert.equal(parse({condition:'New (Other): opened box'}).conditionText,'New (Other)');

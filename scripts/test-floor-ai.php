@@ -38,6 +38,12 @@ function amazon_catalog_items($keys, $upc, $query, $asin): array {
 }
 function cut_text(string $s, int $n): string { return substr($s, 0, $n); }
 function http_get(string $url, bool $follow, int $timeout): array {
+  if ($url === 'https://www.ebay.com/itm/318756451646' && !$follow)
+    return [200, '<link rel="canonical" href="' . $url . '"><div id="PicturePanel"><div class="ux-image-carousel-item"><img data-zoom-src="' . $GLOBALS['photo'] . '"></div></div><main id="mainContent"></main>'];
+  if ($url === 'https://www.ebay.com/itm/111111111111' && !$follow) return [404,''];
+  if ($url === 'https://itm.ebaydesc.com/itmdesc/111111111111' && !$follow)
+    return [200, '<div id="ds_div">Includes original PS3 Gran Turismo 6 Anniversary Edition disc and case.</div>'];
+
   if ($url === $GLOBALS['photo'] && !$follow && $timeout <= 2) return [200, $GLOBALS['imageBytes'] ?? '<html>Unavailable</html>'];
   if ($url === 'https://www.ebay.com/itm/286469968834' && !$follow && $timeout <= 4)
     return [200, '<link rel="canonical" href="' . $url . '"><main id="mainContent"><div class="ux-image-carousel-item"><img src="' . $GLOBALS['photo'] . '"></div></main>'];
@@ -88,6 +94,22 @@ try {
   if (!$decision['photosRead'] || $decision['photo'] !== 'mismatch'
       || end($sent)['input'][0]['content'][1] !== ['type'=>'input_image','image_url'=>$photo,'detail'=>'high'])
     throw new RuntimeException('Retry did not recover the original photo for a fresh detailed review');
+  if (floor_ai_original_gallery('318756451646') !== [$photo]) throw new RuntimeException('Separate picture panel missed');
+  $textInput = array_replace($input, ['game'=>'Gran Turismo 6 Anniversary Edition','platform'=>'Playstation 3',
+    'title'=>'Gran Turismo 6 Anniversary Edition PS3 Racing Game','price'=>5988,'item'=>'111111111111',
+    'state'=>'sold','checkDescription'=>true,'retryPhoto'=>true]);
+  $savedAnswer=$answer;
+  $answer=['photo'=>'unclear','observation'=>'','descriptionConflict'=>'','statusQuote'=>$textInput['statusText'],
+    'exactTitle'=>true,'sellerEvidence'=>'Includes original PS3 Gran Turismo 6 Anniversary Edition disc and case.'];
+  $textResult=review_fixture($textInput);
+  if (!$textResult['sellerSupported'] || !$textResult['exactTitle'] || $textResult['photosRead'] || !$textResult['saleConfirmed']
+    || !isset(end($sent)['text']['format']['schema']['properties']['exactTitle'])) throw new RuntimeException('Seller evidence missed');
+  $answer['sellerEvidence']='Imaginary seller quote';
+  if (review_fixture($textInput)['sellerSupported']) throw new RuntimeException('Invented quote accepted');
+  $answer['sellerEvidence']='Gran Turismo 6 Anniversary Edition';
+  if (review_fixture($textInput)['sellerSupported']) throw new RuntimeException('Title echo accepted');
+  $answer=$savedAnswer;
+  echo "PASS separate picture panel and verified seller text fallback\n";
   $imageBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZUAAAAASUVORK5CYII=');
   $retry = array_merge($input, ['photos'=>[$photo], 'retryPhoto'=>true]);
   $answer['photo'] = 'unclear';
