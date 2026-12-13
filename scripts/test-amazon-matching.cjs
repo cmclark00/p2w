@@ -54,6 +54,32 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
       assert.equal(e.run("floorAmazonCandidateMismatch(item,p,'cib',true)"),null);
     }
   });
+  await test('Amazon console searches reject docks and compatibility accessories, preserving equipment included with a console', async () => {
+    const system = 'Nintendo Switch 2';
+    const p = { ...product, 'product-name':system+' Console', 'console-name':system, genre:'Systems' };
+    const dock = candidate('B0FK4HBY3N','HEIYING Switch Charging Dock for Nintendo Switch 2/Lite/OLED Console',[system]);
+    const real = candidate('B0F3GWXLTS','Nintendo Switch 2 Console with Dock and Joy-Con 2',[system]);
+    const requested = [];
+    const e = engine(async (route,params) => {
+      if (route === 'amazon/catalog') return {candidates:[dock,real]};
+      requested.push(params.asin);
+      return offer(params.asin === dock.asin ? dock : real,params.asin === dock.asin ? 1699 : 47405);
+    });
+    const result = await e.fetch(p,'cib');
+    assert.equal(result.references.new.asin,real.asin);
+    assert.ok(!requested.includes(dock.asin));
+    for (const [platform,title] of [
+      ['PlayStation 5','PlayStation 5 Console Vertical Stand with Cooling Fan'],
+      ['Xbox Series X','Wall Mount for Xbox Series X Console'],
+      ['Nintendo Switch 2','Nintendo Switch 2 Console Carry Bag'],
+      ['Nintendo Switch 2','Travel Kit Compatible with Nintendo Switch 2 Console']
+    ]) {
+      e.ctx.target = { 'product-name':platform+' Console', 'console-name':platform };
+      e.ctx.item = offer(candidate('B000000014',title,[platform]),1699);
+      assert.match(e.run("floorAmazonMismatch({product:target,condition:'new',amazon:item})"),/accessory/i);
+    }
+    assert.equal(e.run("floorAmazonConsoleAccessory('Nintendo Switch 2 Dock',{'product-name':'Nintendo Switch 2 Dock','console-name':'Nintendo Switch 2'})"),false);
+  });
   await test('Independent Amazon searches and checked images survive a different failed lookup without pricing partial results', async()=>{
     for(const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Eternal Sonata','Xbox 360'],
       ['Freedom Wars','Playstation Vita'],['Folklore','Playstation 3']]) {

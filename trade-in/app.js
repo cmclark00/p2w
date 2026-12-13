@@ -8881,9 +8881,24 @@ function floorAmazonStandaloneGuide(title, product) {
   return !/\s(?:with|w|includes?|including|comes with|and|plus|without|no|missing)(?: (?:a|the|original|printed|its))*$/.test(before)
     && !/^(?:is )?(?:included|missing|not included)\b/.test(label.slice(match.index + match[0].length).trim());
 }
+// Amazon lists compatibility in both the title and platform fields. Only
+// inspect the main product, not equipment explicitly included with a system.
+function floorAmazonConsoleAccessory(title, product) {
+  if (!floorConsoleProduct(product)) return false;
+  const label = norm(String(title || '').replace(/[+&]/g,' and '));
+  if (/\b(?:console|system) (?:is )?not included\b|\b(?:no|without) (?:the )?console\b/.test(label)) return true;
+  const [main] = label.split(/\b(?:compatible with|with|w|includes?|including|and|plus)\b/);
+  const accessory = /\b(?:accessor(?:y|ies)|docks?|docking stations?|chargers?|charging stations?|stands?|mounts?|holders?|brackets?|organizers?|cooling fans?|coolers?|cases?|covers?|bags?|straps?|grips?|protectors?|adapters?|adaptors?|cables?|cords?|power suppl(?:y|ies)|battery packs?|memory cards?|microsd|headsets?|replacement parts?)\b/;
+  if (accessory.test(main) && !accessory.test(norm(product['product-name']))) return true;
+  // Catch unrecognized part names, including "X compatible with <model>".
+  const fit = label.match(/\b(?:for|fits?|compatible with|compatible for) (?:the )?(.+)$/);
+  return !!fit && floorAmazonPlatformConfirmed({title:fit[1]}, product)
+    && !floorAmazonPlatformConfirmed({title:label.slice(0,fit.index)}, product);
+}
 function floorAmazonMismatch(cur, catalogPreview = false) {
   if (!cur.amazon?.found) return null;
   if (floorAmazonStandaloneGuide(cur.amazon.title, cur.product)) return 'Standalone guide or manual';
+  if (floorAmazonConsoleAccessory(cur.amazon.title, cur.product)) return 'Amazon accessory for the console';
   const identity = cur.amazon.amazonIdentity;
   if (identity?.decision === 'mismatch') return identity.evidence || 'Different Amazon release';
   // A partially retained review is not a fresh match. Recheck the actual
