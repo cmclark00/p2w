@@ -125,9 +125,12 @@
       <div class="section-head">
         <div>
           <h1 id="skyHeading">Skylanders tester</h1>
-          <p class="muted">Plug in the USB portal and select it in Chrome or Edge. Test one figure at a time.</p>
+          <p class="muted">Choose the portal you plugged in. Test one figure at a time in desktop Chrome or Edge.</p>
         </div>
-        <button type="button" class="btn primary" id="skyConnect">Connect portal</button>
+        <div class="toolbar">
+          <button type="button" class="btn primary" id="skyXbox">Connect Xbox 360</button>
+          <button type="button" class="btn" id="skyConnect">Connect Wii / PlayStation</button>
+        </div>
       </div>
       <div class="panel sky-reader" id="skyReader">
         <div class="sky-ring" aria-hidden="true">
@@ -138,14 +141,29 @@
         <div role="status" aria-live="polite" aria-atomic="true">
           <span class="eyebrow" id="skyState">Disconnected</span>
           <h2 id="skyTitle">Connect your Portal of Power</h2>
-          <p id="skyDetail" class="muted">No download needed. The test reads figure IDs without changing saves.</p>
+          <p id="skyDetail" class="muted">Choose Spyro Portal if prompted. Xbox 360 requires WinUSB on Windows. Testing never changes figure saves.</p>
         </div>
       </div>
       <div id="skyResults"></div>
+      <div class="panel" id="skyModel" hidden>
+        <strong id="skyModelName"></strong>
+        <p class="muted" id="skyCompatibility"></p>
+      </div>
+      <details class="panel">
+        <summary>Which figures can I test?</summary>
+        <p>Most single-piece characters can be scanned individually, including Giants, Trap Masters and Senseis. Use the guide below for special toys. A failed scan alone is never a reason to reject a trade.</p>
+        <p><strong>Spyro’s Adventure and Giants</strong> · Best for single-piece characters. SWAP Force halves can be unreliable. No trap slot.</p>
+        <p><strong>SWAP Force and Imaginators</strong> · Single-piece figures and assembled SWAP Force pairs. No trap slot on the standard models. Check for a slot on repackaged portals.</p>
+        <p><strong>Trap Team Traptanium</strong> · All six figure generations, assembled SWAP Force pairs, traps in the slot, vehicles and Creation Crystals. Test each toy separately.</p>
+        <p><strong>SuperChargers</strong> · Characters, assembled SWAP Force pairs, vehicles, traps in the slot and Creation Crystals.</p>
+        <p class="muted">This guide covers the reader. Console and game support vary. Xbox One and wireless-only readers are not supported here.
+          <a href="https://support.activision.com/skylanders-imaginators/articles/skylanders-imaginators-portal-of-power-faq" target="_blank" rel="noopener noreferrer">Activision guide</a> ·
+          <a href="https://github.com/Texthead1/Skylanders-Portal-IDs" target="_blank" rel="noopener noreferrer">Portal IDs</a></p>
+      </details>
       <details class="panel">
         <summary>What does the test confirm?</summary>
         <p>A successful read confirms the portal can read the figure’s ID. Check the physical variant and condition before pricing. The test cannot verify gameplay, authenticity or saved progress.</p>
-        <p>If detection works but identification does not, try a known working figure. Some Windows portals only report presence to browsers. Close any other app using the portal before reconnecting.</p>
+        <p>If every figure shows Detected only, try the Xbox 360 portal with WinUSB. Some Wii and PlayStation portals report presence only in Windows browsers. Close other portal apps before reconnecting.</p>
         <p class="muted">Figure IDs from <a href="https://github.com/Texthead1/Skylander-IDs" target="_blank" rel="noopener noreferrer">Skylander IDs</a>. No individual tag serial numbers are saved.</p>
       </details>
     </section>
@@ -668,7 +686,7 @@
 
   <script src="stock-helper-client.js?v=20261212-ebay-connection"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
-  <script src="skylanders.js?v=20261212-portal"></script>
+  <script src="skylanders.js?v=20261212-xbox"></script>
   <script src="app.js?v=20261212-instrument-offers"></script>
 </body>
 </html>

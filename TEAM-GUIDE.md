@@ -615,7 +615,12 @@ never automatically turn a game into a dead game. An absent title has not been
 verified.
 
 **Skylanders** tests a USB Portal of Power in desktop Chrome or Edge on the live
-site. Click **Connect portal**, select the portal, and place one figure on it.
+site. Click **Connect Xbox 360** or **Connect Wii / PlayStation** and select
+the portal (sometimes listed as **Spyro Portal**). Windows needs the built-in
+WinUSB driver assigned to the Xbox 360 portal once per testing PC. No running
+helper is needed. The tester shows the model when the portal reports a known
+ID. Open **Which figures can I test?** for the compatibility guide. Place
+one figure on the portal or one trap in a supported slot.
 A successful read means the tag returned the same ID twice. Check the physical
 variant, then use **Search Trade-In** or **Search Floor Pricing** to review the
 matching catalog entries. Leaving the tab disconnects the portal. No download
