@@ -13,6 +13,23 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('New condition tags never set the Loose price on a related figure page', async () => {
+    const tagged = sale('Skylanders Swap Force - Springtime Trigger Happy - Flocked Rare Chase (New)',47200);
+    const e = engine((route,p) => route === 'pc/products' ? {products:[standard]} :
+      {sales:{loose:String(p.id)==='2' ? [tagged] : []}});
+    const flocked = {...product,'product-name':'Trigger Happy - Swap Force, Flocked'};
+    const sold = await e.fetch(flocked);
+    assert.equal(sold.sales.loose.length,0);
+    assert.equal(sold.sales.new[0].price,47200);
+    for (const suffix of ['(New)','[NEW]','- New!']) {
+      e.ctx.title='Disney Infinity Mickey '+suffix;
+      assert.equal(e.run("floorFigureSaleCondition({title},'loose')"),'new');
+    }
+    for (const title of ['Mickey Like-New','Mickey (New) opened', 'Mickey not new','New Super Mario Bros figure']) {
+      e.ctx.title=title;
+      assert.equal(e.run("floorFigureSaleCondition({title},'loose')"),'loose');
+    }
+  });
   await test('Flocked variants allow extra descriptions without accepting ordinary figures or bundles', () => {
     const e = engine();
     e.ctx.p = { ...product, 'product-name': 'Trigger Happy - Swap Force, Flocked' };

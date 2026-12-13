@@ -1425,7 +1425,9 @@ item prices agree. Hidden offers and ended listings stay excluded.
    **Crystal**, **Clear**, and **Crystal Clear** are equivalent finish names;
    **GITD** and **Glow in Dark** also match. Missing or conflicting variant
    labels now say which label needs review. Error-box/misprinted packaging
-   listings require separate review. **BNIFSP** means factory-sealed packaging
+   listings require separate review. Explicit **(New)**, **[New]** or trailing
+   **New** condition tags stay out of Loose. Like-new and opened figures
+   still count as Loose. **BNIFSP** means factory-sealed packaging
    and belongs under New; reglued/opened packaging counts as Loose. **Not Sealed**
    and opened-box wording are valid used-figure evidence. **All toys-to-life CIB
    and opened original packaging count as Loose**, including sales filed under

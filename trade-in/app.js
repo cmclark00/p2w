@@ -3857,8 +3857,10 @@ const floorFigurePackagingTitle = (title) => String(title || '').replace(/(?:\bw
 const FLOOR_FIGURE_SEALED = /\b(?:sealed|brand new|new in box|nib|bnib|bnifsp|nrfb|unopened)\b/i;
 function floorFigureSaleCondition(sale, condition) {
   const title = floorFigureTitle(sale.title);
-  if (/\b(?:opened|unsealed|open[ -]box|not new|like new|reglued?|re[ -]glued?)\b/i.test(title)) return 'loose';
-  if (FLOOR_FIGURE_SEALED.test(title)) return 'new';
+  if (/\b(?:opened|unsealed|open[ -]box|not[ -]new|like[ -]new|reglued?|re[ -]glued?)\b/i.test(title)) return 'loose';
+  // Related catalog pages sometimes file an explicit New condition tag
+  // under Loose. Do not treat "New" within a character or series name as a tag.
+  if (FLOOR_FIGURE_SEALED.test(title) || /(?:[\[(]\s*new\s*[\])]|(?:^|\s|[-|:])new[!.*\s]*$)/i.test(title)) return 'new';
   if (/\b(?:cib|mib|box|boxed|packaging|blister)\b/i.test(title)) return 'loose';
   return condition === 'cib' ? 'loose' : condition;
 }
