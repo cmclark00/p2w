@@ -3990,7 +3990,15 @@ const FLOOR_TOY_OUTLIER_GAP = 2500;
 const ODD_SALE_RE = /\b(lot|lots|bundle|bundled|graded|wata|vga|cgc|psa|repro|reproduction|case only|box only|manual only|empty case|no game|art only|insert only|choose|pick|signed|autographed|autograph)\b/i;
 // "Disc only" / "cart only" is exactly what a loose game is; it's only odd for CIB and New sales (Oct 2026: it was
 // odd everywhere, which threw out 26 of Pokemon Colosseum's 30 loose sales).
-const NOT_COMPLETE_RE = /\b(disc only|disk only|cart only|cartridge only|game only)\b/i;
+// "Just the disc" and "only the cartridge" describe the same loose
+// contents. Keep condition notes about a disc inside a complete case.
+const FLOOR_MEDIA_ALONE = /\b(?:only|just) (?:the )?(?:dis[ck]s?|umd|cart|cartridge)\b(?! (?:has|have|is|are|shows?|needs?|missing|with|light|minor|wear|scratches|art|label|case|sleeve|manual|and|inside|in|was|were)\b)/i;
+const NOT_COMPLETE_RE = /\b(?:dis[ck]s?|cart|cartridge|game|umd)[\s-]+only\b/i;
+// "Disc 1 & 2 only" is a loose set. Require an explicit pair/range
+// and "only", never infer missing packaging just from a disc count.
+const FLOOR_LOOSE_DISC_SET = /\bdis[ck]s?\s*#?(?:[1-9]|one|two|three|four|five|six)\s*(?:[&+\/-]|and|through|to)\s*(?:dis[ck]\s*)?#?(?:[1-9]|one|two|three|four|five|six)\s+only\b(?!\s+(?:has|have|shows?|needs?|missing|with|light|minor)\b)/i;
+// Sellers also list three or four numbers, with commas or spaces.
+const FLOOR_LOOSE_DISC_LIST = /\bdis[ck]s?\s*#?[1-9](?:\s*(?:,|&|\+|\/|\band\b|\s)\s*(?:dis[ck]\s*#?)?[1-9]){2,5}\s+only\b(?!\s+(?:has|have|shows?|needs?|missing|with|light|minor)\b)/i;
 // A loose game sold with the accessory it shipped with (Hey You Pikachu's VRU/mic, HeartGold's Pokewalker,
 // Stadium's Transfer Pak): odd for loose, since a loose copy on the shelf doesn't have it.
 const LOOSE_EXTRAS_RE = /\b(vru|microphone|mic|pokewalker|poke ?walker|transfer pak|rumble pak|expansion pak)\b/i;
@@ -4095,18 +4103,56 @@ function floorLoosePackagingMismatch(title, condition, product = null) {
 
 // A missing manual/poster is not evidence that the case is missing. PriceCharting's
 // Loose bucket and eBay's generic used grade can both contain boxed copies.
+function floorLooseCard(title, product) {
+  // "Card only" is physical media on these platforms. Registration,
+  // memory and download cards are not game copies.
+  return /^(?:nintendo (?:switch(?: 2)?|ds|3ds)|playstation vita|ps vita|vita)$/.test(floorGamePlatform(product))
+    && /\bcard only\b/.test(norm(title))
+    && !/\b(?:reg|registration|memory|sd|download|code|bonus|trading|collector|post|art|promo|amiibo|gift) card only\b/.test(norm(title));
+}
+// Restore only an explicit cartridge-only condition. Never fuzzy-match
+// names, convert a loose label into game evidence, or change the raw title.
+// Some Xbox disc releases name compatibility with two generations
+// "Cross-Gen Bundle". Remove just that label for a Series X game.
+// Leave every other bundle, format, edition and platform check in place.
+function floorXboxDiscLabel(title, product) {
+  if (!/\bcross[ -]?gen(?:eration)?\s+bundle\b/i.test(title)
+    || floorGamePlatform(product) !== 'xbox series x'
+    || !/\bxbox\s+(?:one[\s/&|,-]+)?series\s+x\b/i.test(title)
+    || !/\b(?:xbox\s+one|dis[ck]|physical)\b/i.test(title)
+    || /\b(?:digital|download|codes?|keys?|voucher|dlc|console|hardware|system|controller|gift|pass|no dis[ck]|without dis[ck])\b/i.test(title)
+    || /\b(?:cross[ -]?gen(?:eration)?|bundle)\b/i.test(product['product-name'])) return title;
+  return title.replace(/\bcross[ -]?gen(?:eration)?\s+bundle(?:\s+edition)?\b/i,' ');
+}
+function floorMediaLabel(title, product) {
+  let text = String(title || '').replace(/\b(?:cartrige|catridge|cartrigde|cartridge)[ -]+only\b/gi,'cartridge only');
+  // "Game (Only Played Once)" describes usage. Keep "Game Only,
+  // Played Once" and other explicit loose-media claims intact.
+  text = text.replace(/\b(game|cart|cartridge|card|dis[ck]s?|umd|cd)\s+\(?only(?=\s+(?:played|opened|tested|used)\s+(?:once|twice|(?:one|two|a few|\d+) times?)\b)/gi,'$1 ');
+  // "CD only" is loose on a disc system. CD can also be part of the
+  // platform, release title, or a bonus/audio item. Preserve those words.
+  if (/\bcd[ -]+only\b/i.test(text) && DISC_PLATFORM_RE.test(floorGamePlatform(product))
+    && !/\bcd\b/i.test(product?.['product-name'] || '') && !floorAudioOnly(text))
+    text = text.replace(/(?<!\bsega )(?<!\bneo geo )(?<!\bjaguar )(?<!\bturbografx )\bcd[ -]+only\b/gi,'disc only');
+  return text;
+}
+function floorAudioOnly(text) {
+  return /\b(?:(?:sound[ -]?track|music|audio|bonus|sampler|demo|ost)\s+(?:cd|dis[ck])|sound[ -]?track|ost)[ -]+only\b/i.test(text);
+}
+const floorCartridgeGame = product => /^(?:pal |jp )?(?:playstation vita|ps vita|vita|sega genesis|sega mega drive|(?:sega )?game ?gear|nes|super nintendo|nintendo 64|gameboy(?: color| advance)?|nintendo (?:ds|3ds|switch(?: 2)?)|atari (?:2600|5200|7800)|neo geo)$/i.test(norm(product?.['console-name']));
 function floorLooseConditionMismatch(title, condition, product) {
   const packaging = floorLoosePackagingMismatch(title, condition, product);
   if (packaging || condition !== 'loose' || !product || floorToyFamily(product) || floorIsHardware(product)) return packaging;
-  let text = ` ${norm(title)} `;
+  let text = ` ${norm(floorMediaLabel(title, product))} `;
   const name = norm(product['product-name']);
   if (name) text = text.replace(` ${name} `, ' ');
   if (/\bnot loose\b/.test(text)) return 'Loose condition unconfirmed — review';
   // Disc sellers also use "game only" for a game in its original case/artwork.
   // On cartridge systems, explicit game-only wording is usable after the
   // packaging rejection above. Unknown platforms still need explicit evidence.
-  const cartridgePlatform = /^(?:pal |jp )?(?:sega genesis|sega mega drive|nes|super nintendo|nintendo 64|gameboy(?: color| advance)?|nintendo (?:ds|3ds|switch(?: 2)?)|atari (?:2600|5200|7800)|neo geo)$/i.test(norm(product['console-name']));
-  const loose = /\b(?:loose|(?:disc|discs|disk|disks|cart|cartridge|umd) only|only (?:the )?(?:disc|disk|cart|cartridge|umd))\b/.test(text)
+  const cartridgePlatform = floorCartridgeGame(product);
+  const loose = /\b(?:loose|(?:disc|discs|disk|disks|cart|cartridge|umd) only)\b/.test(text) || FLOOR_MEDIA_ALONE.test(text)
+    || FLOOR_LOOSE_DISC_SET.test(title) || FLOOR_LOOSE_DISC_LIST.test(title) || floorLooseCard(text, product)
     || cartridgePlatform && /\bgame only\b/.test(text)
     || /\b(?:no|without|missing) (?:the )?(?:original |retail |jewel |game )?(?:box|case|packaging)\b/.test(text)
     || /\b(?:box|case|packaging)(?: and manual)? (?:is |are )?(?:not included|missing|absent)\b/.test(text);
@@ -4127,8 +4173,16 @@ function floorGameFaultMismatch(title, product) {
     ? 'Faulty / partially working condition' : null;
 }
 
-// rhythm = rhythmKind() of the product: a rhythm-game bundle keeps its instruments, a disc doesn't have them.
-// Amazon Used catalogs do not distinguish Loose/CIB; apply packaging checks to sold-item evidence only.
+// Explicit media-only wording applies even when a marketplace does not
+// distinguish loose from complete copies in its condition grades.
+function floorExplicitLooseMedia(title, product) {
+  const label = (' ' + norm(title) + ' ').replace(' ' + norm(product['product-name']) + ' ', ' ')
+    .replace(/\bnot loose\b|\bloose (?:hinge|tab|seal|shrink|wrap|manual|insert|in (?:the )?case)\b/g, ' ');
+  if (/\b(?:no|without|missing) (?:the )?(?:(?:original|game|retail|jewel) )?(?:case|box|packaging)\b(?! (?:damage|wear|scratches|cracks|defects|issues|art|manual|inserts?)\b)|\b(?:case|box|packaging)(?: and manual)? (?:is |are )?(?:not included|absent)\b/.test(label)) return true;
+  if (FLOOR_MEDIA_ALONE.test(label) || FLOOR_LOOSE_DISC_SET.test(title) || FLOOR_LOOSE_DISC_LIST.test(title) || floorLooseCard(label, product) || /\bloose\b/.test(label) && !/\b(?:cib|in (?:the )?(?:box|case)|sealed|inside)\b/.test(label)) return true;
+  return false;
+}
+// A rhythm-game bundle keeps its instruments, a disc does not.
 function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging = true) {
   const toy = floorToyFamily(product);
   if (checkPackaging && condition !== 'loose' && floorPs1Game(product) && FLOOR_LONG_BOX.test(product['product-name'])
@@ -4352,7 +4406,7 @@ function floorXboxReissuePlatformMatch(candidate, product) {
   const evidence = [candidate.title, ...(candidate.platforms || [])].map(norm).join(' ');
   // Require the actual disc platform. "Xbox One compatible" alone must never
   // turn an ambiguous native release into a 360 disc.
-  return /\bxbox 360\b/.test(evidence);
+  return /\b(?:xbox ?360|xb360|x360)\b/.test(evidence);
 }
 const floorMarketSearchPlatform = product => floorXbox360Reissue(product)
   ? String(product['console-name']).replace(/xbox one(?:\s*(?:[/|&]|and)?\s*xbox 360)?/i, 'Xbox 360')
@@ -4653,32 +4707,63 @@ async function loadFloorAmazon() {
   if (win.expired) return;
   const condition = cur.condition, loadId = (cur.amazonLoadId || 0) + 1;
   cur.amazonLoadId = loadId;
-  cur.amazon = { loading: true }; renderFloorPricer();
+  cur.amazonCaseKnown = !!cur.product.hasLongBoxEdition;
+  const completed = {};
+  cur.amazon = { loading: true, completed }; renderFloorPricer();
   const cancelled = () => floorCur !== cur || cur.condition !== condition || cur.amazonLoadId !== loadId || floorQuickPricing(cur);
   try {
     const request = createAmazonBatchRequest((route, options) => {
       if (cancelled() || win.expired) throw new Error('Amazon check stopped.');
       return api(route, { ...options, signal: win.controller?.signal || options.signal });
     });
-    const d = await fetchFloorAmazonRetry(cur.product, condition, { request, cancelled, onRetry: () => {
-      if (!cancelled()) { cur.amazon = { loading: true, retrying: true }; renderFloorPricer(); }
+    const d = await fetchFloorAmazonRetry(cur.product, condition, { request, cancelled, onComplete: (part, result) => {
+      if (!cancelled() && !win.expired) completed[part] = result;
+    }, onRetry: () => {
+      if (!cancelled()) { cur.amazon = { loading: true, retrying: true, completed }; renderFloorPricer(); }
     } });
     if (floorCur === cur && cur.condition === condition && cur.amazonLoadId === loadId) cur.amazon = d;
   } catch (err) {
     if (floorCur === cur && cur.condition === condition && cur.amazonLoadId === loadId) cur.amazon = { error: err.message };
   }
+  if (!cancelled()) refreshFloorAmazonCase(cur);
   if (floorCur === cur) renderFloorPricer();
+}
+
+// Sibling discovery and Amazon run independently. If the selected offer
+// was valid only before a second PS1 case format was known, the cached
+// winner can no longer stand in for the remaining offers. Recompare once.
+function refreshFloorAmazonCase(cur) {
+  if (cur !== floorCur || !amazonSet || cur.amazonCaseKnown !== false || !cur.product.hasLongBoxEdition
+    || cur.condition === 'loose' || !floorPs1Game(cur.product) || cur.amazon?.loading
+    || cur.marketWindow?.expired || cur.marketWindow?.finished || floorQuickPricing(cur)) return;
+  const before = { ...cur.product, hasLongBoxEdition:false };
+  const needsCase = (amazon, condition) => amazon?.found
+    && !floorAmazonMismatch({ product:before, condition, amazon })
+    && floorAmazonMismatch({ product:cur.product, condition, amazon });
+  if (needsCase(cur.amazon, cur.condition) || needsCase(cur.amazon?.cibComparison, 'cib')) void loadFloorAmazon();
 }
 
 // Live lookups get one recovery pass. Successful catalog pages/offer members
 // remain cached; a new fetch memo retries only missing work. Audits stay explicit.
 async function fetchFloorAmazonRetry(product, condition, {
-  request = floorAmazonRequest, cancelled = () => false, onRetry = () => {},
+  request = floorAmazonRequest, cancelled = () => false, onRetry = () => {}, onComplete,
   pause = () => new Promise(resolve => setTimeout(resolve, 1000)),
 } = {}) {
-  const failed = value => !!(value?.error || value?.incomplete || value?.standard && failed(value.standard)
+  const failed = value => !!(value?.error || value?.incomplete || value?.identityUnavailable || value?.standard && failed(value.standard)
     || value?.cibComparison && failed(value.cibComparison));
-  const attempt = () => fetchFloorAmazon(product, condition, request).catch(err => ({ error: err.message }));
+  // The normal recovery pass also covers a failed identity request. Reuse
+  // completed decisions for this scan, including explicit mismatches. A real
+  // inconclusive review is not a transport failure and must stay inconclusive.
+  const reviewed = new Map();
+  const resume = async (route, params) => {
+    if (route !== 'floor/ai-amazon') return request(route, params);
+    const key = JSON.stringify([params.game, params.platform, params.asin]);
+    if (reviewed.has(key)) return reviewed.get(key);
+    const verdict = await request(route, params);
+    if (['match', 'mismatch', 'unclear'].includes(verdict?.decision)) reviewed.set(key, verdict);
+    return verdict;
+  };
+  const attempt = () => fetchFloorAmazon(product, condition, resume, onComplete).catch(err => ({ error: err.message }));
   const first = await attempt();
   if (cancelled() || !failed(first)) return first;
   onRetry();
@@ -4692,7 +4777,9 @@ async function fetchFloorAmazonRetry(product, condition, {
     const value = after.error && before && !before.error
       ? { ...before, incomplete: true, searchError: after.error } : after;
     return failed(value) ? { ...value, retryAttempted: true,
-      matchNotes: [...(value.matchNotes || []), 'Amazon was retried once automatically; this check still needs review. Partial offers remain reference-only.'] } : value;
+      matchNotes: [...(value.matchNotes || []), value.identityUnavailable && !value.incomplete
+        ? 'Amazon identity review remained unavailable for some listings after one retry. Only verified matches were considered.'
+        : 'Amazon was retried once automatically; this check still needs review. Partial offers remain reference-only.'] } : value;
   };
   const result = retain(first, second);
   if (first.standard || second.standard) result.standard = retain(first.standard, second.standard);
@@ -4754,7 +4841,7 @@ function createAmazonBatchRequest(send = (route, options) => api(route, options)
   };
 }
 const floorAmazonRequest = createAmazonBatchRequest();
-async function fetchFloorAmazon(product, condition, request = floorAmazonRequest) {
+async function fetchFloorAmazon(product, condition, request = floorAmazonRequest, onComplete) {
   const memo = new Map();
   const shared = (route, params) => {
     const key = JSON.stringify([route, params]);
@@ -4765,20 +4852,39 @@ async function fetchFloorAmazon(product, condition, request = floorAmazonRequest
   // Independent identities can search together; shared requests still run once.
   // The server serializes and paces uncached Amazon calls across all devices.
   const compareCib = floorNeedsCibFloor({ product, condition });
-  const [own, standard, cib, standardCib] = await Promise.all([
-    fetchFloorAmazonSingle(product, condition, shared).catch(err => ({ error: err.message })),
-    base ? fetchFloorAmazonSingle(base, condition, shared).catch(err => ({ error: err.message })) : null,
-    compareCib ? fetchFloorAmazonSingle(product, 'cib', shared).catch(err => ({ error: err.message })) : null,
-    compareCib && base ? fetchFloorAmazonSingle(base, 'cib', shared).catch(err => ({ error: err.message })) : null,
+  const read = async (part, item, grade) => {
+    const result = await fetchFloorAmazonSingle(item, grade, shared).catch(err => ({ error: err.message }));
+    if (!result.error && !result.incomplete && !result.identityUnavailable) onComplete?.(part, result);
+    else if (!result.error && result.found && result.amazonIdentity?.decision === 'match'
+      && !floorAmazonMismatch({ product:item, condition:grade, amazon:result })) {
+      // Another ASIN or a failed page may still be retrying at expiry.
+      // A checked offer can be shown for reference, never as a completed
+      // comparison or proof of the lowest price while that search is pending.
+      onComplete?.(part, { ...result, incomplete:true, searchError:result.searchError ||
+        'Some Amazon listings could not be verified before the deadline.' });
+    }
+    return result;
+  };
+  const [primary, standard, cib, standardCib] = await Promise.all([
+    read('own', product, condition),
+    base ? read('standard', base, condition) : null,
+    compareCib ? read('cib', product, 'cib') : null,
+    compareCib && base ? read('standardCib', base, 'cib') : null,
   ]);
+  // The cache belongs to a single search, never to its comparisons.
+  const own = { ...primary };
   if (compareCib) own.cibComparison = base ? { ...cib, standard: standardCib } : cib;
-  if (!base) { if (own.error) throw Error(own.error); return own; }
+  // An error on the New lookup must not erase the CIB comparison.
+  if (!base) { if (own.error && !compareCib) throw Error(own.error); return own; }
   return { ...own, standard, matchNotes: [...(own.matchNotes || []), ...(standard.error ? [`Standard-game Amazon check unavailable: ${standard.error}`] : [])] };
 }
 async function fetchFloorAmazonSingle(product, condition, request) {
   const upcs = floorCatalogBarcodes(product), cond = amazonCond(condition);
   const reviewAmazon = floorAiSet && !floorToyFamily(product) && !floorIsHardware(product);
-  const key = JSON.stringify([product.id, product['product-name'], product['console-name'], upcs, condition, reviewAmazon]);
+  const key = JSON.stringify([product.id, product['product-name'], product['console-name'], upcs, condition, reviewAmazon,
+    condition !== 'loose' && !!product.hasLongBoxEdition]);
+  const cached = floorAmazonCache.get(key);
+  if (cached && Date.now() - cached.started >= FLOOR_AMAZON_TTL) floorAmazonCache.delete(key);
   if (!floorAmazonCache.has(key)) {
     let progress = floorAmazonProgress.get(key);
     if (!progress || Date.now() - progress.started > 3600000) {
@@ -4799,7 +4905,13 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         return floorAmazonCandidateMismatch(item, product, targetCondition, fallback);
       }
       async function reviewedOffer(offer, targetCondition, fallback) {
-        if (!reviewAmazon) return floorAmazonMismatch({ product, condition:targetCondition, amazon:offer }) ? null : offer;
+        if (!reviewAmazon) {
+          const reason = floorAmazonMismatch({ product, condition:targetCondition, amazon:offer });
+          if (!reason) return offer;
+          if (!rejected.some(row => row.asin === offer.asin && row.reason === reason))
+            rejected.push({ asin:offer.asin, title:offer.title, reason });
+          return null;
+        }
         // A product can supply Used, New, MSRP and publisher evidence. Check its
         // identity once, before any of those references can win.
         if (!identityReviews.has(offer.asin)) {
@@ -4807,7 +4919,8 @@ async function fetchFloorAmazonSingle(product, condition, request) {
             game: product['product-name'], platform: product['console-name'], asin: offer.asin,
           }).catch(() => ({ decision: 'unavailable' })));
         }
-        const review = await identityReviews.get(offer.asin);
+        const response = await identityReviews.get(offer.asin);
+        const review = ['match', 'mismatch', 'unclear'].includes(response?.decision) ? response : { decision: 'unavailable' };
         if (review.decision === 'unavailable') identityUnavailable = true;
         const checked = { ...offer, amazonIdentity:review };
         const reason = review.decision === 'match' ? floorAmazonMismatch({ product, condition:targetCondition, amazon:checked })
@@ -4932,17 +5045,22 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         // Do not let a broad, slow title query starve the other spellings.
         // Keep barcode priority, process independent keyword searches two at
         // a time, and finish all scheduled reads before grading the offers.
+        // A failed barcode or spelling must not discard successful
+        // searches already in flight. Keep the first failure for the
+        // bounded retry and never price from partial coverage.
+        let firstFailure;
+        const readPage = async page => {
+          try { await catalog(page.params, false, page.promise); }
+          catch (err) { firstFailure ||= err || Error('Amazon search incomplete.'); }
+        };
         try {
           const titlePages = firstPages.filter(page => page.params.q);
-          for (const page of firstPages.filter(page => page.params.upc))
-            await catalog(page.params, false, page.promise);
+          for (const page of firstPages.filter(page => page.params.upc)) await readPage(page);
           searched = !!titlePages.length;
-          for (let i = 0; i < titlePages.length; i += 2) {
-            const pair = await Promise.allSettled(titlePages.slice(i, i + 2).map(page => catalog(page.params, false, page.promise)));
-            const failure = pair.find(r => r.status === 'rejected');
-            if (failure) throw failure.reason;
-          }
+          for (let i = 0; i < titlePages.length; i += 2)
+            await Promise.all(titlePages.slice(i, i + 2).map(readPage));
         } finally { await Promise.allSettled(prefetch); }
+        if (firstFailure) throw firstFailure;
         await finishOffers();
         if (reviewAmazon && floorPs1Game(product) && condition !== 'loose' && !priced().length) {
           const packaging = FLOOR_LONG_BOX.test(product['product-name']) ? 'long box' : 'jewel case';
@@ -5025,19 +5143,21 @@ async function fetchFloorAmazonSingle(product, condition, request) {
       if (searchError && !selected) throw Error(searchError);
       const msrpCandidates = verified.filter(a => !a.renewedFallback && !AMAZON_RENEWED_RE.test(a.title || '')
         && a.msrpSource === 'amazon-list-price' && Number.isSafeInteger(a.msrp) && a.msrp > 500)
-        .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, msrp: a.msrp, msrpSource: a.msrpSource, url: a.url }));
+        .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, amazonIdentity: a.amazonIdentity, msrp: a.msrp, msrpSource: a.msrpSource, url: a.url }));
       const publisherCandidates = verified.filter(a => !a.renewedFallback && !AMAZON_RENEWED_RE.test(a.title || ''))
-        .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, publishers: a.publishers, publisherSource: a.publisherSource }));
+        .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, amazonIdentity: a.amazonIdentity, publishers: a.publishers, publisherSource: a.publisherSource }));
       return { ...(selected || { found: false }), rejected, matchNotes, searched, references, referenceErrors, renewedChecked, identityUnavailable,
         msrpCandidates, publisherCandidates, ...(searchError ? { incomplete: true, searchError } : {}) };
     })();
-    floorAmazonCache.set(key, pending);
+    const entry = { pending, started: Date.now() };
+    floorAmazonCache.set(key, entry);
+    const discard = () => { if (floorAmazonCache.get(key) === entry) floorAmazonCache.delete(key); };
     pending.then(result => {
-      if (result.incomplete || result.identityUnavailable) { if (floorAmazonCache.get(key) === pending) floorAmazonCache.delete(key); }
+      if (result.incomplete || result.identityUnavailable) discard();
       else if (floorAmazonProgress.get(key) === progress) floorAmazonProgress.delete(key);
-    }, () => { if (floorAmazonCache.get(key) === pending) floorAmazonCache.delete(key); });
+    }, discard);
   }
-  return floorAmazonCache.get(key);
+  return floorAmazonCache.get(key).pending;
 }
 
 function floorAmazonCandidateMismatch(candidate, product, condition, requirePlatform) {
@@ -5234,7 +5354,10 @@ async function loadFloorSales(product) {
   } catch (err) {
     if (floorCur === cur) { cur.salesError = err.message; cur.salesLoading = false; }
   }
-  if (floorCur === cur) renderFloorPricer();
+  if (floorCur === cur) {
+    refreshFloorAmazonCase(cur);
+    renderFloorPricer();
+  }
 }
 
 const FLOOR_EBAY_LABELS = { search: 'Sold shown in search — item not checked', sold: 'Sold price verified', 'multi-sold': 'Sold search + units sold — review price', ended: 'Ended — not a confirmed sale', offer: 'Accepted offer — price hidden',
@@ -6708,12 +6831,19 @@ function floorListingLanguages(title) {
     // seller wording follows ("PlayStation 4 ITALIAN - FIRST PRINT"). Codes
     // remain contextual; ordinary title words and historical settings aren't languages.
     const platformLabel = `(?:ps[1-5]|playstation [1-5]|psp|vita|xbox(?: 360| one| series [sx])?|switch(?: 2)?|wii(?: u)?|3ds|nds|gba|gameboy advance|game boy advance|gamecube|n64|snes|nes|genesis|mega drive|saturn|dreamcast)`;
-    return new RegExp(`\\b(?:${platformLabel}) (?:${long})\\b|\\b(?:${words}) (?:version|edition|language|import|release|packaging|cover|cib|complete|sealed|first print|text|audio|subtitles)\\b|\\b(?:version|edition|edicion|language|langue|idioma|sprache|lingua) (?:in |en )?(?:${words})\\b|\\b(?:${long})$|\\b(?:${long}) (?:(?:sony|nintendo|microsoft) )?(?:ps[1-5]|playstation [1-5]|switch|xbox)\\b`, 'i').test(text)
+    return new RegExp(`\\b(?:${platformLabel}) (?:${long})\\b|\\b(?:${words}) (?:ver|version|edition|language|import|release|packaging|cover|cib|complete|sealed|first print|text|audio|subtitles)\\b|\\b(?:version|edition|edicion|language|langue|idioma|sprache|lingua) (?:in |en )?(?:${words})\\b|\\b(?:${long})$|\\b(?:${long}) (?:(?:sony|nintendo|microsoft) )?(?:ps[1-5]|playstation [1-5]|switch|xbox)\\b`, 'i').test(text)
       || new RegExp(`[\\[(][^\\])]*\\b(?:${words})\\b[^\\])]*[\\])]|(?:^|[-:|])\\s*(?:${long})\\s*(?:$|[-:|])`, 'i').test(String(title || '').normalize('NFD').replace(/[\u0300-\u036f]/g, ''));
   }).map(([language]) => language);
 }
+// A region-free game can still be packaged for a different market.
+// Keep release labels distinct from supported languages and shipping text.
+const FLOOR_PACKAGING_MARKET = /\b(?:MSE|(?:UAE|Middle East(?:ern)?|Latin America(?:n)?|LATAM|LTA)\s+(?:ver(?:sion)?|edition|release|packaging|copy|variant|import))\b/gi;
 const FLOOR_REGIONS = [
-  ['Japan', /\b(?:ntsc j|japan|jp|jpn|japanese import|japanese (?:games?|carts?|cartridges?|discs?|disks?|copies|copy))\b/],
+  ['MSE', /\bmse\b/],
+  ['Middle East', /\b(?:uae|middle east(?:ern)?) (?:ver(?:sion)?|edition|release|packaging|copy|variant|import)\b/],
+  ['Latin America', /\b(?:latin america(?:n)?|latam) (?:ver(?:sion)?|edition|release|packaging|copy|variant|import)\b/],
+  ['LTA', /\blta (?:ver(?:sion)?|edition|release|packaging|copy|variant|import)\b/],
+  ['Japan', /\b(?:ntsc j|japan|jp|jpn|cero [abcdz]|japanese import|japanese (?:games?|carts?|cartridges?|discs?|disks?|copies|copy))\b/],
   ['Europe', /\b(?:pal|pegi|usk|europe|european|uk import|uk version|uk edition|uk release|uk pal|uk$|eu version|eu edition|eu release|eur|australian version|australian edition|australian release|aus pal)\b/],
   ['Asia', /\b(?:asia|asian|hong kong|korea|china|taiwan)\b/],
   ['North America', /\b(?:ntsc u|ntsc uc|usa|us version|us edition|north america|north american|esrb)\b/],
@@ -6728,11 +6858,15 @@ function floorAllowsOverseasSellers(product) {
     || /\bimport(?:ed)?\b/.test(expected)
     || [...floorListingLanguages(name), ...floorListingLanguages(system)].some(language => language !== 'English');
 }
+// A negated region must never become positive "US Version" evidence.
+// Limit this to release labels, not seller locations or account restrictions.
+const FLOOR_NON_US_RELEASE = /\b(?:(?:non[ \u2010-\u2015-]*|not\s+(?:(?:a|an|the)\s+)?)(?:U\.?S\.?A?\.?|north america(?:n)?)|international)\s+(?:versions?|editions?|releases?|formats?|copies|copy|packaging|variants?)\b/gi;
 function floorRegionMismatch(title, product, sourceConsole = '') {
   const name = product?.['product-name'] || '';
   const expected = `${name} ${product?.['console-name'] || ''}`;
   const wanted = FLOOR_REGIONS.filter(([, re]) => re.test(norm(expected))).map(([region]) => region);
-  const listed = FLOOR_REGIONS.filter(([, re]) => re.test(norm(title))).map(([region]) => region);
+  const releaseTitle = String(title || '').replace(FLOOR_NON_US_RELEASE, ' import ');
+  const listed = FLOOR_REGIONS.filter(([, re]) => re.test(norm(releaseTitle))).map(([region]) => region);
   const catalog = FLOOR_REGIONS.filter(([, re]) => re.test(norm(sourceConsole))).map(([region]) => region);
   const languages = floorListingLanguages(title);
   const wantedLanguages = [...new Set([...floorListingLanguages(name), ...floorListingLanguages(product?.['console-name'])])];
@@ -6748,7 +6882,8 @@ function floorRegionMismatch(title, product, sourceConsole = '') {
   // omitted region; never inherit it from an unrelated or direct-search row.
   if (wanted.length && !listed.some(region => wanted.includes(region))
     && !catalog.some(region => wanted.includes(region))) return 'Listing does not confirm the selected region variant';
-  if (/\bimport(?:ed)?\b/i.test(title) && !/\bimport(?:ed)?\b/i.test(expected) && !wanted.length) return 'Import variant needs review';
+  if (/\bimport(?:ed)?\b/i.test(releaseTitle) && !/\bimport(?:ed)?\b/i.test(expected)
+    && !expected.match(FLOOR_NON_US_RELEASE) && (!wanted.length || wanted.includes('North America'))) return 'Import variant needs review';
   return null;
 }
 const FLOOR_EXTRA_ITEMS = ['figurines?|figures?|statues?', 'soundtracks?|music cds?', 'art ?books?', 'steel ?books?',
@@ -6806,6 +6941,7 @@ const floorGameCounts = (text) => [...String(text || '').matchAll(FLOOR_GAME_COU
   ...String(text || '').matchAll(/\b(?:games|titles|cartridges|carts|discs|disks)\s+([2-9]|\d{2,})\s*[x×](?=\s|$)/gi)]
   .map((m) => ({ two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10' }[m[1].toLowerCase()] || m[1]));
 const floorTitleWords = (text) => norm(String(text || '').replace(/['’]s\b/gi, '').replace(/['’]/g, '').replace(/\b([IVX]+)\b/gi, (v) => ({ I: '1', II: '2', III: '3', IV: '4', V: '5', VI: '6', VII: '7', VIII: '8', IX: '9', X: '10', XI: '11', XII: '12', XIII: '13', XIV: '14', XV: '15', XVI: '16' }[v.toUpperCase()] || v)))
+  .replace(/\b(?:ps|playstation) ?vita\b/g, 'vita')
   .replace(/\bgame boy\b/g, 'gameboy').replace(/\bstar fox\b/g, 'starfox').replace(/\bspider man\b/g, 'spiderman').replace(/\bsteel book\b/g, 'steelbook')
   .replace(/\bworld wide\b/g, 'worldwide').replace(/\bdragon ball\b/g, 'dragonball').replace(/\bu s\b/g, 'us')
   .replace(/\b(two|three|four|five|six|seven|eight|nine|ten)\b/g, (w) => ({ two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10' }[w]))
@@ -6856,6 +6992,74 @@ function floorLunarCollectorProduct(product) {
 function floorScarfaceXboxProduct(product) {
   return floorGamePlatform(product) === 'xbox'
     && /^scarface(?: the world is yours)?$/.test(norm(floorVariantName(product)));
+}
+// Exact retail subtitles missing from short catalog names. Normalize the
+// whole phrase only on its own system. Preserve all other seller text for
+// the condition, edition, region, bundle and platform checks below.
+const FLOOR_RETAIL_TITLES = [
+  [/^sega cd$/, 'Eternal Champions', /\beternal champions[\s:\-\u2013\u2014]+challenge from the dark side\b/gi],
+  [/^(?:nes|nintendo entertainment system)$/, 'Double Dragon II', /\bdouble dragon\s+(?:II(?:\s+2)?|2(?:\s+II)?)[\s:\-\u2013\u2014]+the revenge\b/gi],
+  [/^(?:playstation 2|ps2)$/, 'Xenosaga', /\bxenosaga[\s:\-]+(?:episode\s+(?:I(?:\s+1)?|1(?:\s+I)?)\b(?:[\s:\-\u2013\u2014]+der wille zur macht\b)?|(?:I|1)[\s:\-\u2013\u2014]+der wille zur macht\b)/gi],
+  [/^(?:playstation 2|ps2)$/, 'Xenosaga 2', /\bxenosaga[\s:\-]+(?:episode\s+)?(?:II(?:\s+2)?|2(?:\s+II)?)\b(?:[\s:\-\u2013\u2014]+jenseits von gut und b[o\u00f6]se\b)?/gi],
+  [/^(?:playstation 2|ps2)$/, 'Xenosaga 3', /\bxenosaga[\s:\-]+(?:episode\s+)?(?:III(?:\s+3)?|3(?:\s+III)?)\b(?:[\s:\-\u2013\u2014]+also sprach zarathustra\b)?/gi],
+  [/^(?:gamecube|nintendo gamecube)$/, 'P.N. 03', /\bp\.?\s*n\.?\s*03\b(?:[\s:\-]+(?:pn03|product number 03)\b)?/gi],
+  [/^(?:game ?boy|gb)$/, 'Pokemon Yellow', /\bpok[e\u00e9]mon\s*:?\s*yellow(?:\s+version)?[\s:\-\u2013\u2014]+special\s+pikachu\s+edition\b/gi],
+  [/^xbox$/, 'Scarface', /\bscarface\s*:?\s*the world is yours\b/gi],
+  [/^(?:gamecube|nintendo gamecube)$/, 'Baten Kaitos', /\bbaten\s+kaitos\s*[:\-]?\s*eternal\s+wings\s+(?:(?:and|&)\s*)?(?:the\s+)?lost\s+ocean\b/gi],
+  [/^(?:xbox|playstation 2|ps2)$/, 'Mercenaries', /\bmercenaries\s*[:\-]?\s*playground\s+of\s+destruction\b/gi],
+];
+// Keep the printed installment attached to the series. The word
+// "version" is often ignored as metadata and "episode" can otherwise
+// leave a sequel eligible for a title-only AI override.
+function floorNumberedReleaseMismatch(title, product) {
+  const selected = floorVariantName(product);
+  // Keep "V 5" as a repeated Roman/Arabic numeral. Only "V2"
+  // or "V.2" abbreviates version here.
+  if (!/\b(?:episodes?|ep|version|ver|v)\.?\s*(?:[1-9]|[ivx])/i.test(title+' '+selected)
+    || floorToyFamily(product) || floorIsHardware(product)
+    || /\b(?:complete adventure|collection|compilation|anthology|trilogy)\b/i.test(selected)) return null;
+  const words = floorTitleWords(selected);
+  const marker = words.findIndex((w,i) => /^(?:episode|version|ver)$/.test(w) && /^\d+$/.test(words[i+1]));
+  const tail = marker < 0 && /^[1-9]$/.test(words.at(-1));
+  const series = marker > 0 ? words.slice(0, marker) : tail ? words.slice(0,-1) : words;
+  if (!series.length || series.some(w=>/^\d+$/.test(w))) return null;
+  const wanted = marker > 0 ? words[marker+1] : tail ? words.at(-1) : '1';
+  for (const match of title.matchAll(/\b(?:episodes?|ep|version|ver|v(?=\.?\d))\.?\s*([1-9]|[ivx]{1,5})\b(?!\.\d)/gi)) {
+    const prefix = floorTitleWords(title.slice(0,match.index));
+    if (/^episode/i.test(match[0]) && prefix.at(-1) === 'episode') prefix.pop();
+    if (prefix.slice(-series.length).join(' ') !== series.join(' ')) continue;
+    if (floorTitleWords(match[1])[0] !== wanted) return 'Different numbered release';
+    // A repeated numeral ("III 3") or a count ("III 2 discs") can
+    // describe one release. A second installment cannot.
+    const next = title.slice(match.index + match[0].length)
+      .match(/^\s*(?:[-\u2013\u2014+&\/,]|and|to|through)?\s*(?:episodes?\s*)?([1-9]|[ivx]{1,5})\b(?!\s*[- ]?\s*(?:dis[ck]s?|players?|years?|yrs?|days?|months?)\b)/i);
+    if (next && floorTitleWords(next[1])[0] !== wanted) return 'Multiple numbered releases';
+  }
+  // A named version cannot inherit an unnumbered or different copy
+  // even after a positive identity review. Admit the exact short form.
+  if (marker > 0 && words[marker] === 'version' && marker+2 === words.length) {
+    const listed = ' '+floorTitleWords(title.replace(/\b(?:v(?=\.?\d)|ver|version)\.?\s*(?=[1-9]\b)/gi, ' ')).join(' ')+' ';
+    if (!listed.includes(' '+series.join(' ')+' '+wanted+' ')) return 'Numbered version unconfirmed';
+  }
+  return null;
+}
+function floorRetailTitle(title, product) {
+  const platform = floorGamePlatform(product);
+  // If the catalog already ends in the same descriptor, an adjacent
+  // "Edition" repeats it. Require the complete game name immediately
+  // before it. Never strip a new descriptor or any other edition words.
+  if (/\b(?:deluxe|hd|remastered)\s+edition\b/i.test(title)) {
+    const wanted = floorTitleWords(floorVariantName(product));
+    if (wanted.length >= 2 && /^(?:deluxe|hd|remastered)$/.test(wanted.at(-1))) {
+      title = title.replace(/\s+edition\b/gi, (word,index,source) =>
+        floorTitleWords(source.slice(0,index)).slice(-wanted.length).join(' ') === wanted.join(' ') ? '' : word);
+    }
+  }
+  for (const [system, short, full] of FLOOR_RETAIL_TITLES) {
+    if (system.test(platform) && norm(floorVariantName(product).replace(full, short)) === norm(short))
+      return title.replace(full, short);
+  }
+  return title;
 }
 // Normalize known release names while retaining other games, extra items,
 // condition words and conflicting edition qualifiers for the filters.
@@ -6929,6 +7133,21 @@ function floorKnownGameTitle(title, product) {
     && floorXboxReissueKey(product['product-name']) === floorXboxReissueKey('Elder Scrolls IV Oblivion Game of the Year Edition')
     && !/\belder\s+scrolls\b/i.test(title || '')) {
     title = String(title || '').replace(/\bOblivion\b/i, 'Elder Scrolls IV Oblivion');
+  }
+  // A newer console in an explicit compatibility phrase describes
+  // where the game plays. Leave the physical system on the listing.
+  if (!floorToyFamily(product) && !floorIsHardware(product) && /\b(?:compatible|works on|plays on|playable on|runs on)\b/i.test(title)) {
+    for (const [physical, newer] of [
+      [/\b(?:ps4|playstation\s*4)\b/i, '(?:ps5|playstation *5)'],
+      [/\bswitch\b(?!\s*2\b)/i, '(?:nintendo *)?switch *2'],
+      [/\b(?:nintendo\s*|n)?ds\b/i, '(?:nintendo *|n)?3ds'],
+      [/\bwii\b(?!\s*u\b)/i, '(?:nintendo *)?wii *u']
+    ]) {
+      if (!physical.test(title)) continue;
+      const phrase = '\\b(?:(?:also )?(?:plays on|works on|playable on|runs on|compatible with) ' + newer
+        + '|' + newer + ' (?:backwards? )?compatible)\\b';
+      title = String(title).replace(new RegExp(phrase, 'gi'), ' ');
+    }
   }
   // Upgrade eligibility describes the physical PS4 copy, not a second game or
   // a PS5 disc. Require explicit PS4 evidence before removing this phrase.
@@ -7040,6 +7259,12 @@ function floorTitleIdentityMismatch(title, product) {
   if (floorNetworkAdapterProduct(product)) return floorNetworkAdapterMismatch(title);
   // Whole descriptive phrases only: never discard arbitrary title words.
   const descriptiveTitle = text => String(text || '').replace(/\bvideo[ -]?game\b/gi, 'video game').replace(/\bgently\s+used\b/gi, 'used')
+    .replace(/\bplaystation one\b/gi, 'PlayStation 1')
+    .replace(/\bboth (?:play |game )?dis[ck]s\b/gi, 'disc')
+    // A count after a console tag describes the media. Leave numbers
+    // directly next to the game name for normal sequel checking.
+    .replace(/\b(ps[1-5]|playstation\s+[1-5]|xbox 360|gamecube|dreamcast|sega cd)\s+[2-9][ -]dis[ck]s\s+only\b/gi, '$1 disc only')
+    .replace(/\bdis([ck])s(?=\s+(?:only|1\b|one\b|tested\b))/gi, 'dis$1')
     .replace(/\b(pegi|usk)\s*(?:3|6|7|12|16|18)\b/gi, '$1')
     .replace(/\b(?:physical\s+(?=in\s+box\b)|boot\s+(?=tested\b)|(?:4k|8k|uhd|hdr)\b(?:\s+[ETM]\b)?)/gi, ' ');
   title = descriptiveTitle(title);
@@ -7100,17 +7325,19 @@ function floorTitleIdentityMismatch(title, product) {
   }
   return null;
 }
+// Exclude only a complete generation token. Switch 2023, Wii Used and
+// PlayStation 2000 still identify their systems for direct and catalog checks.
 const FLOOR_PLATFORMS = [
-  /\b(?:ps1|psx|playstation 1|playstation(?! [2-5]| portable| vita| vr))\b/, /\b(?:ps2|playstation 2)\b/, /\b(?:ps3|playstation 3)\b/,
-  /\b(?:ps4|playstation 4|(?:playstation vr|ps ?vr)(?! ?2))\b/, /\b(?:ps5|playstation 5|(?:playstation vr|ps ?vr) ?2)\b/, /\b(?:psp|playstation portable)\b/,
-  /\b(?:vita)\b/, /\bxbox 360\b/, /\bxbox one\b|\bxbox series [xs](?: [xs])? one\b/, /\bxbox (?:one )?series\b/,
+  /\b(?:ps1|psx|playstation ?1|playstation(?! [2-5]\b| portable\b| vita\b| vr))\b/, /\b(?:ps2|playstation ?2)\b/, /\b(?:ps3|playstation ?3)\b/,
+  /\b(?:ps4|playstation ?4|(?:playstation vr|ps ?vr)(?! ?2))\b/, /\b(?:ps5|playstation ?5|(?:playstation vr|ps ?vr) ?2)\b/, /\b(?:psp|playstation portable)\b/,
+  /\b(?:(?:ps|playstation) ?)?vita\b/, /\b(?:xbox ?360|xb360|x360)\b/, /\b(?:xbox ?one|xbone|xb1)\b|\bxbox series [xs](?: [xs])? one\b/, /\bxbox (?:one )?series\b/,
   /\bxbox\b(?! (?:360|one|series))/,
-  /\b(?:nintendo )?switch 2\b/, /\b(?:nintendo )?switch\b(?! 2)/,
-  /\b3ds\b/, /\b(?:nintendo )?ds\b/, /\bwii u\b/, /\bwii\b(?! u)/,
-  /\bgamecube\b/, /\b(?:n64|nintendo 64)\b/,
+  /\b(?:nintendo ?)?switch ?2\b/, /\b(?:nintendo ?)?switch\b(?! 2\b)/,
+  /\b(?:nintendo ?|n)?3ds\b/, /\b(?:nintendo ?|n)?ds\b/, /\bwii ?u\b/, /\bwii\b(?! u\b)/,
+  /\b(?:game ?cube|gcn|ngc)\b/, /\b(?:n64|nintendo 64)\b/,
   /\b(?:snes|super nintendo|super nes)\b/, /\b(?:nintendo nes|(?<!super )nes)\b/,
-  /\b(?:sega cd|mega cd)\b/, /\b(?:sega genesis|genesis|mega drive)\b/,
-  /\b(?:gba|gameboy advance|game boy advance)\b/, /\b(?:gameboy|game boy) color\b/,
+  /\b(?:sega cd|mega cd)\b/, /\b(?:sega genesis|genesis|mega drive)\b/, /\b(?:game ?gear|sgg)\b/,
+  /\b(?:gba|gameboy advance|game boy advance)\b/, /\b(?:gbc|(?:game ?boy|gb) color)\b/,
   /\b(?:gameboy|game boy)\b(?! (?:advance|color))/, /\bsega saturn\b/, /\bdreamcast\b/,
 ];
 const floorAmazonNeutralPlatform = item => (item.platforms || []).every(p => /^(?:|no operating system|not specified|unknown|n a)$/i.test(norm(p)));
@@ -7144,6 +7371,108 @@ function floorLunarContentsReviewed(sale, product, title = sale.title) {
 // Direct search/Amazon/retailer titles must establish their own region.
 const FLOOR_LONG_BOX = /\blong[\s\-‐‑–—]*(?:box|case)\b(?:\s+edition\b)?/i;
 const floorPs1Game = product => /^(?:playstation(?: 1)?|ps1|psx)$/.test(floorGamePlatform(product)) && !floorIsHardware(product);
+// A numbered replacement can be a real sale of the right game, but
+// cannot establish the price of a playable set. Never infer a disc count
+// from a sequel number or a condition note about one of the discs.
+function floorPartialDiscSet(title, product) {
+  if (!/\bdis[ck]/i.test(title) || floorToyFamily(product) || floorIsHardware(product)) return false;
+  const numbered = /\bdis[ck]\s*#?\s*(?:[1-9]|one|two|three|four|five|six)\b/gi;
+  if (String(product?.['product-name'] || '').match(numbered)) return false;
+  const count = String(title).match(/\b([1-9])\s+of\s+([1-9])\s+dis[ck]s\b/i);
+  if (count && +count[1] < +count[2]) return true;
+  const discs = [...String(title).matchAll(numbered)];
+  // Explicit fractions refer to a single item, unless the listing
+  // describes the whole set or the condition of one disc within it.
+  if (/\b(?:no|without|missing)\s+(?:the\s+)?dis[ck]s\s*#?\s*[1-9]\b(?!\s+(?:art|sleeves?|cases?|labels?)\b)/i.test(title)) return true;
+  if (/\bdis[ck]s?\s*[1-9]\s*(?:&|and|,)\s*[1-9]\s+of\s+[3-9]\s+only\b/i.test(title)) return true;
+  if (discs.length === 1 && !/\b(?:all|both|complete|cib|set|dis[ck]s)\b/i.test(title)) {
+    const suffix = title.slice(discs[0].index + discs[0][0].length);
+    // A repeated marker like "Disc 2 disk only" isn't a two-disc set.
+    if (/^\s*[,():-]?\s*dis[ck]\s+only\b/i.test(suffix)
+      || /^\s+of\s+[2-9]\b(?!\s+(?:is|has|shows|with|light|minor|case|sleeve|scratches)\b)/i.test(suffix)
+      || /\bdis[ck]\s*#?\s*([2-9])\s*\/\s*\1\s+only\b/i.test(title)) return true;
+  }
+  // Seller titles may put a disc subtitle or format between the
+  // number and "only". Keep multi-disc lists and cosmetic notes.
+  if (discs.length === 1 && !/\b(?:all|both|complete|cib|set|dis[ck]s)\b/i.test(title)) {
+    const tail = title.slice(discs[0].index + discs[0][0].length);
+    const label = /^[\s(:-]+([a-z][a-z' -]{0,38}?)[\s):-]+only\b(?!\s+(?:has|shows|needs|with|minor|light|missing|wear|scratches|damage)\b)/i.exec(tail);
+    if (label && !/\b(?:and|to|through|manual|case|cover|art|sleeve|label|has|shows|light|minor|wear|scratches|damage)\b/i.test(label[1])) return true;
+  }
+  // A platform/year can separate the disc number from the loose-only
+  // label. Preserve sets, plural counts and notes about individual discs.
+  if (discs.length === 1 && /\bdis[ck]\s+only\b/i.test(title)
+    && !/\b(?:both|all|complete|cib|dis[ck]s|[2-9][ -]dis[ck](?!\s*#?\s*(?:[1-9]|one|two|three|four|five|six)\b)|set)\b/i.test(title)
+    && /^(?:\s|[.,():-])*(?:(?:sony|microsoft|playstation|ps[1-5]|psx|xbox|360|sega|cd|saturn|gamecube|dreamcast|[1-5]|(?:19|20)\d{2}|loose|game|ea|[a-z]+ games)\b[\s.,():-]*)*dis[ck]\s+only\b/i.test(title.slice(discs[0].index + discs[0][0].length))) return true;
+  for (const match of discs) {
+    const before = title.slice(0, match.index).trimEnd();
+    const after = title.slice(match.index + match[0].length).trimStart();
+    if (/^(?:[&+\/-]\s*(?:dis[ck]\s*)?#?\d|(?:and|through|to)\b|(?:art|cover|sleeve|case|insert|label|manual)\b)/i.test(after)) continue;
+    if (/\b(?:missing|without|no|only|replacement)\s*(?:the\s+)?(?:game\s+)?$/i.test(before)) return true;
+    if (/(?:\d|one|two|three|four)\s*(?:[&+\/-]|\band)\s*$/i.test(before) && /\bdis[ck]s?\s*#?\s*(?:\d|one|two|three|four)\b/i.test(before)) continue;
+    if (/^(?:of\s+[1-9]\s+)?(?:only\b(?!\s+(?:has|shows|needs|missing|with|light|minor)\b)|replacement\b|(?:is\s+)?(?:not included\b|missing\b(?!\s+(?:the\s+)?(?:manual|case|art|cover|sleeve|insert|label)\b)))/i.test(after)) return true;
+  }
+  return false;
+}
+function floorGameMediaMismatch(title, product) {
+  if (!floorToyFamily(product) && !floorIsHardware(product)) {
+    // A title can name the correct system but explicitly offer a format
+    // it cannot play. Don't let that statement establish loose condition.
+    const platform = floorGamePlatform(product);
+    const psp = /^(?:psp|playstation portable)$/.test(platform);
+    const medium = norm(floorMediaLabel(title,product));
+    if ((psp || DISC_PLATFORM_RE.test(platform)) && /\b(?:cart|cartridge) only\b/.test(medium)
+      || floorCartridgeGame(product) && /\b(?:dis[ck]s?|umd) only\b/.test(medium)
+      || !psp && DISC_PLATFORM_RE.test(platform) && /\bumd only\b/.test(medium))
+      return 'Game media conflicts with the selected platform';
+    // "No disc scratches" and "game missing manual" describe a game.
+    // Only treat a clear statement about the media itself as missing.
+    const absent = /\b(?:no|without|missing)\s+(?:the\s+)?(?:game\s+)?(?:discs?|disks?|cartridge|cart|umd)\b(?=\s*(?:$|[,!;:.)\]\-]|included\b|case\b\s+only\b))/i;
+    const omitted = /\b(?:disc|disk|cartridge|cart|umd|game)\s+(?:is\s+)?(?:not included\b|missing(?=\s*(?:$|[,!;:.)\]\-])))/i;
+    const noGame = /\b(?:no|without|missing)\s+(?:the\s+)?game\b(?=\s*(?:$|[,!;:.)\]\-]|included\b|with\b|only\b))/i;
+    if (absent.test(title) || omitted.test(title)
+      || (noGame.test(title) && !noGame.test(product?.['product-name'] || ''))) return 'Missing game media';
+    // "Game Gear" and "Game Boy" name the system, not an included game.
+    // After removing the exact title and system, a bare manual inventory
+    // supplies no evidence of media. Keep "w/ manual" and "no manual".
+    const paperwork = /\b(?:manual|booklet|(?:operation|registration|reg|instruction|precaution|warning|warranty) card)\b/i;
+    if (paperwork.test(title) && !paperwork.test(product?.['product-name'] || '')) {
+      const name = norm(floorVariantName(product));
+      const label = ' ' + norm(title) + ' ';
+      if (name && label.includes(' ' + name + ' ')) {
+        let rest = label.replace(' ' + name + ' ', ' ');
+        for (const re of FLOOR_PLATFORMS) if (re.test(floorGamePlatform(product))) rest = rest.replace(new RegExp(re.source, 'g'), ' ');
+        rest = rest.replace(/\b(?:sega|nintendo|microsoft|sony|original|authentic|oem|19\d\d|20\d\d)\b/g, ' ').trim();
+        // Rating and region fields don't supply a game. Keep "game + manual"
+        // distinct from a bare manual even though norm removes punctuation.
+        rest = rest.replace(/\b(?:ntsc(?: u c)?|us canada|us ca|usa|esrb|e10|e|t|m)\b/g, ' ')
+          .replace(/\s+/g, ' ').trim();
+        // E10+ is a rating, and "booklet & manual" is still just paperwork.
+        const beforeManual = title.slice(0, title.search(paperwork));
+        const included = /(?<!\be10)[+&]\s*(?:(?:instruction|original|game)\s+)*$/i.test(beforeManual);
+        // A registration or operation card, even with its printed part
+        // number, is paperwork. Keep "with card", "game + card" and CIB.
+        if (!included && /\bcard\b/.test(rest)) {
+          const other = rest.replace(/\b(?:operation|registration|reg|instruction|precaution|warning|warranty) card(?: insert)?(?: p [a-z]{3} [a-z0-9]{4}(?: [a-z]{3})?)?\b/g,' ')
+            .replace(/\b(?:instructions? |game )?(?:manual|booklet)\b/g,' ').replace(/\b(?:and|for)\b/g,' ').trim();
+          if (!other) return 'Paper inserts listed, game unconfirmed - review';
+        }
+        if (!included && /^(?:instructions? |game )?(?:manual(?:(?: and)? booklet)?|booklet(?:(?: and)? manual)?)(?: for)?$/.test(rest))
+          return 'Manual listed, game unconfirmed - review';
+      }
+    }
+    // A parts list can lack the word "only". Distinguish bare packaging
+    // inventories from "with case and manual" or explicit game contents.
+    if (/\b(?:(?:case|box)\s*[,/+&]\s*(?:instruction\s+)?manuals?|(?:instruction\s+)?manuals?\s*[,/+&]\s*(?:case|box))\b/i.test(title)) {
+      const listing = title.replace(/\bgame\s+(?=case\b|box\b|manual\b)/gi, '');
+      const contents = (' ' + norm(listing) + ' ').replace(' ' + norm(floorVariantName(product)) + ' ', ' ')
+        .replace(/\b(?:game boy|game cube)\b/g, ' ');
+      if (!/\b(?:cib|c i b|complete|game|discs?|disks?|cart|cartridge|umd|tested|working|works|(?:w|with|includes|including|in) (?:original )?(?:case|box|manual))\b/.test(contents))
+        return 'Case and manual listed, game unconfirmed - review';
+    }
+  }
+  return null;
+}
 function floorSaleListingMismatch(sale, product, title = sale.title, reviewedIdentity = false) {
   // A generic title recovered from the long-box catalog entry is ambiguous
   // even if eBay subsequently confirms that the transaction took place.
@@ -7182,7 +7511,129 @@ function floorListingMismatch(title, product, sourceConsole = '', reviewedIdenti
 function floorListingMetadataTitle(title, product) {
   const name = product?.['product-name'] || '';
   if (floorToyFamily(product) || floorIsHardware(product)) return title;
-  const phrases = [/\blibrary\s+discard\b/gi, /\badult\s+owned\b/gi,
+  title = floorMediaLabel(floorXboxDiscLabel(title, product), product);
+  // Let the existing packaging parser see "with case" without leaving
+  // "comes" as an apparent subtitle. Keep all actual contents in the title.
+  title = title.replace(/\bcomes (?=with (?:a |the )?(?:case|box|manual|dis[ck]|cart(?:ridge)?)\b)/gi, '');
+  // Use the same generation names for title and platform checks, including
+  // rejection on the wrong platform after a positive title-only review.
+  title = title.replace(/\b(?:xb1|xbone|xboxone)\b/gi, 'Xbox One')
+    .replace(/\b(?:x360|xb360|xbox360)\b/gi, 'Xbox 360')
+    .replace(/\bwiiu\b/gi, 'Wii U');
+  // Preserve the console token for platform checks. Resolve "Super"
+  // first so the full SNES name can never become an NES listing.
+  if (!/\bnintendo entertainment system\b/i.test(name))
+    title = title.replace(/\bsuper nintendo entertainment system\b/gi,'Super Nintendo')
+      .replace(/\bnintendo entertainment system\b/gi,'NES');
+  if (floorGamePlatform(product) === 'sega saturn' && !/\bsaturn\b/i.test(name))
+    title = title.replace(/(?<!sega )\bsaturn\b/gi,'Sega Saturn');
+  if (floorGamePlatform(product) === 'psp' && !/\bportable\b/i.test(name))
+    title = title.replace(/\bpsp portable\b/gi,'PSP');
+  // Keep both ends of a numbered edition range. A different range,
+  // sequel or edition must still pass all the usual comparison checks.
+  if (/\byears\s+\d+\s*[-\u2013]\s*\d+\b/i.test(name))
+    title = title.replace(/\byear\s+(\d+)\s*[-\u2013]\s*(\d+)\b/gi,'Years $1-$2');
+  // Only strip a publisher credit that directly introduces the full
+  // game name. Never erase it from a named compilation or another game.
+  if (!/\b(?:acclaim|capcom|electronic arts|sony interactive entertainment|namco)\b/i.test(name))
+    title = title.replace(/\b(?:acclaim|capcom|electronic arts|sony interactive entertainment|(?:bandai )?namco)\b[\s:\-\u2013]+/gi,
+      (credit, offset, original) => {
+        const rest = norm(original.slice(offset + credit.length)) + ' ';
+        return rest.startsWith(norm(name) + ' ') ? ' ' : credit;
+      });
+  if (floorGamePlatform(product) === 'nintendo switch 2' && !/\bkey[ -]?card\b/i.test(name))
+    title = title.replace(/(?<!game[ -])\bkey[ -]card\b/gi, 'Game-Key Card');
+  if (!/\b(?:capcom|electronic arts)\b/i.test(name))
+    title = title.replace(/\b(?:capcom|electronic arts)\b(?=\s+(?:ps[1-5]|playstation|xbox|nintendo|gamecube|switch)\b)/gi, ' ');
+  if (floorGamePlatform(product) === 'xbox' && !/\bog\b/i.test(name))
+    title = title.replace(/\bog\s+xbox\b(?!\s+(?:360|one|series)\b)/gi, 'Xbox');
+  // Some sellers join CIB to a media count. Keep both, so the
+  // condition evidence and wrong-disc protections still apply.
+  title = title.replace(/\bCIB(?=[2-9][ -]dis[ck]s?\b)/gi, 'CIB ');
+  // A disc quantity after a named system describes the media. Preserve
+  // the "only" in loose listings as well as numbered replacement discs.
+  title = title.replace(/\b(game\s*cube|gcn|ps[1-5]|playstation\s*[1-5]|xbox(?: 360| one)?|dreamcast)\s+([2-9])[ -]dis[ck]s?\b(?!\s*(?:#?\d|of\b|only\b))/gi, '$1 disc');
+  if (!/\bmint dis[ck]s\b/i.test(name)) title = title.replace(/^\s*mint dis[ck]s\s+/i, 'Mint Disc ');
+  // "Tested & working" describes the same disc, not an extra game.
+  if (!/\btested\b/i.test(name))
+    title = title.replace(/\+\s*(?=tested\s+(?:and|&)\s+working\b)/gi, ' ');
+  // Cosmetic grading and publisher credits are not other titles.
+  if (!/\b(?:square enix|minty|slightly used)\b/i.test(name))
+    title = title.replace(/\bsquare[ -]+enix\b/gi,' ').replace(/^\s*minty[! ]+/i,' ')
+      .replace(/\bslightly used\b/gi,'used');
+  // A fresh internal save battery is maintenance, not a bundled game.
+  // Keep the original words for the fault and sealed-condition checks.
+  if (/^(?:game ?boy(?: advance| color)?|gba|gbc|snes|super nintendo|nes|sega genesis|nintendo 64)$/.test(floorGamePlatform(product)))
+    title = title.replace(/\+\s*(?:new|fresh|replaced)\s+(?:save\s+)?batt(?:ery)?\b(?!\s+(?:pack|kit|charger|cover|door)\b)/gi,' battery');
+  // The catalog itself marks a word break inside some names. Restore
+  // split seller spellings before interpreting "Gold Version" as an edition.
+  for (const [joined] of floorVariantName(product).matchAll(/\b(?:[A-Z][a-z]{2,}){2,}\b/g)) {
+    const parts = joined.split(/(?=[A-Z])/);
+    title = String(title).replace(new RegExp('\\b' + parts.join('\\s*') + '\\b', 'gi'), joined);
+  }
+  // Only restore a joined pair of initials if the catalog spells
+  // exactly those letters with a hyphen. Don't split arbitrary words.
+  for (const [, first, second] of floorVariantName(product).matchAll(/\b([A-Z])-([A-Z])\b/g)) {
+    title = String(title).replace(new RegExp('\\b' + first + second + '\\b','gi'), first + '-' + second);
+  }
+  // Sellers drop the apostrophe from possessives. Restore only those
+  // explicitly present in this catalog name, never strip a plural globally.
+  for (const [, stem] of floorVariantName(product).matchAll(/\b([a-z]{3,})['\u2019]s\b/gi)) {
+    title = String(title).replace(new RegExp('\\b' + stem + 's\\b', 'gi'), stem + "'s");
+  }
+  // Split a joined spelling only at an exact catalog word boundary. Keep
+  // every numeral, edition and extra game for the normal checks below.
+  const words = norm(floorVariantName(product)).split(' ');
+  for (let i = 1; i < words.length; i++) {
+    const left = words[i - 1], right = words[i];
+    if (!/^[a-z]{3,}$/.test(left) || !/^[a-z]{3,}$/.test(right)
+      || left.length + right.length < 8 || FLOOR_TITLE_DETAILS.test(left) || FLOOR_TITLE_DETAILS.test(right)) continue;
+    const joined = left + right;
+    if (String(title).toLowerCase().includes(joined))
+      title = String(title).replace(new RegExp('\\b' + joined + '\\b', 'gi'), left + ' ' + right);
+  }
+  // Only a catalog pair of numbered games supports the specific
+  // "two games in one" format. Never discard counts of separate copies.
+  if (/\b\d+\s*\+\s*\d+\b/.test(floorVariantName(product))) {
+    title = title.replace(/\b(?:two|2)[ -]+games[ -]+in[ -]+(?:one|1)\b(?:\s+action\s+adventure\b)?/gi, ' ');
+  }
+  // A digit followed by the same written number is common seller
+  // shorthand. Only collapse it at this product's own final numeral.
+  const numeral = words.at(-1);
+  if (/^\d$/.test(numeral)) {
+    const written = ['zero','one','two','three','four','five','six','seven','eight','nine'][+numeral];
+    title = title.replace(new RegExp('\\b'+numeral+'\\s+'+written+'\\b','gi'),numeral);
+  }
+  // Discs are media, not additional games. Keep bare numbers outside
+  // parentheses, since they could instead identify a sequel.
+  title = title.replace(/\b(?:all\s+\(?[2-9]\)?|both)\s+(?:game\s+)?dis[ck]s\b|\(\s*[2-9][ -]+dis[ck]s\s*\)/gi, ' disc ')
+    .replace(/\bwith\s+dis[ck]s\s+1\s*(?:-|through|to)\s*[2-9]\b/gi,'with disc');
+  // A PlayStation reprint is commonly abbreviated GH in the condition
+  // or platform block. Do not expand product names or GH model numbers.
+  if (/^(?:playstation(?: [123]| portable)?|ps[123]|psx|psp)$/.test(floorGamePlatform(product))
+    && !/\b(?:gh|guitar hero)\b/i.test(name) && !/\bguitar hero\b/i.test(title)) {
+    title = title.replace(/\bgh\b(?=\s*(?:$|[|,/)\]]|cib\b|complete\b|tested\b|[(\[]?\s*(?:ps[123px]\b|psp\b|sony\b|playstation\b)))/gi,'Greatest Hits');
+  }
+  const phrases = [/^nice[! ]+(?=.+\b(?:complete|cib|in original box)\b)/gi, /\blibrary\s+discard\b/gi, /\badult\s+owned\b/gi,
+    /\bcleaned\s*(?:,|and\b|&)?\s*tested(?:\s*(?:and\b|&)\s*authentic\b)?\b/gi,
+    /\btested\s+(?:and\s+)?cleaned\b/gi,
+    /\baction\s+rpg(?=\s+(?:complete|cib|tested)\b|\s*$)/gi,
+    /\bmicrosoft\s+(?:game\s+)?studios\b/gi,
+    /\bstand[ -]?alone(?=[ ,:()-]*(?:original\s+)?(?:microsoft|xbox|playstation|ps[1-5]|nintendo|complete|cib|tested)\b|[.! ]*$)/gi,
+    /\b(?:shooter|rpg)(?:\s+multi[ -]?player)?(?=\s+(?:tested|complete|cib)\b)/gi,
+    /\b[ETM][ -]rated\b/gi,
+    /\bracing\s+[ETM](?=\s+(?:manual|multi[ -]?player|NTSC)\b)/gi,
+    /\b(?:like|almost|as|practically|nearly)[ -]+new(?=\s+(?:in box|tested|complete|cib)\b)/gi,
+    /^vtg(?=\s+.+\b(?:sega|nintendo|sony|microsoft|xbox|playstation)\b)/gi,
+    /\bloose\s+copy\b/gi, /\bplayed\s+(?:once|(?:one|1)\s+time)\b/gi, /\beuc\b/gi,
+    /\bloose\b/gi, /\bfromsoftware\b/gi, /\besrb\s+[ETM]\b/gi,
+    /\b(?:bnib|nib|unopened|never\s+(?:been\s+)?opened|shrink[ -]?wrapped)\b/gi,
+
+    /\b100\s*%\s*(?=cib\b|complete\b)/gi,
+    /\bamiibo[ -]+compatible\b/gi,
+    /\b(?:ESRB\s+)?rated\s+(?:M(?:\s+Mature)?|T(?:\s+Teen)?|E(?:\s+Everyone)?)\b/gi,
+    /\b[ETM](?=\)?\s+NTSC\b)/gi, /\baction\s*&\s*adventure(?=\s+(?:video game|tested|cib|complete)\b|\s*$)/gi,
+    /\bpuzzle\s+E10\+(?=\s|$|[),.])/gi,
     /\bsony\s+computer\s+entertainment\b/gi, /\bpolyphony\s+digital\b/gi,
     /\b(?:ESRB\s+)?E\s*[-–]\s*Everyone\b/gi,
     /\btelltale(?:\s+games)?\b/gi, /\b(?:ESRB\s+)?E10\+(?=\s|$|[),.])/gi, /\bEX\+NM\b/gi,
@@ -7192,14 +7643,32 @@ function floorListingMetadataTitle(title, product) {
     /\b(?:online\s+)?multi[ -]?player(?:\s+online)?\b/gi];
   phrases.push(/\bfighting\s+game\b/gi, /\bfighting(?=\s+(?:19|20)\d{2}\b)/gi,
     /\bunreal\s+engine\b/gi, /\bonline\s+play(?:\s+[ETM]\b)?/gi,
+    /\bhack\s*(?:and|&|['-]?n['-]?)\s*slash\b/gi,
     /\bsurvival\s+horror\b/gi, /\bshoot\s*['’]?em\s+up\b/gi,
     /\bsave\s*[£$€](?:s|\d+(?:\.\d{2})?)\b/gi);
+  if (/^(?:sega )?dreamcast$/.test(floorGamePlatform(product))) phrases.push(/\bsdc\b(?=[ ,]*(?:19|20)\d\d\b)/gi);
+  if (/^(?:sega )?genesis$/.test(floorGamePlatform(product))) phrases.push(/\b16[ -]?bit(?=\s+(?:complete|cib|tested)\b)/gi);
+  if (/^(?:psp|playstation portable)$/.test(floorGamePlatform(product))) {
+    // UMD identifies the PSP format. Preserve movies, multiple discs and
+    // disc-only wording for the condition/extra-item checks.
+    phrases.push(/\bumd(?=\s+(?:w\/|with\b|cib\b|complete\b|tested\b|(?:(?:game\s+)?(?:disc|disk)\s+)?only\b))/gi);
+  }
   if (/\bxbox\b/i.test(title)) phrases.push(/\bsmart\s+delivery(?:\s*[,\-]?\s*E\b)?/gi);
+  // Once a platform is recognized, its following catalog fields can
+  // look like a subtitle. Preserve region, media and all extra names.
+  phrases.push(/\b[ETM]\s*,\s*(?:atlus|konami|capcom|namco)\s*,(?=\s*(?:NTSC|PAL)\b)/gi,
+    /\b[1-4][ -]+players?\s+platformer(?=\s+(?:cart(?:ridge)?|game|dis[ck])\b)/gi);
   // Strip a trailing genre label, never an installment, bundle or part of the selected name.
   if (!/\b(?:racing|driving)\s+(?:video\s+)?(?:game|simulator|simulation)\b/i.test(name)
     && !/(?:[+&/]|\band|\bwith)\s*(?:racing|driving)\b/i.test(title))
     title = title.replace(/\s+(?:racing|driving)\s+(?:video\s+)?(?:game|simulator|simulation)\b[.! ]*$/i, '');
   title = title.replace(/\banniversary\s+ed\b\.?/gi, 'Anniversary Edition');
+  // A PS4 reprint is often abbreviated "PS Hits", "PS4 Hits" or
+  // "Edition Hits". Do not infer a reprint from a game name like Smash Hits.
+  if (/^(?:ps4|playstation 4)$/.test(floorGamePlatform(product)) && !/\bhits\b/i.test(floorVariantName(product))) {
+    title = title.replace(/\bps\s+hits\b/gi, 'PlayStation Hits')
+      .replace(/\b(ps4|playstation 4|edition)\s+hits\b/gi, '$1 PlayStation Hits');
+  }
   for (const re of phrases) if (!new RegExp(re.source, 'i').test(name)) title = String(title).replace(re, ' ');
   // The sale check already requires generation evidence. Expand shorthand
   // for the identity check without creating a match on a conflicting system.
@@ -7233,7 +7702,13 @@ function floorListingMetadataTitle(title, product) {
   if (!/\bWarner Bros\b/i.test(name)) title = String(title).replace(/\bWarner\s+Bros\.?(?:\s+Interactive\s+Entertainment)?\b/gi, '');
   if (!/\blucas\s*arts\b/i.test(name)) title = String(title).replace(/^\s*lucas\s*arts\b\s*[-:–]?\s*/i, '');
   if (!/\bWHV Games\b/i.test(name)) title = String(title).replace(/\bWHV\s+Games\b/gi, '');
+  if (!/\bValve\b/i.test(name)) title = String(title).replace(/^\s*Valve(?:\s+Corporation)?\s+/i, '');
   if (!/\bAtlus\b/i.test(name)) title = String(title).replace(/\bAtlus\b/gi, '');
+  if (!/\brockstar\b/i.test(name)) title = String(title).replace(/^\s*rockstar\s+games\s+/i, '');
+  if (!/\b(?:capcom|disney)\b/i.test(name)) {
+    title = String(title).replace(/^\s*(?:capcom\s+)?disney['\u2019]?s\s+/i, '')
+      .replace(/\bcapcom(?=\s+(?:game\s+)?cartridge\s+only\b)/gi, '');
+  }
   // Publisher followed by an ESRB/feature string is catalog metadata. Keep
   // publisher words when they belong to the selected title (Konami Classics).
   if (!/\bKonami\b/i.test(name)) title = String(title).replace(/\bKonami\b(?:\s+[ETM](?=\s+(?:4k|8k|uhd|hdr|multi[ -]?player|online)\b|\s*$))?/gi, ' ');
@@ -7410,6 +7885,42 @@ function floorConsoleExtraGame(title, product) {
 }
 // A game name printed on an accessory does not make the accessory a copy of the game.
 // Keep this in shared identity validation so catalog, offer and cached sale reads agree.
+// A named peripheral in a catalog package must also be present in
+// the listing. Only simplify an explicit 'game with part' / 'part with
+// game' after checking the exact parts, quantities and absence claims.
+const FLOOR_NAMED_PART = /\b(?:(?:dk )?bongos?(?: controller)?|fit meters?|balance boards?|(?:guitar |hand )?grips?|dance (?:mats?|pads?)|(?:wii )?zappers?|kinect sensors?)\b/gi;
+function floorPackagePart(value) {
+  return norm(value).replace(/^(?:dk |wii |guitar |hand )/, '').replace(/ controller$/, '').replace(/s$/, '');
+}
+function floorNamedPackage(title, product) {
+  const name = product['product-name'] || '';
+  const sections = name.split(/\s+(?:with\s+|w\/\s*)/i);
+  if (sections.length !== 2) return null;
+  const parts = value => String(value).match(FLOOR_NAMED_PART) || [];
+  const index = sections.findIndex(s => parts(s).length && !s.replace(FLOOR_NAMED_PART,'').replace(/\band\b|[+&\s]/gi,''));
+  if (index < 0) return null;
+  const base = sections[1-index].trim();
+  if (!base || parts(base).length) return null;
+  const selected = parts(sections[index]).map(floorPackagePart).sort();
+  const found = parts(title).map(floorPackagePart).sort();
+  if (selected.join('|') !== found.join('|')) return { mismatch:'Different or unconfirmed catalog peripherals' };
+  for (const part of title.matchAll(FLOOR_NAMED_PART)) {
+    const before = (' ' + norm(title.slice(0,part.index)) + ' ').replace(' ' + norm(base) + ' ',' ').trim();
+    const after = norm(title.slice(part.index+part[0].length));
+    if (/\b(?:no|without|missing|not include|doesn t include|not including|excludes?|requires?|compatible with|extra|spare|replacement|broken|two|three|[2-9]x?|[2-9] x|w o|minus)(?: (?:the|original|official|oem|a|one|working))*$/.test(before)
+      || /^(?:(?:is|are) )?(?:only|missing|not included|sold separately|required|broken|x ?[2-9])\b/.test(after)
+      || /\b(?:meters|boards|grips|mats|pads|zappers|sensors)\b/i.test(part[0]))
+      return { mismatch:'Missing or extra catalog peripheral' };
+  }
+  // A bare 'Game Title Controller' may just be a branded accessory.
+  if (!/\b(?:with|w|and|bundle|complete|cib|game|sealed|dis[ck]|cartridge)\b|[+&]/i.test(title.replace(/\bgame\s*(?:cube|boy|gear)\b/gi,' ')))
+    return { mismatch:'Peripheral listed, game unconfirmed' };
+  // Preserve every other game, region and edition word for strict matching.
+  const join = new RegExp('(?:\\bwith\\b|\\bw/|\\bplus\\b|\\band\\b|[+&])?\\s*' + FLOOR_NAMED_PART.source + '(?:\\s+bundle\\b)?','gi');
+  const clean = title.replace(join,' ')
+    .replace(/^\s*(?:with\b|w\/|&|\+)\s*/i,'').replace(/\(\s*\)/g,' ').replace(/\s+/g,' ').trim();
+  return { title:clean, product:{ ...product, 'product-name':base } };
+}
 function floorGameAccessoryMismatch(title, product) {
   if (floorIsHardware(product) || floorToyFamily(product)) return null;
   const name = norm(product?.['product-name']);
@@ -7436,6 +7947,136 @@ function floorMarioKartWiiBundleMismatch(title, product) {
   }
   return null;
 }
+// Standard US box contents, separate from the price policy. A matching
+// factory accessory can describe a complete game. Compatibility alone
+// never makes a separately sold accessory part of that release.
+const FLOOR_FACTORY_PAKS = new Map([
+  ['pokemon stadium', 'transfer'],
+  ['star fox 64', 'rumble'],
+  ['donkey kong 64', 'expansion'],
+]);
+// A catalog qualifier in brackets can identify distinct packaging even
+// without the word "edition". A title-only AI decision cannot replace it.
+const FLOOR_PACKAGE_MARKERS = [
+  { label:'big box', re:/\bbig[ -]?box\b/i },
+  { label:'Pokewalker', re:/\bpok[e\u00e9][ -]?walker\b/i },
+];
+function floorGamePackageTitle(title, product) {
+  const name = product?.['product-name'] || '';
+  if (floorToyFamily(product) || floorIsHardware(product)) return { title };
+  if (/^(?:nintendo 64|n64)$/.test(norm(product['console-name']))) {
+    const paks = [...title.matchAll(/\b(transfer|rumble|expansion)[ -]?pac?ks?\b/gi)];
+    if (paks.length && !/\b(?:transfer|rumble|expansion)[ -]?pac?k\b/i.test(name)) {
+      const pak = paks[0], before = title.slice(0,pak.index), after = title.slice(pak.index+pak[0].length);
+      const missing = /\b(?:no|without|missing|w\/o)\s+(?:the\s+)?$/i.test(before)
+        || /^\s+(?:is\s+)?(?:missing|not included)\b/i.test(after);
+      if (!missing) {
+        if (paks.length !== 1 || /s$/i.test(pak[0]) || /\b(?:extra|spare|two|three|four|[2-9]x?)\s*$/i.test(before)
+          || /^\s*(?:x[2-9]|only)\b/i.test(after) || /\bonly\s*$/i.test(before)
+          || FLOOR_FACTORY_PAKS.get(norm(name)) !== pak[1].toLowerCase())
+          return { mismatch:'Extra accessory or different package' };
+        if (!/\b(?:cib|complete|game|cartridge|cart|sealed|w\/\s*box|with (?:the )?box)\b/i.test(before+' '+after))
+          return { mismatch:'Accessory listed, game unconfirmed' };
+        title = before.replace(/(?:\+|&|\bw\/|\bwith|\band)\s*$/i,' ') + ' ' + after;
+        title = title.replace(/\bbig[ -]?box\b/gi,'box');
+      }
+    }
+  }
+  for (const { label, re } of FLOOR_PACKAGE_MARKERS) {
+    const wanted = re.test(name), marker = title.match(re);
+    if (!wanted && !marker || wanted && re.test(floorVariantName(product))) continue;
+    // A larger carton is ordinary for some vintage games and collector sets.
+    if (!wanted && label === 'big box' && (cardboardGameBox({ platform:product['console-name'] })
+      || /\b(?:collector['\u2019]?s|limited|special|deluxe|premium|ultimate|legendary|anniversary|bundle)\b/i.test(name))) continue;
+    const before = marker ? title.slice(0, marker.index) : '';
+    const after = marker ? title.slice(marker.index + marker[0].length) : '';
+    const absent = marker && (/\b(?:no|not|without|missing|w\/o)\s+(?:(?:the|original|a)\s+)*$/i.test(before)
+      || /^\s+(?:is\s+)?(?:not included|missing)\b/i.test(after));
+    if (wanted && (!marker || absent)) return { mismatch:'Selected package unconfirmed: ' + label };
+    if (!marker || absent) continue;
+    if (!wanted) return { mismatch:'Different package: ' + label };
+    if (/\bonly\s*$/i.test(before) || /^\s+only\b/i.test(after)) return { mismatch:'Package only, game unconfirmed' };
+    // Keep all extra items, subtitles, and other variants for subsequent checks.
+    title = before.replace(/\+\s*$/, '') + ' ' + after;
+  }
+  return { title };
+}
+const FLOOR_GAME_ONLY_LABEL = /[(\[]game[\s-]+only[)\]]/i;
+function floorExtraPeripheral(title, product) {
+  const name = product?.['product-name'] || '';
+  // Some sellers append the part without a connector ("OEM Zapper",
+  // "Game & New Zapper"). Preserve compatibility and absence statements.
+  const parts = /\b(?:zappers?|kinect sensors?|fit meters?|balance boards?|dk bongos?)\b/g;
+  if (/\b(?:zappers?|sensors?|meters?|boards?|bongos?)\b/i.test(title)) {
+    const selected = (norm(name).match(parts) || []).map(floorPackagePart);
+    const raw = norm(title);
+    for (const part of raw.matchAll(parts)) {
+      if (selected.includes(floorPackagePart(part[0]))) continue;
+      const before = raw.slice(0,part.index).trim().replace(/(?:fit meters?|balance boards?|kinect sensors?|zappers?|dk bongos?) (?:or|and)(?= |$)/g,'').trim();
+      const after = raw.slice(part.index+part[0].length).trim();
+      if (/\b(?:no|without|missing|w o|not include|doesn t include|not including|excludes?|requires?|compatible with|works with|for use with|supports?)(?:\s+(?:the|original|oem|official|nintendo|wii))*$/.test(before)
+        || /^(?:gun )?(?:(?:is|are) )?(?:not included|missing|required|sold separately|compatible|support)\b/.test(after)) continue;
+      return true;
+    }
+  }
+  if (!FLOOR_GAME_ONLY_LABEL.test(name) && rhythmKind(name) !== 'disc') return false;
+  const text = (' ' + norm(String(title).replace(/\+/g, ' plus ')) + ' ')
+    .replace(' ' + norm(floorVariantName(product)) + ' ', ' ')
+    .replace(/\b(?:(?:compatible|works|for use) with|(?:not|doesn t|don t) include)\b/g, ' ');
+  // Explicitly added equipment, including branded or matching instruments.
+  // Never strip an "only" or "no" from the evidence used by other checks.
+  return /\b(?:with|w|plus|and|includes?|including) (?:(?:a|an|the|matching|wireless|wired|original|official|oem|usb|dk|fender|nintendo|wii|rock band|two|[1-9]x?) )*(?:bongos?|maracas|turntables?|drums?|stratocaster|guitars?|mics?|microphones?|dance (?:mats?|pads?)|(?:balance )?board|fit meter|pedometer|(?:hand |guitar )?grip|zapper|kinect sensor)\b(?! (?:not included|missing|required|sold separately|compatible|support)\b)/.test(text);
+}
+// A promo copy is a different release. A retail copy with a promo
+// insert, poster or card isn't. Keep NFR as a separate required marker.
+function floorNonRetailCopy(text) {
+  const t = norm(text).replace(/\b(?:no|not|non)(?: a| the)? (?:promo(?:tional)?|review|demo|sample|display)(?: copy| version| disc)?\b/g, ' ');
+  const labels = [];
+  if (/\b(?:promo(?:tional)? (?:copy|version|edition|dis[ck]|cart(?:ridge)?|umd|game|only|use only|not for (?:re)?sale|nfr)|promotional use|not for sale)\b/.test(t)
+    || (/\bpromo(?:tional)?$/.test(t) && !/\b(?:(?:with|includes?|w|plus)(?: [a-z0-9]+){0,4}|bonus|card|poster|insert|dlc|code) promo(?:tional)?$/.test(t))) labels.push('promo');
+  if (/\b(?:press|review|preview) (?:copy|version|dis[ck]|build|kit)\b/.test(t)) labels.push('review');
+  if (/\b(?:kiosk demo|(?:playable |store )?demo (?:copy|version|cart(?:ridge)?|umd|only)|sample (?:copy|version|dis[ck]|cart(?:ridge)?))\b/.test(t)) labels.push('demo');
+  if (/\b(?:for display only|display (?:box|case|copy) only|for display (?:box|case) only|fdo)\b/.test(t)) labels.push('display');
+  return labels.join(' ');
+}
+// A console sold with a game can appear in that game's own sales.
+// Look for included hardware in either order, not a bare platform label.
+// Never let a title-only approval remove this conflict.
+function floorIncludedConsole(title, product) {
+  if (!/\b(?:console|handheld|(?:dmg|cgb|agb|ags|ntr|usg|ctr|red)[ -]?0\d{1,2}|with|includes?|including)\b|\bw\/|[+]/i.test(title)) return false;
+  const name = norm(floorVariantName(product));
+  if (!name || /\b(?:console|handheld|system)\b/.test(name)) return false;
+  const text = norm(title);
+  const at = (' '+text+' ').indexOf(' '+name+' ');
+  if (at >= 0) {
+    const before = text.slice(0,at).trim().replace(/\b(?:console (?:exclusive|not included)|no console|requires? (?:a )?console)\b/g,' ');
+    // DMG-01 is the unit, DMG-APSE-USA is a game. Do not infer a
+    // hardware offer from a label code or a compatibility note.
+    if (!/\b(?:for|fits|compatible|plays on|works on|requires|no|without)\b/.test(before)
+      && /\b(?:console|handheld system|dmg 01|(?:cgb|agb|ags|ntr|usg|ctr|red) 001|ags 101)\b/.test(before))
+      return true;
+  }
+  for (const join of title.matchAll(/\b(?:with|includes?|including)\b|\bw\/|\+/gi)) {
+    if (join[0] === '+' && /(?:\b[A-F]|\d+)\+*$/i.test(title.slice(0,join.index))) continue;
+    const left = norm(title.slice(0,join.index));
+    const right = norm(title.slice(join.index+join[0].length));
+    if (!left || !right || /\b(?:compatible|works?|plays?|use|used|usable|playable|connects?|pair|pairs|use only|designed for use|for use|not included)\s*$/.test(left)) continue;
+    // A finish on a handheld or console followed by "with <game>".
+    if (/\b(?:black|white|red|silver|blue|green|purple|indigo|pink|onyx|glacier|platinum|cobalt|gold)\b$/.test(left)
+      && FLOOR_PLATFORMS.some(re => re.test(left))
+      && !hasPhrase(left,name) && hasPhrase(right,name)) return true;
+    // "CIB with Game Boy Color" is not "compatible with Game Boy
+    // Color", "with Game Boy Color manual" or "with PS5 upgrade".
+    if (!hasPhrase(left,name)) continue;
+    const extra = right.replace(/^(?:(?:an?|the|original|new|sony|microsoft) )+/,'')
+      .replace(/(?: (?:included|tested|working|cib|complete|system|console|xl|lite|oled|sp|black|white|red|silver|blue|green|purple|indigo|pink|onyx|glacier|platinum|cobalt|gold))+$/,'')
+      .replace(/^xbox (one|series) [xs]$/,'xbox $1');
+    if (!extra) continue;
+    const bare = extra.replace(/^(?:nintendo|sega) /,'');
+    if (FLOOR_PLATFORMS.some(re => re.exec(extra)?.[0] === extra || re.exec(bare)?.[0] === bare)) return true;
+  }
+  return false;
+}
 function floorComputeListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
   if (!String(title || '').trim()) return 'Missing listing title; match needs review';
   if (floorPs1Game(product)) {
@@ -7458,7 +8099,16 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   if (kartBundle) return kartBundle;
   const fault = floorGameFaultMismatch(title, product);
   if (fault) return fault;
+  // Rating/publisher cleanup must not remove region evidence.
+  const listedEsrb = /\besrb\b/i.test(title);
+  const releaseIssue = floorNumberedReleaseMismatch(title, product);
+  if (releaseIssue) return releaseIssue;
   title = floorListingMetadataTitle(floorKnownGameTitle(title, product), product);
+  // The same software can be played on both PS4 and PS5. A mixed
+  // title without a clear physical generation does not establish either.
+  if (/^(?:playstation ?[45]|ps[45])$/.test(floorGamePlatform(product)) && !floorIsHardware(product) && !floorToyFamily(product)
+    && /\b(?:ps4|playstation\s*4)\b/i.test(title) && /\b(?:ps5|playstation\s*5)\b/i.test(title))
+    return 'Physical PlayStation generation unconfirmed';
   const knownName = floorKnownGameTitle(product?.['product-name'], product);
   if (knownName !== product?.['product-name']) product = { ...product, 'product-name': knownName };
   const toyMismatch = floorToyListingMismatch(title, product);
@@ -7491,7 +8141,7 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   // Missing game identity should not be reported as a region problem (e.g. a
   // Farming Simulator 25 joystick while pricing Farming Simulator 22 PAL).
   if (!reviewedIdentity && floorTitleIdentityMismatch(title, product) === 'Listing does not confirm the selected game or product') return 'Listing does not confirm the selected game or product';
-  const regionMismatch = floorRegionMismatch(title, product, sourceConsole);
+  const regionMismatch = floorRegionMismatch(listedEsrb ? 'ESRB ' + title : title, product, sourceConsole);
   if (regionMismatch) return regionMismatch;
   if (/\bcomplete\s+\w+$/i.test(name) && !/\bseason\b/i.test(name)
     && /\bseason\s*(?:pass|two|[2-9]|ii)\b/i.test(title)) return 'Different season or season pass';
@@ -7504,7 +8154,11 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   const editionCheckTitle = floorToyFamily(product) === 'skylanders' && floorToyVariant(product).rare
     ? floorSkyMarketingTitle(title) : packInTitle;
   if (otherEdition(editionCheckTitle, name)) return 'Different special edition or reprint';
-  let editionTitle = norm(editionCheckTitle).replace(/\b(?:standard|regular|base) edition\b/g, '');
+  // Region checks have already run on the unmodified release label.
+  // "US Edition" describes the market, unless US ends the actual name.
+  let editionTitle = norm(editionCheckTitle);
+  if (!/\b(?:us|usa)$/.test(norm(floorVariantName(product)))) editionTitle = editionTitle.replace(/\b(?:us|usa) edition\b/g, '');
+  editionTitle = editionTitle.replace(/\b(?:standard|regular|base) edition\b/g, '');
   for (const platform of FLOOR_PLATFORMS.filter((re) => re.test(norm(product?.['console-name'])))) {
     editionTitle = editionTitle.replace(new RegExp(`(?:${platform.source})\\s+edition\\b`, 'g'), '');
   }
@@ -7534,8 +8188,15 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   if ((/\b(?:bundle|bundled|lot of|with bonus|with extras)\b|\s\+\s/i.test(floorBundleTitle(floorToyFamily(product) ? floorFigurePackagingTitle(bundleTitle) : bundleTitle, !floorToyFamily(product) && !floorIsHardware(product))))
     && !/\b(?:bundle|lot)\b|\s\+\s/i.test(name) && rhythmKind(name) !== 'bundle') return 'Bundle or extra items';
   const wantedPlatforms = FLOOR_PLATFORMS.filter((re) => re.test(norm(product?.['console-name'])));
-  const listedPlatforms = FLOOR_PLATFORMS.filter((re) => re.test(norm(title)));
-  if (wantedPlatforms.length && listedPlatforms.length && !wantedPlatforms.some((re) => re.test(norm(title)))
+  // A system name inside the game title (Mario Kart DS, Wii Sports)
+  // must not cancel an explicit different platform after that title.
+  let platformText = norm(title);
+  const catalogTitle = norm(floorVariantName(product));
+  if (wantedPlatforms.some(re => re.test(catalogTitle)) && !floorIsHardware(product)
+    && !/\b(?:compatible|works (?:on|with)|playable on|plays on)\b/.test(platformText))
+    platformText = (' ' + platformText + ' ').replace(' ' + catalogTitle + ' ', ' ').trim();
+  const listedPlatforms = FLOOR_PLATFORMS.filter((re) => re.test(platformText));
+  if (wantedPlatforms.length && listedPlatforms.length && !wantedPlatforms.some((re) => re.test(platformText))
     && !floorXboxReissuePlatformMatch({ title }, product)) return 'Different platform';
   const identity = floorTitleIdentityMismatch(packInTitle, product);
   return reviewedIdentity && FLOOR_AI_AMBIGUOUS.has(identity) ? null : identity;
@@ -7550,14 +8211,32 @@ const FLOOR_AMAZON_VERIFIED_EDITIONS = { B01823MODW: 'Greatest Hits' };
 // Retain this evidence when revalidating older saved responses lacking details.
 const FLOOR_AMAZON_VERIFIED_REGIONS = { B00554EV56: 'NTSC-J' };
 function floorAmazonRegionTitle(amazon) {
-  const details = (amazon.regionDetails || []).join(' ');
+  // Preserve catalog bullet boundaries even without terminal punctuation.
+  // A rating in its own field is evidence, not part of adjacent marketing copy.
+  const rawDetails = (amazon.regionDetails || []).join('\n');
+  const details = rawDetails.replace(FLOOR_NON_US_RELEASE, ' ');
   // Extract explicit release/format labels only, not plot locations, seller
   // geography, manufacturing country, or a game's supported language list.
-  const labels = details.match(/\bNTSC[- ]?(?:J|U(?:\/C)?)\b|\b(?:Japanese|Japan|European|PAL|UK|USA|US|Asian)\s+(?:format|version|edition|release|import)\b/gi) || [];
+  const labels = details.match(/\bNTSC[- ]?(?:J|U(?:\/C)?)\b|\b(?:Japanese|Japan|European|EU|PAL|UK|USA|US|Asian)\s+(?:format|version|edition|release|import|packaging)\b/gi) || [];
+  labels.push(...(details.match(FLOOR_PACKAGING_MARKET) || []));
+  // Explicit ratings in a catalog bullet identify the printed release.
+  for (const line of rawDetails.split(/[.!?;\n]+/)) {
+    const rating = line.trim().match(/^(?:(?:age )?rating:\s*|rated )?(PEGI|USK|CERO)(?:[ :\-]+(?:rated|rating|[0-9]{1,2}\+?|[ABCDZ]))?$/i);
+    if (rating) labels.push(/^cero$/i.test(rating[1]) ? 'NTSC-J' : rating[1]);
+    // Don't infer the market from where a seller ships, the factory,
+    // spoken languages or the consoles a region-free game can run on.
+    const region = line.trim().match(/^(?:(?:game |video game )?region(?: code)?\s*:\s*|version\s*:\s*|imported from\s+)(Japan|JP|JPN|Europe|EU|UK|PAL|Asia|USA|US|North America)$|^(PAL)$/i);
+    if (region) {
+      const code = region[1] || region[2];
+      labels.push(/^(?:japan|jp|jpn)$/i.test(code) ? 'NTSC-J'
+        : /^(?:usa?|north america)$/i.test(code) ? 'NTSC-U' : /^asia$/i.test(code) ? 'Asia' : 'PAL');
+    }
+  }
+  if (details !== rawDetails) labels.push('import');
   const verified = FLOOR_AMAZON_VERIFIED_REGIONS[amazon.asin];
   if (verified) labels.push(verified);
   return [amazon.title, ...labels.map(label => /^(?:Japanese|Japan)\s/i.test(label) ? 'NTSC-J'
-    : /^(?:US|USA)\s/i.test(label) ? 'NTSC-U' : label)].join(' ');
+    : /^(?:US|USA)\s/i.test(label) ? 'NTSC-U' : /^(?:EU|UK)\s/i.test(label) ? 'PAL' : label)].join(' ');
 }
 // A retailer's paper insert can be the only difference on the regular game.
 // Require affirmative catalog evidence. Never relax eBay or a named edition.
@@ -7573,14 +8252,83 @@ function floorAmazonPrintBonus(amazon, product) {
       && /\b(?:amazon(?: com)? exclusive(?: edition)?(?: bonus)?(?: includes?| comes with)?|includes? (?:an? )?(?:amazon )?exclusive) (?:an? )?(?:(?:2|two|double) sided |mini |bonus |fold out )*(?:poster|art card|postcard)\b/.test(line);
   });
 }
+// Catalog bullets describe the product, not an individual seller's copy.
+// Only act on concrete format statements. A physical Game-Key Card, bonus
+// download or mention of another console in the game description is normal.
+// Amazon product descriptions often give the contents as short clauses.
+// Keep the qualifier with the noun. "No game disc" and "no game disc
+// scratches" have different meanings, as do "disc only" and "DLC only".
+function floorAmazonContentsMismatch(text, condition, product) {
+  const missing = 'Amazon description identifies packaging without a game';
+  const incomplete = 'Amazon description identifies an incomplete copy';
+  const clauses = text.split(/[,|]|\s+[-\u2013\u2014]\s+/);
+  for (const clause of clauses) {
+    const line = norm(clause).replace(/^(?:(?:this|the) (?:listing|item|product|copy|game) is (?:for )?|you (?:will )?receive |for )(?:an? |the )?/,'');
+    if (/^(?:no|without) (?:the |a )?(?:physical )?(?:game(?: card| dis[ck]| cartridge)?|dis[ck]|cartridge|umd)(?: (?:is )?included)?$/.test(line)
+      || /^(?:the )?(?:game(?: card| dis[ck]| cartridge)?|dis[ck]|cartridge|umd) (?:is )?not included(?: (?:with|in) (?:this|the) (?:listing|item|sale|box|case|purchase))?$/.test(line)
+      || /^(?:(?:this|the) (?:listing|game|item|product|copy) )?(?:does not|doesn t|doesnt) (?:include|come with) (?:a |the )?(?:physical )?(?:game(?: card| dis[ck]| cartridge)?|dis[ck]|cartridge|umd)$/.test(line)
+      || /^(?:(?:empty|replacement|game|original) )?(?:(?:case|box)(?: (?:and )?(?:instruction )?manual)?|(?:instruction )?manual|cover art) only(?: no game)?$/.test(line))
+      return missing;
+    if (/^(?:empty|replacement) (?:case|box)(?: for |$)/.test(line)) {
+      if (clauses.length === 1 || !/\b(?:includes? (?:the )?(?:game|dis[ck]|cartridge)|(?:game|dis[ck]|cartridge) included)\b/i.test(text))
+        return missing;
+      if (condition !== 'loose') return incomplete;
+    }
+    if (/^(?:digital (?:copy|download) only|download only|digital only|(?:download |digital |dlc )?code only|code in (?:a |the )?box|download card only)$/.test(line)
+      && (clauses.length === 1 || !/\b(?:dlc|bonus|add[ -]?on|extra content|preorder)\b/i.test(text)))
+      return 'Amazon description identifies a digital voucher';
+    if (condition === 'loose') continue;
+    if (/^(?:(?:includes?|comes with) (?:the )?)?(?:game )?(?:dis[ck](?: ?s)?|cd|umd|cart(?:ridge)?|(?:key )?card) only(?: (?:no|without|in|comes in) .+)?$/.test(line)
+      || /^game only$/.test(line) && !FLOOR_GAME_ONLY_LABEL.test(product['product-name'] || '')
+      || /^only (?:the )?(?:game(?: card| dis[ck]| cartridge)?|dis[ck]|cartridge|cart|umd) (?:is )?included$/.test(line)
+      || /^(?:no|without) (?:the )?(?:original )?(?:case|box|packaging)(?: (?:or |and )?manual)?(?: included)?$/.test(line)
+      || /^(?:the |this )?(?:game|copy) (?:is missing|comes without) (?:the |its )?(?:original (?:case|box)|manual and (?:the |its )?(?:original )?(?:case|box))\b/.test(line)
+      || /^(?:(?:(?:this|the) )?(?:game|copy|product|item) )?(?:will )?(?:comes?|ships?|arrives?|packaged|sent|shipped) (?:with|in) (?:a )?(?:generic|replacement|non original) (?:jewel )?(?:case|box|sleeve)$/.test(line)
+      || /^(?:includes? |contains? )?(?:the )?(?:original )?(?:game|disc|disk|cartridge)(?: and manual)? in (?:a )?(?:generic|replacement|non original) (?:jewel )?(?:case|box|sleeve)$/.test(line))
+      return incomplete;
+  }
+  return null;
+}
+function floorAmazonDescriptionMismatch(amazon, product, condition) {
+  for (const detail of amazon.regionDetails || []) {
+    for (const sentence of String(detail).split(/[.!?;\n]+/)) {
+      const text = sentence.trim();
+      if (!text || /\b(?:if|unless|may|might|sometimes|depending)\b/i.test(text)) continue;
+      const contents = floorAmazonContentsMismatch(text, condition, product);
+      if (contents) return contents;
+      const label = text.match(/^(?:platform(?: for display)?|system)\s*:\s*(.+)$/i)?.[1];
+      if (label && FLOOR_PLATFORMS.some(re => re.test(norm(label)))
+        && !floorAmazonPlatformConfirmed({ platforms:[label] }, product)) return 'Different Amazon description platform';
+      const line = norm(text).replace(/^(?:this (?:listing|item|product) is (?:for )?|you (?:will )?receive |for )(?:an? |the )?/, '');
+      if (/^(?:(?:includes?|comes with) (?:the )?)?(?:sound ?track|audio|music|bonus|demo|sampler|ost)(?: cd| dis[ck])? only$/.test(line) && floorAudioOnly(line) && !/\b(?:demo|sampler|sound[ -]?track|audio cd|bonus disc|OST)\b/i.test(product['product-name']))
+        return 'Amazon description identifies bonus or audio media only';
+      if (/^(?:promo(?:tional)?|press|review|preview|demo|sample|kiosk demo|for display only|not for sale)\b/.test(line)
+        && floorNonRetailCopy(line) && floorNonRetailCopy(line) !== floorNonRetailCopy(product['product-name']))
+        return 'Amazon description identifies a non-retail edition';
+    }
+  }
+  return null;
+}
 function floorAmazonMismatch(cur, catalogPreview = false) {
   if (!cur.amazon?.found) return null;
-  if (cur.amazon.amazonIdentity?.decision === 'mismatch') return cur.amazon.amazonIdentity.evidence || 'Different Amazon release';
-  if (cur.condition !== 'loose' && !floorIsHardware(cur.product) && !floorToyFamily(cur.product)) {
-    const statements = (cur.amazon.regionDetails || []).flatMap(detail => String(detail).split(/[.!?\n]+/));
-    if (statements.some(text => !/\b(?:if|unless|may|might|sometimes|depending)\b/i.test(text)
-      && /^(?:(?:for |includes? |comes with |you (?:will )?receive )(?:the )?)?(?:game )?(?:disc(?:s|\(s\))?|disk|umd|cart(?:ridge)?) only\s*$|^(?:the |this )?(?:game|copy) (?:is missing|comes without) (?:the |its )?(?:original (?:case|box)|manual and (?:the |its )?(?:original )?(?:case|box))\b/i.test(text.trim())))
-      return 'Amazon description identifies an incomplete copy';
+  const identity = cur.amazon.amazonIdentity;
+  if (identity?.decision === 'mismatch') return identity.evidence || 'Different Amazon release';
+  // A partially retained review is not a fresh match. Recheck the actual
+  // cover platform independently of a possibly conflicting catalog field.
+  if (identity && identity.decision !== 'match') return 'Amazon game or edition unconfirmed';
+  if (identity?.coverPlatform && !floorAmazonPlatformConfirmed({ platforms:[identity.coverPlatform] }, cur.product))
+    return 'Different or unconfirmed Amazon cover platform';
+  if (!floorIsHardware(cur.product) && !floorToyFamily(cur.product)) {
+    const grade = cur.amazon.newReference && !catalogPreview ? 'new' : cur.condition;
+    const title = floorMediaLabel(cur.amazon.title, cur.product);
+    // A stock image or a high seller grade cannot turn a disc-only
+    // product into a boxed reference. Game-only can exclude a peripheral.
+    if (grade !== 'loose' && (floorExplicitLooseMedia(title,cur.product)
+      || /\b(?:dis[ck]s?|cart|cartridge|umd)[\s-]+only\b/i.test(title)))
+      return 'Amazon title identifies an incomplete copy';
+    const issue = floorGameMediaMismatch(title, cur.product)
+      || floorAmazonDescriptionMismatch(cur.amazon, cur.product, grade);
+    if (issue) return issue;
   }
   const reviewed = floorAiMismatch(cur, cur.amazon, false, true);
   if (reviewed) return reviewed;
@@ -7622,7 +8370,16 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
   }
   const mismatch = floorListingMismatch(matchingTitle, cur.product, `${regionEvidence} ${floorAmazonRegionTitle(cur.amazon)}`);
   if (mismatch) return mismatch;
-  if (cur.amazon.platforms?.length && !floorAmazonPlatformConfirmed({ ...cur.amazon, title:'' }, cur.product)) return 'Different or unconfirmed Amazon catalog platform';
+  if (cur.amazon.platforms?.length && !floorAmazonPlatformConfirmed({ ...cur.amazon, title:'' }, cur.product)) {
+    // Treat an explicit "No Operating System" like a missing field only
+    // when the identity check quotes the whole title with one clear system.
+    // Never let this fallback replace a conflicting named platform or image.
+    const proof = identity?.source === 'title' && identity.evidence;
+    const label = norm(proof).replace(/\bplaystation([1-5])\b/g, 'playstation $1');
+    if (!floorAmazonNeutralPlatform(cur.amazon) || !proof || norm(proof) !== norm(cur.amazon.title)
+      || FLOOR_PLATFORMS.filter(re => re.test(label)).length !== 1
+      || !floorAmazonPlatformConfirmed({ title:proof }, cur.product)) return 'Different or unconfirmed Amazon catalog platform';
+  }
   const rhythm = rhythmKind(cur.product?.['product-name']);
   // Amazon Used does not distinguish loose from CIB, so do not claim a manual/box is verified.
   if (!floorIsHardware(cur.product) && (floorOdd({ title: cur.amazon.title }, !cur.amazon.newLikeNewFallback && (cur.condition === 'new' || cur.amazon.newReference) ? 'new' : 'loose', rhythm, cur.product, false)
@@ -8203,7 +8960,15 @@ function floorShelfSettled(cur, b) {
   return true;
 }
 
+// A verified offer may coexist with an unreachable listing on another
+// ASIN or comparison. Keep the verified evidence and surface the gap.
+function floorAmazonIdentityUnavailable(value) {
+  return !!(value && (value.identityUnavailable || floorAmazonIdentityUnavailable(value.standard)
+    || floorAmazonIdentityUnavailable(value.cibComparison)));
+}
 function floorAiBasis(cur, b) {
+  if (floorAmazonIdentityUnavailable(cur.amazon) && !floorQuickPricing(cur)) b = { ...b, marketIncomplete: true,
+    checks: [...b.checks, 'Amazon could not verify every listing. Only verified matches were considered.'] };
   if (cur.marketWindow?.expired && !floorQuickPricing(cur)) b = { ...b, marketIncomplete: true,
     checks: [...b.checks, 'Marketplace checks timed out. Only available evidence was used. Retry unfinished checks for a longer search.'] };
   if (!floorAiGame(cur)) {
@@ -8287,7 +9052,7 @@ function floorStandardHtml(b) {
     <p class="muted small-print">${pcLink(p.id, p['product-name'])} · ${esc(GAME_CONDITIONS[cur.condition])} · ${esc(FROM_LABELS[ref.from] || ref.from)}.
     Specific premiums and deductions apply afterward.</p>
     ${unverified ? '<p class="muted small-print">This standard-game sale is not verified. The price may change after checking its original eBay listing; a Sold search result alone is not confirmation.</p>' : ''}
-    ${cur.amazon ? `<div class="eyebrow">Standard-game Amazon</div>${floorAmazonReferencesHtml(cur, ref)}${cur.amazon.incomplete || cur.amazon.error ? '<button type="button" class="link" data-floor-act="amazon">Retry Amazon</button>' : ''}` : ''}
+    ${cur.amazon ? `<div class="eyebrow">Standard-game Amazon</div>${floorAmazonReferencesHtml(cur, ref)}${cur.amazon.incomplete || cur.amazon.error || cur.amazon.identityUnavailable ? '<button type="button" class="link" data-floor-act="amazon">Retry Amazon</button>' : ''}` : ''}
     ${cur.gamestopUrl ? `<p class="muted small-print"><a href="${esc(cur.gamestopUrl)}" target="_blank" rel="noopener noreferrer">Standard-game GameStop ${money(floorGs(p))} · ${floorGameStopStock(cur)} ↗</a></p>` : ''}
     ${floorSaleTable(rows, ref, false)}
     ${rejected.length ? `<details><summary>Standard-game sales not verified / excluded (${rejected.length})</summary>${floorSaleTable(rejected, ref, false)}</details>` : ''}
@@ -8462,7 +9227,7 @@ function renderFloorPricer() {
   const reviewNotes = [...new Set(b.checks)];
   const excluded = quick ? 0 : sales.filter((s) => s.mismatch && !s.unrelatedSuggestion).length + (cur.amazon?.rejected?.length || 0);
   const outliers = sales.filter((s) => s.outlier).length;
-  const incomplete = !quick && !!(cur.marketWindow?.expired || cur.fullError || cur.salesError || cur.amazon?.error || cur.amazon?.incomplete || cur.amazon?.standard?.error || cur.amazon?.standard?.incomplete);
+  const incomplete = !quick && !!(cur.marketWindow?.expired || floorAmazonIdentityUnavailable(cur.amazon) || cur.fullError || cur.salesError || cur.amazon?.error || cur.amazon?.incomplete || cur.amazon?.standard?.error || cur.amazon?.standard?.incomplete);
   el.innerHTML = `
     <div class="floor-pinned-header">
     <div class="floor-price-actions" role="group" aria-label="Game, condition, and price">
@@ -8609,7 +9374,7 @@ function floorAmazonReferencesHtml(cur, b, compact = false, standardFallback = f
     const failure = a?.error || a?.referenceErrors?.[kind];
     const status = a?.loading ? 'Checking…' : failure ? `Unavailable: ${failure}`
       : a?.incomplete ? `Search incomplete${a.searchError ? ': ' + a.searchError : ''}` : price > 0 ? selected ? b.from === 'amazon' ? 'Sets baseline' : 'Selected Amazon reference' : 'Reference only'
-      : !a ? 'Not checked' : 'No matching offers';
+      : !a ? 'Not checked' : a.identityUnavailable ? 'Identity check unavailable' : 'No matching offers';
     const statusLabel = renewedReferenceOnly ? 'Reference only · above 2× PriceCharting + $2' : kind === 'new' && price > 0 && !a?.incomplete && floorAmazonNewOnlyReference(cur) ? 'Reference only · no eligible Used offer' : price > 0 && conditionFallback ? `${status} · ${conditionFallback}` : status;
     const url = ref?.url || floorLinks(cur.product, kind === 'new' ? 'new' : 'cib').amazon;
     const link = `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(statusLabel)} · ${ref?.url ? 'Open matching listing' : 'Search Amazon'}">${compact ? standardFallback ? 'Standard Amazon ' : 'Amazon ' : ''}${label} ${compact ? `<strong class="amazon-market-price">${a?.loading ? 'Checking…' : money(price)}</strong>${selected ? ' · selected' : a?.incomplete ? ' · partial' : a?.error || a?.referenceErrors?.[kind] ? ' · unavailable' : ''}${price > 0 && conditionFallback ? ' · fallback' : ''}` : ''} ↗</a>`;
@@ -8626,8 +9391,14 @@ function floorAmazonHtml(cur, b) {
   if (!a) return `<button type="button" class="link floor-amz-check" data-floor-act="amazon">Check Amazon ${amazonCond(cur.condition) === 'new' ? 'new' : 'used'} offers</button>`;
   if (a.loading) return `<div class="eyebrow floor-amz-head">${label}</div><p class="muted"><span class="spinner"></span>${a.retrying ? 'Retrying unfinished Amazon checks once…' : 'Checking Amazon…'}</p>`;
   if (a.error) return `<div class="eyebrow floor-amz-head">${label}</div>${floorAmazonReferencesHtml(cur, b)}<p class="muted">${a.retryAttempted ? 'Still unavailable after one automatic retry. ' : ''}${esc(a.error)}</p><button type="button" class="link" data-floor-act="amazon">Retry Amazon</button>`;
-  const matchNote = (a.matchNotes || []).length ? `<details class="floor-details floor-amazon-details"><summary>Amazon match details</summary><p class="muted small-print">${esc(a.matchNotes.join('. '))}.</p></details>` : '';
+  const identityNote = (!a.found || !a.incomplete) && floorAmazonIdentityUnavailable(a)
+    ? '<p class="small-print muted">' + (!a.found && a.identityUnavailable
+      ? 'Amazon listings found, but identity verification was unavailable. No unverified offer was used.'
+      : 'Some Amazon listing checks were unavailable. Only verified matches were considered.')
+      + ' <button type="button" class="link" data-floor-act="amazon">Retry Amazon</button></p>' : '';
+  const matchNote = identityNote + ((a.matchNotes || []).length ? `<details class="floor-details floor-amazon-details"><summary>Amazon match details</summary><p class="muted small-print">${esc(a.matchNotes.join('. '))}.</p></details>` : '');
   if (!a.found) {
+    if (a.identityUnavailable) return `<div class="eyebrow floor-amz-head">${label}</div>${floorAmazonReferencesHtml(cur, b)}${matchNote}`;
     const edition = floorStandardGame(cur.product) || NINTENDO_SELECTS_EDITION.test(norm(cur.product['product-name']));
     return `<div class="eyebrow floor-amz-head">${label}</div>${floorAmazonReferencesHtml(cur, b)}<p class="muted">No verified Amazon match${edition ? ' for this edition' : ''}. Check the title, platform and edition before using another listing.</p>${matchNote}`;
   }

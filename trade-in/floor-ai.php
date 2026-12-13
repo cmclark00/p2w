@@ -178,7 +178,16 @@ function floor_ai_same_cover_title(string $cover, string $wanted, string $catalo
 
 function floor_ai_cover_platform(string $text): string {
   $name = floor_ai_cover_words($text);
-  if (in_array($name, ['nintendo wii','nintendo wii u'], true)) return substr($name, 9);
+  // Normalize only whole banner aliases. Keep Switch/2, DS/3DS and Wii/U distinct.
+  if (preg_match('/^(?:nintendo ?)?switch ?(2)?$/', $name, $m)) return isset($m[1]) ? 'switch 2' : 'switch';
+  if (preg_match('/^(?:nintendo ?|n)?(3?ds)$/', $name, $m)) return $m[1];
+  if (in_array($name, ['gamecube','game cube','nintendo gamecube','nintendo game cube','ngc','gcn'], true)) return 'gamecube';
+  if (in_array($name, ['psp','playstation portable'], true)) return 'psp';
+  if (in_array($name, ['vita','ps vita','playstation vita'], true)) return 'vita';
+  if (in_array($name, ['wiiu','nintendo wiiu','nintendo wii u'], true)) return 'wii u';
+  if ($name === 'nintendo wii') return 'wii';
+  if (in_array($name, ['xboxone','xbone','xb1'], true)) return 'xbox one';
+  if (in_array($name, ['xbox360','xb360','x360'], true)) return 'xbox 360';
   if (in_array($name, ['playstation','psx'], true)) return 'playstation 1';
   return preg_replace('/^(?:ps|playstation)\s*([1-5])$/', 'playstation $1', $name);
 }
@@ -194,7 +203,8 @@ function floor_ai_amazon_decision(array $row, array $fields, array $photos, arra
 
   $game = trim((string)($row['coverGame'] ?? ''));
   $platform = trim((string)($row['coverPlatform'] ?? ''));
-  if ($photos && $game !== '' && $platform !== '' && strlen($game) <= 400 && strlen($platform) <= 120) {
+  if ($photos && ($game !== '' || $platform !== '')) {
+    if (strlen($game) > 400 || strlen($platform) > 120) return $unclear;
     $cover = floor_ai_cover_words($game);
     $wantedGame = $target['game'];
     // The box shape can establish the catalog suffix even when "Long Box"
@@ -204,7 +214,8 @@ function floor_ai_amazon_decision(array $row, array $fields, array $photos, arra
     $wanted = floor_ai_cover_words($wantedGame);
     $sameTitle = floor_ai_same_cover_title($game, $wantedGame, $fields['title']);
     $samePlatform = floor_ai_cover_platform($platform) === floor_ai_cover_platform($target['platform']);
-    $evidence = "Cover reads “{$game}” and “{$platform}”.";
+    $evidence = $game === '' ? "Cover platform: {$platform}." : ($platform === '' ? "Cover title: {$game}."
+      : "Cover reads “{$game}” and “{$platform}”.");
     // A changed number in the same title is consequential even if the catalog
     // title matches. Likewise, a clear PS generation cannot be interchangeable.
     $differentNumber = $cover !== $wanted && preg_match('/\d/', $cover)
@@ -212,9 +223,11 @@ function floor_ai_amazon_decision(array $row, array $fields, array $photos, arra
     $differentPlayStation = !$samePlatform && preg_match('/^playstation [1-5]$/', floor_ai_cover_platform($platform))
       && preg_match('/^playstation [1-5]$/', floor_ai_cover_platform($target['platform']));
     if ($differentNumber || $differentPlayStation) return ['decision'=>'mismatch','source'=>'image','evidence'=>$evidence];
-    if (($row['releaseContext'] ?? '') === 'consistent' && $cover !== '' && $sameTitle && $samePlatform)
+    // A readable conflict remains evidence even when the other part of
+    // the box is cropped. A partial match alone cannot verify a cover.
+    if (($platform !== '' && !$samePlatform) || ($game !== '' && !$sameTitle)) return $unclear;
+    if (($row['releaseContext'] ?? '') === 'consistent' && $cover !== '' && $sameTitle && $samePlatform && $platform !== '')
       return ['decision'=>'match','source'=>'image','evidence'=>$evidence,'coverPlatform'=>$platform];
-    if (!$samePlatform || !$sameTitle) return $unclear;
   }
   if (($row['releaseContext'] ?? '') === 'consistent' && $row['decision'] === 'match' && $supported
       && in_array($source, ['title','description'], true)) return ['decision'=>'match','source'=>$source,'evidence'=>$proof];
@@ -257,7 +270,7 @@ function floor_ai_amazon(array $raw, string $key): void {
     $format['required'][] = 'ps1Case';
     $request['instructions'] .= ' For PS1 identify the photographed retail packaging separately from the title. A visibly tall original PlayStation retail case with its full outline is long_box, including tall plastic jewel longboxes. The ordinary nearly square CD jewel case is jewel_case. A cropped artwork scan, loose disc, indeterminate perspective, unrelated image or conflicting pictured case formats is unclear. Use the physical case edges, not the image dimensions or the presence of PlayStation lettering. A matching game name or barcode cannot override a different case format.';
   }
-  floor_ai_cached(hash('sha256', 'amazon-identity-v3|' . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
+  floor_ai_cached(hash('sha256', 'amazon-identity-v4|' . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
     $response = floor_ai_request($request, $key);
     if (($response['status'] ?? '') === 'completed') foreach ($response['output'] ?? [] as $message) {
       foreach ($message['content'] ?? [] as $part) {

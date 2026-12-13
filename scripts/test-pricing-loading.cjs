@@ -57,6 +57,84 @@ function engine(request) {
     assert.equal(market.run('floorSales(comparison)[0].verification.state'),'sold');
     console.log('PASS market deadline, stale responses, verified fallback, premiums and manual retry');
   }
+  // Independent New/CIB/edition reads can finish on different sides of
+  // the staff deadline. Exercise the actual loader with controlled responses.
+  for (const [name,system] of [['Metal Gear Solid 4 Guns of the Patriots','Playstation 3'],
+      ['Pikmin 1 + 2','Nintendo Switch'],['Sonic Rush','Nintendo DS']]) {
+    for (const pending of ['own','cib','standard','standardCib']) {
+      const e=engine(()=>{throw Error('No network expected');});
+      const gate=deferred(), calls=[];
+      const selected={id:'81','product-name':name+' [Limited Edition]','console-name':system,'cib-price':3300,'new-price':6000};
+      e.ctx.selected=selected;
+      const completed={};
+      e.ctx.AmazonRead=async(item,grade)=>{
+        const base=item.id!==selected.id;
+        const part=grade==='new'?(base?'standard':'own'):(base?'standardCib':'cib');
+        calls.push(part);
+        const price={own:6000,cib:3500,standard:4900,standardCib:2500}[part];
+        const value=completed[part]={found:true,title:item['product-name'],platforms:[system],
+          offers:[{price,sub:grade==='new'?'new':'very_good'}],offerCondition:grade==='new'?'new':'used'};
+        if(part===pending) await gate.promise;
+        return value;
+      };
+      e.run('amazonSet=true;renderFloorPricer=()=>{};fetchFloorAmazonSingle=AmazonRead;floorCur={product:selected,condition:"new",typed:null,sales:{}}');
+      const loading=e.run('loadFloorAmazon()');
+      await tick();
+      assert.equal(calls.length,4);
+      assert.equal(e.run('floorCur.amazon.loading'),true);
+      assert.equal(e.run('floorAmazonLowest(floorCur)'),null,'Never expose a partially assembled result before expiry');
+      assert.equal(e.run('expireFloorMarket(floorCur,floorCur.marketWindow)'),true);
+      const saved=e.run('floorCur.amazon');
+      assert.equal(saved.timedOut,true);
+      assert.equal(e.run('floorAmazonLowest(floorCur)'),pending==='own'?null:6000,name+' '+pending);
+      assert.equal(e.run('floorAmazonLowest(floorCibCur(floorCur))'),pending==='cib'?null:3500,name+' '+pending);
+      assert.equal(saved.standard.offers?.[0].price,pending==='standard'?undefined:4900);
+      assert.equal(saved.cibComparison.standard.offers?.[0].price,pending==='standardCib'?undefined:2500);
+      const snapshot=JSON.stringify(saved);
+      gate.resolve(); await loading;
+      assert.equal(JSON.stringify(e.run('floorCur.amazon')),snapshot,'Late comparisons cannot change the card');
+      assert.equal(completed.own.cibComparison,undefined,'Never write comparison state into a cached response');
+    }
+  }
+  for (const problem of [{error:'Unavailable'},{incomplete:true},{identityUnavailable:true}]) {
+    const e=engine(()=>{throw Error('No network expected');});
+    e.ctx.unsafe={...problem,found:true,offers:[{price:9900,sub:'new'}]};
+    e.run('amazonSet=true;renderFloorPricer=()=>{};floorCur={product,condition:"new",typed:null,sales:{}};fetchFloorAmazonSingle=async(_,grade)=>grade==="new"?unsafe:{found:false}');
+    const gate=deferred();
+    e.ctx.waitForRetry=()=>gate.promise;
+    e.run('fetchFloorAmazonRetry=((original)=>(p,c,opts)=>original(p,c,{...opts,pause:waitForRetry}))(fetchFloorAmazonRetry)');
+    const loading=e.run('loadFloorAmazon()');
+    await tick();
+    assert.equal(e.run('floorCur.amazon.retrying'),true);
+    assert.equal(e.run('expireFloorMarket(floorCur,floorCur.marketWindow)'),true);
+    assert.equal(e.run('floorCur.amazon.offers'),undefined,'Do not retain an unfinished search as a completed comparison');
+    assert.equal(e.run('floorCur.amazon.cibComparison.found'),false);
+    gate.resolve();await loading;
+    assert.equal(e.run('floorCur.amazon.timedOut'),true);
+  }
+  for(const [game,platform] of [['Folklore','Playstation 3'],['Eternal Sonata','Xbox 360']]) {
+    const e=engine(()=>{throw Error('No network');});
+    const gate=deferred();
+    e.ctx.waitForRetry=()=>gate.promise;
+    e.ctx.p={...product,'product-name':game,'console-name':platform};
+    e.ctx.partial={found:true,asin:'B000000008',url:'https://www.amazon.com/dp/B000000008',title:game,platforms:[platform],
+      offerCondition:'used',offers:[{price:4200,sub:'very_good'}],amazonIdentity:{decision:'match',source:'image',coverPlatform:platform},identityUnavailable:true};
+    e.run('amazonSet=true;floorAiSet=true;renderFloorPricer=()=>{};floorCur={product:p,condition:"cib",typed:null,sales:{}};fetchFloorAmazonSingle=async()=>partial');
+    e.run('fetchFloorAmazonRetry=((original)=>(p,c,opts)=>original(p,c,{...opts,pause:waitForRetry}))(fetchFloorAmazonRetry)');
+    const flight=e.run('loadFloorAmazon()');
+    await tick();
+    assert.equal(e.run('floorCur.amazon.retrying'),true);
+    assert.ok(e.run('expireFloorMarket(floorCur,floorCur.marketWindow)'));
+    assert.equal(e.run('floorAmazonLowest(floorCur)'),null);
+    assert.equal(e.run('floorAmazonLowest(floorCur,true)'),4200);
+    const html=e.run('floorAmazonHtml(floorCur,{})');
+    assert.match(html,/reference only/);
+    assert.doesNotMatch(html,/lowest matching offer used/);
+    assert.equal(e.ctx.partial.incomplete,undefined,'Do not mutate an earlier response');
+    gate.resolve();await flight;
+    assert.equal(e.run('floorCur.amazon.timedOut'),true);
+  }
+  console.log('PASS Amazon condition and edition results remain separate at expiry');
   for (const [game, platform, unit] of [['Star Ocean First Departure','PSP','UMD'],['Mario Kart DS','Nintendo DS','Cartridge']]) {
     const evidence = deferred(), lookedUp = [];
     const loose = engine((route, params) => {

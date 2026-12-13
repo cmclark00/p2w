@@ -164,6 +164,31 @@ try {
     $decision = floor_ai_amazon_decision($row, ['title'=>$catalog], $amazonPhotos, ['game'=>$wanted,'platform'=>'Wii']);
     if ($decision['decision'] !== $expected) throw new RuntimeException("Cover title comparison failed for $wanted / $read / $banner");
   }
+  foreach ([
+    ['Wii U','Nintendo WiiU','Kirby Air Riders','match','image'],
+    ['Wii','WiiU','Kirby Air Riders','unclear','none'],
+    ['Xbox One','XboxOne','Kirby Air Riders','match','image'],
+    ['Xbox 360','X360','Kirby Air Riders','match','image'],
+    ['Xbox','XB360','Kirby Air Riders','unclear','none'],
+    ['Xbox 360','XB1','Kirby Air Riders','unclear','none'],
+    ['Nintendo Switch 2','Switch2','Kirby Air Riders','match','image'],
+    ['Nintendo Switch 2','Nintendo Switch','','unclear','none'],
+    ['Nintendo Switch','Switch 2','','unclear','none'],
+    ['Nintendo 3DS','3DS','Kirby Air Riders','match','image'],
+    ['Nintendo 3DS','DS','','unclear','none'],
+    ['Playstation 5','PS4','','mismatch','image'],
+    ['Playstation 5','','Kirby Air Riders 2','unclear','none'],
+    ['Nintendo Switch 2','Switch2','','match','title'],
+    ['Nintendo Switch 2','','Kirby Air Riders','match','title']
+  ] as [$wanted, $banner, $title, $expected, $source]) {
+    $row = array_replace($cover, ['coverGame'=>$title,'coverPlatform'=>$banner,'source'=>'title','evidence'=>'Kirby Air Riders']);
+    $decision = floor_ai_amazon_decision($row, ['title'=>'Kirby Air Riders'], $amazonPhotos, ['game'=>'Kirby Air Riders','platform'=>$wanted]);
+    if ($decision['decision'] !== $expected || $decision['source'] !== $source)
+      throw new RuntimeException("Partial Amazon cover check failed for $wanted / $banner / $title");
+  }
+  $row = array_replace($cover, ['coverGame'=>'Madden NFL 26','coverPlatform'=>'','source'=>'title','evidence'=>'Madden NFL 27']);
+  if (floor_ai_amazon_decision($row, ['title'=>'Madden NFL 27'], $amazonPhotos, $catalogInput)['decision'] !== 'mismatch')
+    throw new RuntimeException('Wrong numbered game cannot pass on text when the platform is unreadable');
   $ps1 = ['game'=>'WWF Wrestlemania The Arcade Game','platform'=>'Playstation','asin'=>'B000000901'];
   $answer = array_merge($cover, ['ps1Case'=>'long_box','coverGame'=>$ps1['game'],'coverPlatform'=>'PlayStation']);
   $boxed = review_fixture($ps1, 200, 'floor_ai_amazon');

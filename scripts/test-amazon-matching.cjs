@@ -23,6 +23,412 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Independent Amazon searches and checked images survive a different failed lookup without pricing partial results', async()=>{
+    for(const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Eternal Sonata','Xbox 360'],
+      ['Freedom Wars','Playstation Vita'],['Folklore','Playstation 3']]) {
+      const p={...product,id:'13','product-name':name,'console-name':system,'cib-price':4600};
+      const right=candidate('B000000003',name,[system]), wrong=candidate('B000000004',name,[system]);
+      for(const scenario of ['barcode','recovered','identity','newdata']){
+        const reads=new Map(), completed={};
+        let barcode=0;
+        const e=engine(async(route,x)=>{
+          const key=JSON.stringify([route,x]);
+          reads.set(key,(reads.get(key)||0)+1);
+          if(route==='amazon/catalog'){
+            if(x.upc){
+              barcode++;
+              if(scenario==='barcode' || scenario==='recovered' && barcode===1) throw Error('Catalog offline');
+            }
+            return {candidates:x.q?.includes('renewed')?[]:[right,wrong]};
+          }
+          if(route==='floor/ai-amazon'){
+            if(x.asin===wrong.asin && scenario==='identity') throw Error('Timeout');
+            return {decision:x.asin===wrong.asin?'mismatch':'match',source:'image',coverPlatform:system};
+          }
+          if(scenario==='newdata' && x.cond==='new')throw Error('New offer error');
+          return offer(x.asin===wrong.asin?wrong:right,x.asin===wrong.asin?1100:4200);
+        });
+        e.ctx.p=p;
+        e.ctx.condition=scenario==='newdata'?'new':'cib';
+        e.ctx.done=(part,r)=>completed[part]=r;
+        e.run('floorAiSet=true;amazonSet=true');
+        const r=e.ctx.answer=await e.run('fetchFloorAmazonRetry(p,condition,{request,pause:async()=>{},onComplete:done})');
+        const ref=e.ctx.ref=completed[scenario==='newdata'?'cib':'own'];
+        assert.equal(ref.asin,right.asin,name+' '+scenario);
+        assert.equal(ref.amazonIdentity.decision,'match');
+        assert.equal(!!ref.incomplete,scenario!=='recovered');
+        assert.equal(e.run('floorAmazonLowest({product:p,condition:"cib",amazon:ref})'),scenario==='recovered'?4200:null);
+        assert.equal(e.run('floorAmazonLowest({product:p,condition:"cib",amazon:ref},true)'),4200);
+        assert.equal(barcode,['recovered','barcode'].includes(scenario)?2:1);
+        if (scenario==='newdata') {
+          assert.equal(r.error,'New offer error');
+          assert.equal(r.cibComparison.asin,right.asin);
+          assert.equal(r.cibComparison.incomplete,true);
+        } else {
+          assert.equal(r.asin,right.asin);
+          assert.equal(e.run('floorAmazonLowest({product:p,condition,amazon:answer})'),scenario==='barcode'?null:4200);
+        }
+        for(const [key,n] of reads) {
+          const [route,params]=JSON.parse(key);
+          if(route==='floor/ai-amazon')assert.equal(n,scenario==='identity'&&params.asin===wrong.asin?2:1);
+          if(route==='amazon/offers')assert.equal(n,scenario==='newdata'&&params.cond==='new'?2:1);
+          if(route==='amazon/catalog'&&params.q)assert.equal(n,1);
+        }
+      }
+    }
+  });
+  await test('Multiple catalog fields cannot hide a contradictory regional rating or create a false import', async () => {
+    for(const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Mario Party 9','Wii'],['Ys Seven','PSP'],['Grandia II','Sega Dreamcast']]) {
+      const p={'product-name':name,'console-name':system,upc:'123456789012'};
+      const e=engine(async()=>{throw Error('No network');});
+      e.ctx.p=p;
+      const check=(details,suffix='')=>{
+        e.ctx.entry={...candidate('B000000250',name+' - '+system+suffix,[system]),barcodes:[p.upc],
+          regionDetails:details,amazonIdentity:{decision:'match',source:'image',coverPlatform:system}};
+        return e.run("floorAmazonCandidateMismatch(entry,p,'cib',true)");
+      };
+      for(const key of ['CERO A','Rating: CERO B','Age rating: USK 16','PEGI 7+','Region: Japan','EU Version','Japanese packaging','PAL','Imported from Japan'])
+        assert.ok(check(['A classic adventure',key,'1 player']),name+' '+key);
+      assert.ok(check([], ' CERO A'));
+      assert.equal(check(['Made in Japan','Ships from Japan','Region: North America','Japanese audio','Compare PEGI ratings online']),null,name);
+    }
+  });
+
+  await test('Concrete package and rating conflicts beat positive image decisions and matching barcodes', async () => {
+    for (const [name,system,wrong] of [
+      ['Pikmin 1 + 2','Nintendo Switch','Switch 2'],
+      ['Kirby Air Riders','Nintendo Switch 2','Nintendo Switch'],
+      ['Dead Space 2','Xbox 360','Xbox One'],
+      ["Demon's Souls",'PlayStation 5','PlayStation 3'],
+      ['Super Mario 3D Land','Nintendo 3DS','Nintendo DS']
+    ]) {
+      const p={id:'650','product-name':name,'console-name':system,upc:'123456789012','cib-price':4600};
+      const e=engine(async ()=>{throw Error('No network');});
+      e.ctx.p=p;
+      const good={...candidate('B000000250',name+' - '+system,[system]),barcodes:[p.upc],
+        amazonIdentity:{decision:'match',source:'image',coverPlatform:system}};
+      const issue=(detail,condition='cib')=>{
+        e.ctx.item={...offer(good,2300),regionDetails:[detail]};
+        e.ctx.kind=condition;
+        return e.run('floorAmazonMismatch({amazon:item,product:p,condition:kind})');
+      };
+      for (const detail of ['No game included.','This listing is for the case only.','Case and manual only',
+        'Replacement case for '+system,'Digital code only.','Code in a box.','No physical disc included.',
+        'Rating not shown. PEGI rated.','CERO A','Age rating: USK 16','Platform: '+wrong]) {
+        for (const cond of ['new','loose','cib']) assert.ok(issue(detail,cond),name+' '+detail+' '+cond);
+      }
+      for (const detail of ['For Game Disc(s) only.', 'No case or manual.', 'Game disc only, comes in a generic case.','Cartridge only - without the box']) {
+        assert.match(issue(detail), /incomplete/,detail);
+        assert.equal(issue(detail,'loose'),null,detail);
+      }
+      for (const detail of ['Platform: '+system,'Not a download code.','If the game is missing the original case, contact support.',
+        'Game-Key Card. Internet connection required to download the game.', 'Includes a bonus download code.',
+        'For fans of '+wrong,'The game uses a digital map.','Not a replacement case.','Compare PEGI ratings online.'])
+        assert.equal(issue(detail),null,name+' '+detail);
+    }
+  });
+  await test('An offer with changed bullet points cannot win while another ASIN is still under review', async () => {
+    for (const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Dead Space 2','Xbox 360']]) {
+      const p={id:'653','product-name':name,'console-name':system,'cib-price':3900};
+      const items=['B000000268','B000000269','B000000270'].map(asin=>candidate(asin,name+' - '+system,[system]));
+      items[0].regionDetails=['Case only.'];
+      const checks=[];
+      const e=engine(async (route,params)=>{
+        if (route==='amazon/catalog') return {candidates:items};
+        const n=items.findIndex(c=>c.asin===params.asin);
+        assert.notEqual(n,0);
+        if (route==='floor/ai-amazon') {
+          checks.push(n);
+          await new Promise(resolve=>setTimeout(resolve,10));
+          return {decision:'match',source:'image',coverPlatform:system,evidence:'Exact cover'};
+        }
+        return n===1 ? offer({...items[n],regionDetails:['Download code only.']},900) : offer(items[n],3900);
+      });
+      e.run('floorAiSet=true');
+      const result=await e.fetch(p,'cib');
+      assert.equal(result.asin,items[2].asin,name);
+      assert.deepEqual(checks,[2]);
+      for (const item of items.slice(0,2)) assert.ok(result.rejected.some(r=>r.asin===item.asin));
+    }
+  });
+  await test('A loose-only ASIN can reach used offers but never its sealed reference', async () => {
+    const item={...candidate('B000000262','Dead Space 2',['Xbox 360']),regionDetails:['For Game Disc(s) only.']};
+    const p={id:'662','product-name':'Dead Space 2','console-name':'Xbox 360','loose-price':1800};
+    const e=engine(async (route,params)=>route==='amazon/catalog'?{candidates:[item]}:offer(item,params.cond==='new'?500:1800));
+    const chosen=await e.fetch(p,'loose');
+    assert.equal(chosen.asin,item.asin);
+    assert.equal(chosen.offerCondition,'used');
+    assert.ok(chosen.rejected.some(r=>/incomplete/.test(r.reason)));
+    assert.equal((await e.fetch(p,'cib')).found,false);
+  });
+  await test('Year and condition words never turn a platform into its successor, including after title review', async()=>{
+    const e=engine();
+    for(const [name,system,label,other] of [
+      ['Pikmin 1 + 2','Nintendo Switch','Nintendo Switch 2023','Nintendo Switch 2'],
+      ['Metroid Dread','Nintendo Switch','Switch 2021','Nintendo Switch 2'],
+      ['Fortune Street','Wii','Nintendo Wii USA','Wii U'],
+      ['Rhythm Heaven Fever','Wii','Wii Used','Wii U'],
+      ['Final Fantasy IX','Playstation','PlayStation 2000','Playstation 4']
+    ]) {
+      const title=name+' '+label;
+      for(const wanted of [system,other]) {
+        e.ctx.target={'product-name':name,'console-name':wanted};
+        e.ctx.sale={title};
+        e.ctx.item={...candidate('B000000200',title,[wanted]),found:true,amazonIdentity:{decision:'match',source:'image',coverPlatform:wanted}};
+        assert.equal(e.run('floorAmazonPlatformConfirmed(sale,target)'),wanted===system,title);
+        assert.equal(e.run('!floorSaleListingMismatch(sale,target,sale.title,true)'),wanted===system,title);
+        assert.equal(e.run('!floorAmazonMismatch({product:target,condition:"cib",amazon:item})'),wanted===system,title);
+        e.ctx.item.title=name;
+        e.ctx.item.regionDetails=['Platform: '+label];
+        assert.equal(e.run('!floorAmazonMismatch({product:target,condition:"cib",amazon:item})'),wanted===system,title);
+      }
+    }
+  });
+  await test('Amazon Used, New and Renewed references each require their own catalog item decision', async()=>{
+    for(const [name,system,wrong] of [
+      ['Pikmin 1 + 2','Nintendo Switch','Switch 2'],['Fortune Street','Wii','WiiU'],
+      ['Lost Odyssey','Xbox 360','XboxOne'],['Rare Replay','Xbox One','XB360']
+    ]) {
+      const p={id:'491','product-name':name,'console-name':system,'cib-price':3800};
+      const used=candidate('B000000201',name,[system]),fresh=candidate('B000000202',name,[system]);
+      const renewed=candidate('B000000203',name+' (Renewed)',[system]);
+      const conflict=candidate('B000000204',name+' (Renewed)',[system]);
+      const reads=[];
+      const e=engine(async(route,x)=>{
+        if(route==='amazon/catalog')return {candidates:x.q?.endsWith('renewed')?[renewed,conflict]:[fresh,used]};
+        const item=[used,fresh,renewed,conflict].find(v=>v.asin===x.asin);
+        if(route==='floor/ai-amazon') {
+          reads.push(x.asin);
+          return {decision:'match',source:'image',coverPlatform:item===conflict?wrong:system,evidence:'Catalog cover'};
+        }
+        const amount=item===used?(x.cond==='used'?4300:null):item===fresh?(x.cond==='new'?3900:null):item===renewed?3100:600;
+        return {...offer(item,amount),condition:x.cond==='new'?'New':'Used'};
+      });
+      e.run('floorAiSet=true');
+      const result=await e.fetch(p,'cib');
+      assert.deepEqual(reads.sort(),[used.asin,fresh.asin,renewed.asin,conflict.asin],name);
+      assert.equal(result.references.used.asin,used.asin);
+      assert.equal(result.references.new.asin,fresh.asin);
+      assert.equal(result.references.renewed.asin,renewed.asin);
+      assert.equal(result.asin,renewed.asin);
+      assert.ok(result.rejected.some(r=>r.asin===conflict.asin && r.aiIdentity));
+    }
+  });
+  await test('Compact platform labels can reach the right Amazon offer but not a different system or guide', async () => {
+    for (const [name,system,alias,other] of [
+      ['Kameo Elements of Power','Xbox 360','Xbox360','XB1'],
+      ['Lost Odyssey','Xbox 360','X360','Xbox'],
+      ['Dead Space 2','Xbox 360','XB360','XboxOne'],
+      ['Sunset Overdrive','Xbox One','XboxOne','X360'],
+      ['Rare Replay','Xbox One','XB1','XB360'],
+      ['Splatoon','Wii U','Nintendo WiiU','Nintendo Wii'],
+      ['Rhythm Heaven Fever','Wii','Wii','WiiU'],
+      ['Sonic Rush','Nintendo DS','NDS','Nintendo3DS'],
+      ['Diddy Kong Racing DS','Nintendo DS','NintendoDS','N3DS'],
+      ['Kid Icarus Uprising','Nintendo 3DS','N3DS','NDS'],
+      ['Pikmin 2','Gamecube','GCN','Wii'],
+      ['F-Zero GX','Gamecube','Game Cube','NintendoSwitch'],
+      ['Persona 5 Royal','Playstation 4','PlayStation4','PlayStation5'],
+      ['Super Mario Odyssey','Nintendo Switch','NintendoSwitch','Switch2'],
+      ['Donkey Kong Bananza','Nintendo Switch 2','Switch2','NintendoSwitch']
+    ]) {
+      const p={id:'63','product-name':name,'console-name':system,'cib-price':2900};
+      const good=candidate('B000000251',name+' - '+alias,[alias]);
+      const wrong=candidate('B000000252',name+' - '+other,[other]);
+      const guide=candidate('B000000253',name+' Official Strategy Guide '+alias,[alias]);
+      const badCover=candidate('B000000254',name+' - '+alias,[alias]);
+      const checked=[];
+      const e=engine(async(route,params)=>{
+        if (route==='amazon/catalog') return {candidates:[wrong,guide,badCover,good]};
+        const item=[good,wrong,guide,badCover].find(o=>o.asin===params.asin);
+        if (route==='floor/ai-amazon') {
+          checked.push(item.asin);
+          return {decision:'match',source:'image',coverPlatform:item===badCover?other:system,evidence:'Title and platform on case'};
+        }
+        return offer(item,item===good?3200:1200);
+      });
+      e.run('floorAiSet=true');
+      const result=await e.fetch(p,'cib');
+      assert.equal(result.asin,good.asin,name);
+      assert.deepEqual(checked.sort(),[good.asin,badCover.asin]);
+      assert.ok(result.rejected.some(r=>r.asin===badCover.asin),name);
+    }
+  });
+  await test('keep exact full-title proof with a neutral platform and reject contradictory images or unconfirmed saved offers', async () => {
+    for (const [name,system,label,wrong] of [
+      ['Pikmin 1 + 2','Nintendo Switch','Nintendo Switch','Wii U'],
+      ['Ratchet and Clank: Rift Apart','Playstation 5','PlayStation 5','PS4'],
+      ['Crash Bandicoot N. Sane Trilogy','Xbox One','Xbox One','Xbox 360'],
+    ]) {
+      const p = {'product-name':name, 'console-name':system, 'cib-price':4600, id:'42'};
+      const title = name+' - '+label;
+      const items = [
+        candidate('B000000031',title,[system]),
+        candidate('B000000032',title,['No Operating System']),
+        candidate('B000000033',title,[wrong]),
+        candidate('B000000034',title,['No Operating System']),
+        candidate('B000000035',title+' + Splatoon 3',[system]),
+      ];
+      const checks = [];
+      const e=engine(async (route,params) => {
+        if (route==='amazon/catalog') return {candidates:items};
+        const n = items.findIndex(c=>c.asin===params.asin);
+        if (route==='floor/ai-amazon') {
+          checks.push(n);
+          if (n===0) return {decision:'match',source:'image',evidence:'Cover conflict',coverPlatform:wrong};
+          return {decision:'match',source:'title',evidence:n===1 ? title : name};
+        }
+        return offer(items[n],n===1 ? 4000 : 900);
+      });
+      e.run('floorAiSet = true');
+      const result = await e.fetch(p,'cib');
+      assert.equal(result.asin,items[1].asin,name);
+      assert.equal(result.references.used.asin,items[1].asin);
+      assert.deepEqual(checks.sort(),[0,1,3]);
+      for (const decision of ['unclear','unavailable','mismatch']) {
+        e.ctx.saved={product:p,condition:'cib',amazon:{...offer(items[0],900),amazonIdentity:{decision}}};
+        assert.equal(e.run('floorAmazonLowest(saved)'),null);
+      }
+      const mixed = title+' / '+wrong;
+      e.ctx.mixed={product:p,condition:'cib',amazon:{...offer(items[1],900),title:mixed,amazonIdentity:{decision:'match',source:'title',evidence:mixed}}};
+      assert.ok(e.run('floorAmazonMismatch(mixed)'));
+    }
+  });
+  await test('Vita spacing aliases work for regular titles without promoting PSP or PS4', async () => {
+    const e=engine(async()=>{throw Error('No network');});
+    for (const [name,platform,wrong] of [['Gravity Rush','PS Vita','PS4'],['Muramasa Rebirth','PSVita','PSP'],
+      ['Uncharted Golden Abyss','Sony PS Vita','PlayStation 3'],['Tearaway','PlayStation Vita','PS4'],['Ridge Racer','PS Vita','PSP']]) {
+      e.ctx.p={'product-name':name,'console-name':'Playstation Vita'};
+      e.ctx.entry=candidate('B000000020',name+' - '+platform,[platform]);
+      assert.equal(e.run('floorAmazonCandidateMismatch(entry,p,"cib",true)'),null,name);
+      assert.equal(e.run('floorSaleListingMismatch(entry,p)'),null,name);
+      e.ctx.entry.title=name+' - '+wrong;
+      assert.ok(e.run('floorAmazonCandidateMismatch(entry,p,"cib",true)'),wrong);
+      assert.ok(e.run('floorSaleListingMismatch(entry,p)'),wrong);
+    }
+  });
+  await test('Region-free and English packaging can still be a non-US release', async () => {
+    const e=engine(async()=>{throw Error('Network is not needed');});
+    for(const [name,platform] of [
+      ['Mario Kart 8 Deluxe','Nintendo Switch'],['Pikmin 1 + 2','Nintendo Switch'],
+      ['Final Fantasy VII Rebirth','Playstation 5']
+    ]) {
+      const p={'product-name':name,'console-name':platform,upc:'123456789012'};
+      const title=name+' '+platform;
+      const item={...candidate('B000000010',title,[platform]),barcodes:[p.upc],amazonIdentity:{decision:'match',source:'image',coverPlatform:platform}};
+      e.ctx.p=p;
+      for(const label of ['MSE English ESRB','UAE Version','Middle East Edition','LTA Version','LATAM release']) {
+        e.ctx.entry={...offer(item,4900),regionDetails:['Region free. '+label+'. Compatible with US consoles.']};
+        assert.match(e.run('floorAmazonCandidateMismatch(entry,p,"cib",true)'),/region|import/i,label);
+        e.ctx.row={title:title+' Region Free '+label};
+        assert.ok(e.run('floorSaleListingMismatch(row,p,row.title,true)'),label);
+      }
+      for(const detail of ['Region Free. US version','Adventures in the Middle East','Latin American Spanish subtitles','Ships to UAE']) {
+        e.ctx.entry={...offer(item,4900),regionDetails:[detail]};
+        assert.equal(e.run('floorAmazonCandidateMismatch(entry,p,"cib",true)'),null,detail);
+      }
+      if(platform==='Nintendo Switch') {
+        e.ctx.entry={...offer(item,4900),regionDetails:['Game Card Only.']};
+        assert.match(e.run('floorAmazonCandidateMismatch(entry,p,"cib",true)'),/incomplete/);
+        assert.equal(e.run('floorAmazonCandidateMismatch(entry,p,"loose",true)'),null);
+      }
+    }
+  });
+  await test('Non-US labels cannot become US evidence on titles, descriptions, cache or eBay', async () => {
+    const e = engine(async () => { throw Error('Network is not needed'); });
+    for (const [name, system, title] of [
+      ["Zelda Tears of the Kingdom [Collector's Edition]",'Nintendo Switch',"The Legend of Zelda: Tears of the Kingdom (Collector's Edition) - For Nintendo Switch"],
+      ['Yakuza Kiwami 3 & Dark Ties','Playstation 5','Yakuza Kiwami 3 & Dark Ties - PlayStation 5'],
+      ['Persona 4 Golden','Playstation Vita','Persona 4 Golden PS Vita']
+    ]) {
+      const p = {'product-name':name,'console-name':system,upc:'123456789012'};
+      const item = {...candidate('B000000010',title,[system]),barcodes:[p.upc],amazonIdentity:{decision:'match',source:'image',coverPlatform:system}};
+      e.ctx.p = p;
+      for (const label of ['Non-US Version','NON USA EDITION','Not the U.S. release','Non-North American copy','International Version']) {
+        for (const entry of [{...item,title:title+' ('+label+')'},{...item,regionDetails:[label+' - playable on US consoles.']}]) {
+          e.ctx.entry = {...offer(entry,4900),offers:[{sub:'very_good',price:4900}]};
+          assert.match(e.run('floorAmazonCandidateMismatch(entry,p,"cib",true)'), /region|import/i,label);
+          assert.equal(e.run('floorAmazonLowest({product:p,condition:"cib",amazon:entry})'),null,label);
+        }
+        e.ctx.row = {title:title+' '+label};
+        assert.ok(e.run('floorSaleListingMismatch(row,p,row.title,true)'),label);
+      }
+      for (const detail of ['US version','US version. Not for use with non-US accounts.','Ships from non-US sellers','International shipping available']) {
+        e.ctx.entry = {...item,regionDetails:[detail]};
+        assert.equal(e.run('floorAmazonCandidateMismatch(entry,p,"cib",true)'),null,title+' '+detail);
+      }
+    }
+  });
+  await test('A confirmed cover platform survives publisher and list-price checks when the catalog field is neutral', async () => {
+    for (const [name,system,publisher,expected] of [
+      ['Princess Peach Showtime','Nintendo Switch','Nintendo',3500],
+      ['Sonic X Shadow Generations','Nintendo Switch','Sega',3000],
+      ['Kirby Air Riders','Nintendo Switch 2','Nintendo',3500]
+    ]) {
+      const p = {id:'190','product-name':name,'console-name':system,'loose-price':2600,'cib-price':3600,'gamestop-price':3499,
+        'release-date':new Date(Date.now()-86400000).toISOString().slice(0,10)};
+      const item={...candidate('B000000021',name,['No Operating System']),publishers:[publisher],publisherSource:'amazon-publisher',msrp:5999,msrpSource:'amazon-list-price'};
+      const alternate = {...item,asin:'B000000022',platforms:[system==='Nintendo Switch'?'Nintendo Switch 2':'Nintendo Switch']};
+      const e = engine(async (route,params)=>{
+        if (route==='amazon/catalog') return {candidates:[item,alternate]};
+        assert.equal(params.asin,item.asin,'A conflicting generation cannot reach offer or image review');
+        if (route==='floor/ai-amazon') return {decision:'match',source:'image',coverPlatform:system,evidence:'Platform banner'};
+        return offer(item,3499);
+      });
+      e.run('floorAiSet=true; amazonSandbox=false');
+      const amazon=await e.fetch(p,'loose');
+      assert.equal(amazon.asin,item.asin,name);
+      e.ctx.card={product:p,condition:'loose',amazon,sales:{loose:[]},gamestopStock:{state:'in',title:name+' '+system}};
+      assert.equal(e.run('floorResult(card).r?.price'),expected,name);
+      e.ctx.card.condition='cib';
+      if (publisher==='Nintendo') assert.equal(e.run('floorSwitchMsrpStatus(card).basis'),5499,name);
+      else assert.equal(e.run('floorSwitchMsrpStatus(card)'),null);
+    }
+  });
+  await test('One Amazon identity retry reuses catalog, offers and conclusive or inconclusive reviews', async () => {
+    for (const mode of ['recovered','down','mixed']) {
+      const p={id:'220','product-name':'Skies of Arcadia','console-name':'Sega Dreamcast','cib-price':6400};
+      const items=['B000000090','B000000091','B000000092','B000000093'].map(asin=>candidate(asin,'Skies of Arcadia',['Sega Dreamcast']));
+      const checks=[0,0,0,0];
+      let offerReads=0, retries=0;
+      const e=engine(async(route,params)=>{
+        if (route==='amazon/catalog') return {candidates:items};
+        const i=items.findIndex(item=>item.asin===params.asin);
+        if (route==='floor/ai-amazon') {
+          checks[i]++;
+          if (i===0 && (checks[i]===1 || mode!=='recovered')) throw Error('Identity transport unavailable');
+          if (i===1) return {decision:'mismatch',source:'image',evidence:'Wrong cover'};
+          if (i===2 || i===3 && mode==='down') return {decision:'unclear'};
+          return {decision:'match',source:'image',evidence:'Correct cover',coverPlatform:'Dreamcast'};
+        }
+        offerReads++;
+        return offer(items[i],[4500,1200,1500,6200][i]);
+      });
+      e.ctx.p=p; e.ctx.condition='cib'; e.ctx.retry=()=>retries++;
+      e.run('floorAiSet=true; amazonSet=true');
+      const result=e.ctx.a=await e.run('fetchFloorAmazonRetry(p,"cib",{request,pause:async()=>{},onRetry:retry})');
+      assert.deepEqual(checks,[2,1,1,1],mode);
+      assert.equal(retries,1);
+      assert.equal(offerReads,8,'Both conditions fetched only once per ASIN');
+      assert.equal(result.identityUnavailable,mode!=='recovered');
+      if (mode==='down') {
+        assert.equal(result.found,false);
+        const html=e.run('floorAmazonHtml({product:p,condition:"cib",amazon:a},{})');
+        assert.match(html,/identity verification was unavailable/);
+        assert.doesNotMatch(html,/No matching offers/);
+        assert.match(html,/Retry Amazon/);
+      } else {
+        assert.equal(result.asin,mode==='mixed'?items[3].asin:items[0].asin);
+        assert.equal(e.run('floorAmazonLowest({product:p,condition:"cib",amazon:a})'),mode==='mixed'?6200:4500);
+        const html=e.run('floorAmazonHtml({product:p,condition:"cib",amazon:a},{})');
+        const basis=e.run('floorAiBasis({product:p,condition:"cib",amazon:a},{checks:[],basis:6200})');
+        assert.equal((html.match(/Retry Amazon/g)||[]).length,mode==='mixed'?1:0);
+        assert.equal(!!basis.marketIncomplete,mode==='mixed');
+        assert.equal(basis.checks.some(s=>s.includes('could not verify every listing')),mode==='mixed');
+        assert.equal(e.run('floorAmazonIdentityUnavailable({cibComparison:{standard:a}})'),mode==='mixed');
+      }
+    }
+  });
   await test('Amazon poster exclusive reaches identity review and keeps its delivered New offer for CIB', async () => {
     const p = {id:'req','product-name':'Resident Evil Requiem','console-name':'Playstation 5','cib-price':4500};
     const item = {...candidate('B000000112','Resident Evil Requiem Amazon Exclusive Edition - PlayStation 5',['PlayStation 5']),
@@ -65,6 +471,59 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
     e.ctx.p['product-name']+=' [Deluxe Edition]';
     assert.ok(reason());
   });
+  await test('A long-running register refreshes completed Amazon offers at six hours', async () => {
+    let now=Date.now(), calls=0, price=2200;
+    const c=candidate('B000000108');
+    const e=engine(async (route, params)=>{
+      calls++;
+      if (route==='amazon/catalog') return {candidates:[c]};
+      return offer(c,price);
+    });
+    e.ctx.Date=class extends Date { static now(){return now;} };
+    assert.equal((await e.fetch()).offers[0].price,2200);
+    const original=calls;
+    price=3400;
+    now+=6*3600*1000-1;
+    assert.equal((await e.fetch()).offers[0].price,2200);
+    assert.equal(calls,original);
+    now++;
+    assert.equal((await e.fetch()).offers[0].price,3400);
+    assert.ok(calls>original);
+  });
+  await test('Late PS1 sibling discovery rechecks ambiguous cached packaging once, leaving confirmed square cases alone', async () => {
+    for (const title of ['WWF Wrestlemania The Arcade Game','Ridge Racer','Tekken']) {
+      for (const alreadySquare of [false,true]) {
+        const p={id:'4924','product-name':title,'console-name':'Playstation'};
+        const cheap=candidate('B000000105',title,['PlayStation']);
+        const square=candidate('B000000106',title,['PlayStation']);
+        let calls=0;
+        const e=engine(async (route,params)=>{
+          calls++;
+          if (route==='amazon/catalog') return {candidates:params.q?.includes('Renewed')?[]:[cheap,square]};
+          if (route==='floor/ai-amazon') return {decision:'match',source:'image',coverPlatform:'PlayStation',
+            ps1Case:alreadySquare || params.asin===square.asin?'jewel_case':'unclear',evidence:'Matching title and system'};
+          return params.asin===square.asin ? offer(square,3000) : offer(cheap,1500);
+        });
+        e.ctx.p=p;e.ctx.condition='cib';
+        e.run('floorAiSet=true; amazonSet=true; renderFloorPricer=()=>{}; createAmazonBatchRequest=()=>request; floorCur={product:p,condition:"cib",typed:null}');
+        await e.run('loadFloorAmazon()');
+        assert.equal(e.run('floorCur.amazon.asin'),cheap.asin,title);
+        const count=calls;
+        p.hasLongBoxEdition=true;
+        e.run('floorCur.marketWindow.finished=true; refreshFloorAmazonCase(floorCur)');
+        assert.equal(e.run('floorCur.amazon.loading'),undefined,'No new request after deadline');
+        if (!alreadySquare) assert.match(e.run('floorAmazonMismatch(floorCur)'),/case format unconfirmed/);
+        e.run('floorCur.marketWindow.finished=false; refreshFloorAmazonCase(floorCur)');
+        await new Promise(setImmediate);
+        assert.equal(e.run('floorCur.amazon.asin'),alreadySquare?cheap.asin:square.asin,title);
+        assert.equal(calls===count,alreadySquare);
+        const after=calls;
+        e.run('refreshFloorAmazonCase(floorCur)');
+        await new Promise(setImmediate);
+        assert.equal(calls,after);
+      }
+    }
+  });
   await test('PS1 re-searches by case format and verifies ambiguous Amazon candidates once per ASIN', async () => {
     const title = 'WWF Wrestlemania The Arcade Game';
     const p = {id:'4924','product-name':title,'console-name':'Playstation',hasLongBoxEdition:true};
@@ -100,6 +559,64 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
     assert.match(e.run('floorAmazonMismatch(listing)'),/incomplete copy/);
     assert.equal(e.run('floorAmazonMismatch({...listing,condition:"loose"})'),null);
     assert.equal(e.run('floorAmazonMismatch({...listing,amazon:{...listing.amazon,regionDetails:["If the game is missing the manual, contact the seller."]}})'),null);
+  });
+  await test('Explicit loose Amazon titles cannot set CIB with a matching image', async () => {
+    const e = engine();
+    for (const [name,system,format] of [
+      ['Sonic Adventure','Sega Dreamcast','Disc Only'],['Pokemon Yellow','GameBoy','Cartridge Only'],
+      ['Kirby Mass Attack','Nintendo DS','Card Only'],['Gran Turismo','PSP','UMD Only']
+    ]) {
+      e.ctx.p = {...product,'product-name':name,'console-name':system};
+      for (const extra of [format,'No Case','Only the Cartridge','Loose']) {
+        const title = name+' '+system+' '+extra;
+        e.ctx.a = {...offer(candidate('B000000031',title,[system]),1100),
+          amazonIdentity:{decision:'match',source:'image',coverPlatform:system}};
+        assert.match(e.run('floorAmazonMismatch({product:p,amazon:a,condition:"cib"})'),/incomplete/,title);
+        if (extra === format) assert.equal(e.run('floorAmazonMismatch({product:p,amazon:a,condition:"loose"})'),null,title);
+      }
+      for (const label of ['No case damage','Loose manual','Not loose','CIB']) {
+        assert.equal(e.run('floorExplicitLooseMedia('+JSON.stringify(name+' '+system+' '+label)+',p)'),false,label);
+      }
+    }
+  });
+  await test('An affirmative cover cannot turn packaging into a game or a bare disc into a complete copy', async () => {
+    const e = engine();
+    for (const [title,system] of [['Sonic Adventure','Sega Dreamcast'],['Kirby Mass Attack','Nintendo DS']]) {
+      e.ctx.p = {...product, 'product-name':title,'console-name':system};
+      const check = (detail,condition) => {
+        e.ctx.a = {...offer(candidate('B000000030',title,[system]),1100),regionDetails:[detail],
+          amazonIdentity:{decision:'match',source:'image',coverPlatform:system}};
+        e.ctx.cond = condition;
+        return e.run('floorAmazonMismatch({product:p,amazon:a,condition:cond})');
+      };
+      for (const detail of ['No game is included, just the original box and inserts.', 'Game not included with this listing.',
+        'Game case and manual only.', 'This game does not include a disc.', 'Replacement case for '+title+', ships free.',
+        'This listing is for case and manual only - no disc.', 'Code only - no game cartridge.']) {
+        for (const condition of ['loose','cib','new']) assert.ok(check(detail,condition),detail);
+      }
+      for (const detail of ['Only the disc is included.', 'Game disc only, ships in a generic case.',
+        'Includes original game and manual in a replacement case.', 'Comes with a generic case.',
+        'This product comes in a generic case.', 'Cartridge only, tested.', 'Replacement case, game included.']) {
+        for (const condition of ['cib','new']) assert.match(check(detail,condition), /incomplete/,detail);
+        assert.equal(check(detail,'loose'),null,detail);
+      }
+      for (const detail of ['If your game is missing please contact us.', 'No game disc scratches.',
+        'Includes digital code for DLC only.', 'Game disk and original cover art supplied with case.',
+        'Includes game and original case, no manual.']) assert.equal(check(detail,'cib'),null,detail);
+    }
+  });
+  await test('Amazon falls back when the cheaper matching cover has a disc-only product description', async () => {
+    const wrong = candidate('B000000031'), right = candidate('B000000032');
+    const e = engine(async (route, x) => {
+      if (route === 'amazon/catalog') return { candidates:x.q?.includes('renewed') ? [] : [wrong,right] };
+      if (route === 'floor/ai-amazon') return {decision:'match',source:'image',coverPlatform:'Super Nintendo'};
+      return x.asin === wrong.asin ? {...offer(wrong,1100),regionDetails:['Cartridge only, tested.']} : offer(right,4500);
+    });
+    e.run('floorAiSet = true');
+    const result = await e.fetch(product,'cib');
+    assert.equal(result.asin,right.asin);
+    assert.equal(result.references.used.asin,right.asin);
+    assert.equal(result.references.new.asin,right.asin);
   });
   await test('Madden checks each eligible Amazon ASIN once and falls back after a conflicting cover', async () => {
     const p = {id:'27','product-name':'Madden NFL 27','console-name':'Playstation 5','cib-price':3000};
