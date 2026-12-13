@@ -3,6 +3,10 @@
 # HTTPS/canonical-host rules from applying to these URLs.
 <IfModule mod_headers.c>
   Header set X-Robots-Tag "noindex, nofollow"
+  # Let the top-level calculator request a staff-selected Xbox 360 portal.
+  <Files "index.html">
+    Header always set Permissions-Policy "camera=(self), geolocation=(), microphone=(), payment=(), usb=(self)"
+  </Files>
   # Revalidate on every load so staff always get the latest calculator code.
   <FilesMatch "\.(html|js|css)$">
     Header set Cache-Control "no-cache"
