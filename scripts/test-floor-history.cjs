@@ -1,0 +1,57 @@
+// Run the actual floor calculator and rendering logic with no live writes.
+'use strict';
+const fs = require('node:fs'), vm = require('node:vm'), assert = require('node:assert/strict');
+const el = {hidden:true}, calls=[];
+const ctx = vm.createContext({console,Date,URL,AbortSignal,crypto:require('node:crypto').webcrypto,
+  document:{querySelector:s=>s==="#floorHistoryWarning"?el:{},addEventListener(){}}, localStorage:{getItem(){return null;},setItem(){}},
+  save: async(route,options)=>{calls.push({route,options});return {saved:true};}});
+const run = code => vm.runInContext(code,ctx);
+run(fs.readFileSync('trade-in/dead-games.js','utf8'));
+run(fs.readFileSync('trade-in/app.js','utf8').replace(/\binit\(\);\s*$/, ''));
+(async()=>{
+ run(`auth.enabled=true; auth.role='staff'; api=save; floor.staff='Chris'; floor.name='PS3';
+ const card={product:{id:'102','product-name':'Example Game','console-name':'Playstation 3','cib-price':1499},
+   condition:'cib', quickPricingEnabled:true, pick:null, typed:null, quickSales:{sales:{cib:[
+     {title:'Example Game PS3 CIB',price:1975,url:'https://www.ebay.com/itm/123456789011?tracking=drop'},
+     {title:'Example Game Xbox 360 CIB',price:3200,url:'https://www.ebay.com/itm/123456789012'}
+   ]}}};
+ const answer=floorResult(card), record=(b=answer.b,r=answer.r)=>recordFloorDecision(card,b,r,[],false);
+ record({...answer.b,waiting:true}); record({...answer.b,ebayChecking:true}); record(answer.b,null);
+ record({...answer.b,from:'typed'});auth.enabled=false;record();auth.enabled=true;`);
+ assert.equal(calls.length,0);
+ run('record();record()');
+ assert.equal(calls.length,1);
+ assert.equal(calls[0].route,'floor/history');
+ const row=calls[0].options.body;
+ run('floorCur={...card}; renderFloorPricer(); renderFloorPricer();');
+ assert.equal(calls.length,2,'only one receipt for a newly rendered quick lookup');
+ assert.equal(calls[1].options.body.price,row.price);
+ calls.pop();
+ assert.equal(row.price,2000);assert.equal(row.pc,1499);
+ assert.equal(row.staff,'Chris');assert.equal(row.sale.item,'123456789011');
+ assert.equal(row.higher.length,1);assert.match(row.higher[0].why,/platform/i);
+ assert.ok(!JSON.stringify(row).includes('tracking'));
+ assert.equal(run('floorResult(card).r.price'),row.price);
+ run(`recordFloorDecision({...card},answer.b,answer.r,[],false);
+ card.product['cib-price']=1500;
+ card.directEbay={timedOut:true};card.amazon={found:false};
+ recordFloorDecision(card,{basis:5988,from:'sale',sale:{title:'Example Game',price:5988,verification:{state:'sold',photoMatched:true}},
+   aiReviewed:true,ebayReview:true},{price:6000,full:6000,beforeShelfRound:6000,premiumBasis:5988},
+   [{price:7000,title:'<b>test</b>',odd:true,verification:{state:'ended'}}],true);`);
+ assert.equal(calls.length,3);assert.notEqual(calls[1].options.body.id,row.id);
+ const full=calls[2].options.body;
+ run("recordFloorDecision(card,{...answer.b,from:'typed'},answer.r,[],false,true)");
+ assert.equal(calls.length,4);
+ assert.equal(calls[3].options.body.source,'Typed');
+ assert.equal(full.timeout,true); assert.equal(full.review,true);
+ assert.match(full.sale.why,/Photo matched/);assert.match(full.higher[0].why,/Ended/);
+ ctx.full={...full,game:'<script>alert(1)</script>',staff:'<i>evil</i>',at:new Date().toISOString()};
+ const html=run('floorHistoryHtml([full])');
+ assert.ok(!/<script>|<i>|<b>/.test(html));assert.match(html,/Timed out/);
+ assert.match(html,/\$60\.00/);
+ let count=0;
+ ctx.retry=async (route,{body})=>{assert.equal(body.id,full.id); if(++count===1)throw Error('offline');return {saved:true};};
+ await run('saveFloorDecision(full,retry)'); assert.equal(count,2);assert.equal(el.hidden,true);
+ await run('saveFloorDecision(full,async()=>{throw Error("offline")})');assert.equal(el.hidden,false);
+ console.log('PASS final prices, scan deduplication, higher exclusions, private fields, escaping, retry and failure isolation');
+})().catch(e=>{console.error(e);process.exitCode=1;});

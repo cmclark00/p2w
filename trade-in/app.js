@@ -452,12 +452,12 @@ if (trade.split && !trade.split.by) trade.split = { by: 'cash', amount: trade.sp
 /* ================================================================== server + PriceCharting */
 
 // Both servers answer at api.php?route=... (the local PowerShell server maps it too).
-async function api(route, { method = 'GET', body, params, signal } = {}) {
+async function api(route, { method = 'GET', body, params, signal, keepalive = false } = {}) {
   const query = new URLSearchParams({ route, ...params });
   let res;
   try {
     res = await fetch(`api.php?${query}`, {
-      method,
+      method, keepalive,
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -4375,6 +4375,7 @@ async function refreshFloorHelperStatus() {
   let helper = null;
   try { helper = await window.P2WEbayHelper?.status?.(); } catch (_) { /* No usable connection. */ }
   const info = floorHelperStatusInfo(helper);
+  floorHelperSummary = info.text;
   status.innerHTML = floorHelperStatusHtml(info);
   status.title = info.hint;
   status.className = `floor-helper-status ${info.state}`;
@@ -9642,6 +9643,140 @@ function queueFloorPricerRender(cur, condition) {
     if (floorCur === cur && cur.condition === condition) renderFloorPricer();
   }, 0);
 }
+// Keep this observer out of floorResult. Projections, estimates and read-only
+// batch reports must never be logged as staff decisions.
+const FLOOR_HISTORY_VERSION = globalThis.document?.currentScript?.src?.split('?v=')[1] || '20261213-history';
+const floorRecorded = new WeakMap();
+let floorHelperSummary = 'Status unknown';
+function floorHistorySale(row) {
+  if (!row) return null;
+  const key = floorSaleKey(row);
+  const v = row.verification;
+  const why = row.exclusion || row.mismatch || (row.outlier ? 'Price outlier' : null)
+    || (row.ageInfo?.pending || row.historicalInfo?.pending ? 'Older reference only' : null)
+    || FLOOR_EBAY_LABELS[v?.state] || (row.odd ? 'Not comparable' : 'PriceCharting reference');
+  const evidence = v?.photoMatched ? 'Photo matched' : v?.textSupport === 'seller' ? 'Seller text matched'
+    : v?.textSupport === 'sale' ? 'Comparable sale matched' : v?.photoIssue ? 'Photo check · ' + v.photoIssue
+    : /photo mismatch/i.test(v?.aiNote) ? 'Photo mismatch'
+    : /seller description mismatch/i.test(v?.aiNote) ? 'Seller description mismatch'
+    : /unavailable/i.test(v?.aiNote) ? 'Listing AI unavailable' : '';
+  return { title: String(row.title || '').slice(0,200), item: /^\d{9,15}$/.test(key) ? key : '',
+    date: row.date, price: row.price, shipping: row.shipping, why: [why,evidence].filter(Boolean).join(' · ').slice(0,220) };
+}
+function floorHistoryDecision(cur, b, r, sales, incomplete) {
+  const p = cur.product, quick = !!b.quick;
+  const origin = r.cibFloor ? floorCibCur(cur) : cur;
+  const comparison = r.cibFloor ? floorConditionResult(origin) : null;
+  const basis = comparison?.b || b;
+  const ref = basis.from === 'standard' ? basis.standardReference : basis;
+  const selected = ['sale','pcsale','ebay'].includes(ref?.from) ? ref.sale : null;
+  const rows = quick ? floorQuickSales(cur) : ref?.cur ? floorSales(ref.cur) : r.cibFloor ? floorSales(origin) : sales;
+  const higher = rows.filter(s => s.price > (selected?.price ?? basis.basis ?? r.price) && !s.unrelatedSuggestion
+    && (s.odd || s.outlier || s.exclusion || s.mismatch || s.ageInfo?.pending || s.historicalInfo?.pending));
+  const direct = origin.directEbay, target = origin.targetedEbay;
+  const aiState = cur.aiReviews?.[floorAiScope(cur, quick)];
+  const timeout = quick ? !!cur.quickLooseTimedOut : !!(cur.marketWindow?.expired || direct?.timedOut || target?.timedOut);
+  const warnings = quick ? [] : floorSearchReviewWarnings(origin).map(w => w.label);
+  const amzCur = !quick && !floorAmazonLowest(origin) && basis.standardReference?.cur && floorAmazonLowest(basis.standardReference.cur)
+    ? basis.standardReference.cur : origin;
+  const a = quick ? null : amzCur.amazon;
+  const kind = a?.renewedFallback ? 'renewed' : a?.newLikeNewFallback ? 'used' : a?.newReference || amzCur.condition === 'new' ? 'new' : 'used';
+  const refs = a?.references || { [kind]: a };
+  function reference(k) {
+    const offer = refs[k];
+    if (!offer || a?.error) return null;
+    const condition = k === 'new' || amzCur.condition === 'new' && offer.newLikeNewFallback ? 'new'
+      : amzCur.condition === 'new' ? 'cib' : amzCur.condition;
+    return floorAmazonLowest({ ...amzCur, condition, amazon:{ ...offer, displayOnly:false } }, true);
+  }
+  return {
+    id:uid(), version:FLOOR_HISTORY_VERSION, game:p['product-name'], platform:p['console-name'], pcId:String(p.id || ''),
+    condition:GAME_CONDITIONS[cur.condition] + (cur.condition === 'cib' && cur.manualMissing ? ' · manual missing' : ''),
+    staff:floor.staff, session:floor.name, source:FROM_LABELS[b.from] || b.from, price:r.price, basis:b.basis,
+    math:floorMath(b,r) + (comparison?.r ? ' · CIB calculation ' + floorMath(basis, comparison.r) : ''), quick, timeout, review:!!(timeout || b.ownerReview || b.ebayReview || b.cibReview || b.marketIncomplete || b.quickFallback || incomplete),
+    sale:floorHistorySale(selected), higher:higher.slice(0,16).map(floorHistorySale), higherCount:higher.length,
+    pc:Number(p[PC_FIELDS.market[cur.condition]]) || null, gs:Number(p['gamestop-price']) || null,
+    stock:cur.gamestopStock?.state, msrp:b.msrp,
+    amazon:quick ? null : floorAmazonLowest(amzCur), used:reference('used'), new:reference('new'), renewed:reference('renewed'),
+    amazonStatus:quick ? 'Skipped' : !a ? 'Not checked' : a.error || a.incomplete || floorAmazonIdentityUnavailable(a)
+      ? 'Incomplete' : a.loading ? 'Pending' : !a.found ? 'No verified match' : (amzCur === origin ? '' : 'Standard · ') + (r.cibFloor ? 'CIB · ' : '') + kind,
+    helper:floorHelperSummary, ai:b.aiUnavailable || aiState?.failed ? 'Unavailable' : b.aiReviewed || aiState?.checked?.size ? 'Titles checked'
+      : !floorAiSet ? 'Off' : aiState?.pending ? 'Pending when priced' : 'No title decision',
+    research:quick ? 'Quick pricing' : [direct?.result?.state || 'No direct search', target?.serviceError && 'Item check unavailable',
+      ...warnings, incomplete && 'Incomplete'].filter(Boolean).join(' · ')
+  };
+}
+function floorHistoryMissed() {
+  const el = $('#floorHistoryWarning');
+  if (el) el.hidden = false;
+}
+async function saveFloorDecision(body, request = api) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const data = await request('floor/history', {method:'POST', body, signal:AbortSignal.timeout(6500), keepalive:true});
+      if (data?.saved) return;
+    } catch (err) {
+      if (err.status && err.status < 500) break;
+    }
+  }
+  floorHistoryMissed();
+}
+function recordFloorDecision(cur, b, result, sales, incomplete, added = false) {
+  if (!auth.enabled || !auth.role || !result || b.waiting || b.ebayChecking || b.need
+      || !globalThis.P2WDeadGames || (b.from === 'typed' && !added)) return;
+  try {
+    // A rerender, expanding a group, or finishing a background check with the
+    // same basis is not another scan. A new scan gets a new card object.
+    const signature = JSON.stringify([cur.condition,!!cur.manualMissing,cur.toyGroup,!!b.quick,b.from,b.basis,
+      result.price, b.sale && floorSaleKey(b.sale), b.sale?.date, b.sale?.verification?.state, result.cibFloor]);
+    if (floorRecorded.get(cur) === signature) return;
+    const decision = floorHistoryDecision(cur,b,result,sales,incomplete);
+    floorRecorded.set(cur,signature);
+    void saveFloorDecision(decision);
+  } catch (_) { floorHistoryMissed(); }
+}
+function floorHistoryHtml(rows) {
+  const cost = value => value > 0 ? money(value) : '—';
+  function listing(s) {
+    const item = /^\d{9,15}$/.test(s.item) ? '<a target="_blank" rel="noopener noreferrer" href="https://www.ebay.com/itm/'
+      + s.item + '?nordt=true&amp;rt=nc">' + esc(s.title) + '</a>' : esc(s.title);
+    return '<li>' + cost(s.price) + ' ' + item + ' · ' + esc(s.date || 'Undated')
+      + (s.shipping != null ? ' · includes ' + money(s.shipping) + ' shipping' : '') + ' · ' + esc(s.why) + '</li>';
+  }
+  return rows.map(row => {
+    const date = new Date(row.at).toLocaleString('en-US', { timeZone:'America/New_York', dateStyle:'short', timeStyle:'medium' });
+    const meta = [date + ' ET',row.staff || row.role,row.session].filter(Boolean).join(' · ');
+    return '<details class="floor-details"><summary>' + cost(row.price) + ' · '
+      + esc([row.game,row.platform,row.condition].join(' · ')) + (row.review ? ' · Needs review' : '')
+      + ' <span class="muted small-print">' + esc(meta) + '</span></summary>'
+      + '<p>' + esc(row.math) + '</p>'
+      + (row.sale ? '<strong>Sale used</strong><ul>' + listing(row.sale) + '</ul>' : '')
+      + '<p>PriceCharting ' + cost(row.pc) + ' · GameStop ' + cost(row.gs) + ' ' + esc(row.stock)
+      + (row.msrp ? ' · MSRP ' + cost(row.msrp) : '') + '</p>'
+      + '<p>Amazon ' + esc(row.amazonStatus) + ' · Used ' + cost(row.used) + ' · New ' + cost(row.new)
+      + ' · Renewed ' + cost(row.renewed) + ' · Selected ' + cost(row.amazon) + '</p>'
+      + '<p class="muted small-print">Helper ' + esc(row.helper) + ' · AI ' + esc(row.ai)
+      + ' · ' + esc(row.research) + (row.timeout ? ' · Timed out' : '') + ' · Tool ' + esc(row.version) + '</p>'
+      + (row.higher.length ? '<strong>Higher exclusions (' + row.higher.length + ' of ' + row.higherCount + ')</strong><ul>'
+        + row.higher.map(listing).join('') + '</ul>' : '') + '</details>';
+  }).join('');
+}
+let floorHistoryRequest = 0;
+async function loadFloorHistory() {
+  if (!auth.enabled || !isManager()) return;
+  const id = ++floorHistoryRequest, status = $('#floorHistoryStatus'), box = $('#floorHistoryRows');
+  status.textContent = 'Looking up prices…';
+  box.innerHTML = '';
+  try {
+    const data = await api('floor/history', { params:{q:$('#floorHistoryQuery').value.trim()}, signal:AbortSignal.timeout(12000) });
+    if (id !== floorHistoryRequest || !isManager()) return;
+    box.innerHTML = floorHistoryHtml(data.rows);
+    status.textContent = data.rows.length ? 'Newest matches first, up to 40. Open a price to see the calculation and up to 16 higher exclusions.' : 'No matching price decisions yet.';
+  } catch (_) {
+    if (id === floorHistoryRequest) status.textContent = 'History unavailable. Try refreshing the search.';
+  }
+}
+
 function renderFloorPricer() {
   const el = $('#floorPricer');
   el.hidden = !floorCur;
@@ -9704,6 +9839,7 @@ function renderFloorPricer() {
   const excluded = quick ? 0 : sales.filter((s) => s.mismatch && !s.unrelatedSuggestion).length + (cur.amazon?.rejected?.length || 0);
   const outliers = sales.filter((s) => s.outlier).length;
   const incomplete = !quick && !!(cur.marketWindow?.expired || floorAmazonIdentityUnavailable(cur.amazon) || cur.fullError || cur.salesError || cur.amazon?.error || cur.amazon?.incomplete || cur.amazon?.standard?.error || cur.amazon?.standard?.incomplete);
+  recordFloorDecision(cur, b, result, sales, incomplete);
   el.innerHTML = `
     <div class="floor-pinned-header">
     <div class="floor-price-actions" role="group" aria-label="Game, condition, and price">
@@ -9936,6 +10072,7 @@ function addFloorItem() {
   const manualMissing = !hw && cur.condition === 'cib' && !!cur.manualMissing;
   const same = floor.items.find((x) => x.pcId === String(p.id) && x.condition === cur.condition && !!x.manualMissing === manualMissing);
   if (same && !floorAiGame(cur) && !confirm(`${p['product-name']} (${GAME_CONDITIONS[cur.condition]}${manualMissing ? ', no manual' : ''}) is already on this list at ${money(same.price)}. Add it again?`)) return;
+  if (b.from === 'typed') recordFloorDecision(cur, b, r, [], false, true);
   floor.items.unshift({
     id: uid(), pcId: String(p.id), name: p['product-name'], platform: p['console-name'] || '', condition: cur.condition,
     manualMissing, toyGroup: cur.toyGroup || 'auto', ...floorBasisInfo(b), price: r.price, edited: false,
@@ -10349,6 +10486,13 @@ async function deleteFloorSession() {
 }
 
 function wireFloor() {
+  $('#floorHistory')?.addEventListener('toggle', () => {
+    if ($('#floorHistory').open) void loadFloorHistory();
+  });
+  $('#floorHistoryForm')?.addEventListener('submit', event => {
+    event.preventDefault();
+    void loadFloorHistory();
+  });
   $('#floorHelperStatus')?.addEventListener('click', (event) => {
     if (event.target.closest('a')) $('#floorHelperUpdateHelp').open = true;
   });
@@ -10845,6 +10989,12 @@ function wireDeadGames() {
 /* ================================================================== login (website only) */
 
 function showAuth(mode) {
+  floorHistoryRequest++;
+  if ($('#floorHistory')) {
+    $('#floorHistory').open = false;
+    $('#floorHistoryRows').innerHTML = '';
+    $('#floorHistoryQuery').value = '';
+  }
   skyTester?.disconnect();
   clearFulcrum();
   auth.mode = mode;

@@ -25,6 +25,7 @@
  *   GET  history (of=settings|hardware)  manager: saved versions, newest first
  *   GET  pc/sales (id)           recent sold listings from a game's PriceCharting page (floor pricing)
  *   GET/POST ebay/sales-cache    shared sold-search data by product, query and condition (floor pricing)
+ *   POST floor/history (staff) / GET floor/history (manager)   floor price decisions
  *   GET  floor-sessions (id)     saved floor-pricing sessions: list, or one session with its items
  *   PUT  floor-sessions          save (create or update) a named session; 409 if someone saved it since baseUpdated
  *   DELETE floor-sessions (id)   delete a saved session
@@ -1307,6 +1308,24 @@ switch ("$method $route") {
     }
     save_config($cfg);
     respond(200, ['enabled' => floor_ai_enabled($cfg), 'keySaved' => !empty($cfg['floorAiKey'])]);
+
+  case 'GET floor/history':
+  case 'POST floor/history':
+    $writing = $method === 'POST';
+    require_role($writing ? 'staff' : 'manager');
+    require_once __DIR__ . '/floor-history.php';
+    $decision = null;
+    if ($writing) {
+      if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0) > 65536) fail(413, 'Decision too large.');
+      $decision = floor_history_clean(json_body(), current_role());
+      if (!$decision) fail(400, 'Invalid price decision.');
+    }
+    try {
+      respond(200, floor_history_store(data_dir(), $decision, is_string($_GET['q'] ?? null) ? $_GET['q'] : ''));
+    } catch (Throwable $e) {
+      fail(503, 'Price history is temporarily unavailable.');
+    }
+    break;
 
   case 'GET floor/loose-description':
     require_role('staff');

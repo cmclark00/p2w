@@ -500,6 +500,20 @@ updater so it fetches the new JavaScript dependency.
 
 The site's **only server-side code**. Everything else is static.
 
+- **Floor pricing → Price history** (website, manager read access).
+  Authenticated floor scans save the first usable recommendation and subsequent
+  basis/price changes automatically. A typed price is captured on Add. Estimates,
+  saved-list bulk checks and history-audit simulations have no write path.
+  Staff and managers POST a bounded summary to `floor/history`. Only managers
+  can GET the newest 40 matching decisions. Staff names come from the optional
+  session field, not individual accounts. The server timestamps and stamps the
+  role. No keys, raw marketplace responses, photos or full descriptions.
+  The private data folder holds up to 16 four-MiB floor-history segments.
+  Each entry includes the displayed calculation, the determining sale if any,
+  up to 16 higher exclusions, market references and check status at pricing.
+  The site retries a failed write once without blocking pricing. This is a
+  troubleshooting history, not a backup of saved sessions. Offline checks
+  use `scripts/test-floor-history.cjs` and `scripts/test-floor-history.php`.
 - **Why PHP:** the PriceCharting API token must never reach a browser.
   `api.php` proxies PriceCharting (keeps to its 1 call/sec limit with a
   file lock, caches successful lookups for 30 min) and stores settings and

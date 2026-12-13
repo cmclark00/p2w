@@ -290,6 +290,7 @@
           <button id="floorSave" type="button" class="btn primary">Save session</button>
           <button id="floorNew" type="button" class="btn">New session</button>
           <button id="floorDelete" type="button" class="btn danger" hidden>Delete session</button>
+          <span id="floorHistoryWarning" class="muted small-print" role="status" hidden>Some price history was not saved. Pricing is still available.</span>
           <span id="floorStatus" class="status"></span>
         </div>
       </div>
@@ -304,6 +305,18 @@
       </div>
 
       <div id="floorPricer" class="panel floor-pricer" hidden></div>
+
+      <details id="floorHistory" class="panel fulcrum-panel history-panel" hidden>
+        <summary>Price history <span class="muted small-print">· All registers</span></summary>
+        <form id="floorHistoryForm" class="toolbar">
+          <label>Find a price
+            <input id="floorHistoryQuery" type="search" maxlength="160" placeholder="Game, platform, name or session">
+          </label>
+          <button type="submit" class="btn small">Search / refresh</button>
+        </form>
+        <p id="floorHistoryStatus" class="muted small-print" role="status"></p>
+        <div id="floorHistoryRows"></div>
+      </details>
 
       <details class="panel fulcrum-panel">
         <summary>Fulcrum stock and sales reference</summary>
@@ -712,6 +725,6 @@
   <script src="stock-helper-client.js?v=20261213-ebay-recovery"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20261213-game-matching"></script>
+  <script src="app.js?v=20261213-history"></script>
 </body>
 </html>
