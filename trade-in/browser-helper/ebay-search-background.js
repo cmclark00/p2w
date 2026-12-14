@@ -23,7 +23,12 @@ async function finishEbaySearch(job, result) {
     page: job.page, sorted: true, order: job.order, more: !!result.more, skipped: Math.max(0, Number(result.skipped) || 0), reason: String(result.reason || '').slice(0, 250) }
     : ebaySearchUnknown(result?.state === 'unknown' && result.reason ? String(result.reason).slice(0, 250) : undefined);
   value.url = ebaySearchUrl(job.query, job.page, job.order); value.checkedAt = Math.floor(Date.now() / 1000);
-  if (result?.state === 'unknown' && result.serviceError === true) value.serviceError = true;
+  if (result?.state === 'unknown' && result.serviceError === true) {
+    // A failed refresh must not make the previous page look freshly checked.
+    // The app keeps prior evidence separately and marks it incomplete.
+    value.serviceError = true;
+    ebaySearchCache.delete(job.key);
+  }
   else if (job.waiters.length) ebaySearchCache.set(job.key, value);
   if (ebaySearchCache.size > 40) ebaySearchCache.delete(ebaySearchCache.keys().next().value);
   for (const w of job.waiters) w.respond(value);
@@ -59,10 +64,11 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
     const query = ebaySearchQuery(m.query), page = m.page ?? 1, order = m.order ?? 'price';
     if (m.protocol !== 2 || !query || !Number.isInteger(page) || page < 1 || page > 50 || !['price', 'recent'].includes(order)) { respond(ebaySearchUnknown()); return false; }
     const key = JSON.stringify([query, page, order]);
-    const cached = ebaySearchCache.get(key);
-    if (m.refresh !== true && cached && Date.now() / 1000 - cached.checkedAt < (cached.state === 'ready' ? 300 : 20)) { respond(cached); return false; }
+    // All callers join a running refresh, even when the old page is still cached.
     const existing = ebaySearchJobs.get(key);
     if (existing) { existing.waiters.push({ owner: sender.tab.id, nonce: m.nonce, respond }); return true; }
+    const cached = ebaySearchCache.get(key);
+    if (m.refresh !== true && cached && Date.now() / 1000 - cached.checkedAt < (cached.state === 'ready' ? 300 : 20)) { respond(cached); return false; }
     if (ebaySearchJobs.size >= 3) { respond(ebaySearchUnknown('The helper is busy with other eBay searches.')); return false; }
     const job = { query, page, order, key, waiters: [{ owner: sender.tab.id, nonce: m.nonce, respond }] };
     // Includes time in queue so callers never abandon a still-running job silently.

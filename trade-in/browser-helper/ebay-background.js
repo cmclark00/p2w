@@ -28,8 +28,12 @@ async function finishEbay(job, result) {
       statusText: String(result.statusText || '').slice(0,300) } : {}),
     price: ['sold', 'multi-sold', 'unknown'].includes(result.state) ? result.price : null, source: 'browser-helper', checkedAt: Math.floor(Date.now() / 1000) } : ebayUnknown();
   // Never turn an eBay service page into evidence or cache it as a failed item.
-  if (!valid && result?.id === job.target.id && result.state === 'unknown' && result.reason === 'ebay-service-error')
+  if (!valid && result?.id === job.target.id && result.state === 'unknown' && result.reason === 'ebay-service-error') {
     value.reason = 'ebay-service-error';
+    // Retire any earlier unreadable or mutable multi-unit verdict on this
+    // exact item so the next lookup can see a recovered original.
+    ebayCache.delete(job.target.id);
+  }
   else if (job.waiters.length && job.running) ebayCache.set(job.target.id, value);
   if (ebayCache.size > 500) ebayCache.delete(ebayCache.keys().next().value);
   for (const { respond } of job.waiters) respond(value);
@@ -112,8 +116,11 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     pumpEbay(); return true;
   }
   if (message?.type === 'P2W_EBAY_READY' && sender.frameId === 0) {
-    const target = ebayTarget(sender.url), job = target && ebayJobs.get(target.id);
-    if (job && job.tabId != null && job.tabId === sender.tab?.id) {
+    const target = ebayTarget(sender.url);
+    const job = [...ebayJobs.values()].find(j => j.tabId != null && j.tabId === sender.tab?.id);
+    if (!job) return false;
+    if (target?.id === job.target.id) {
+      job.returnedToOriginal = !!job.statusRequested;
       // Allow the original's 9s reader time even after slow navigation.
       if (!job.readerReady) {
         job.readerReady = true;
@@ -121,6 +128,18 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
         job.timer = setTimeout(() => finishEbay(job, null), 12000);
       }
       readEbay(job);
+    } else if (!job.statusRequested) {
+      // An item redirect may drop the ID. Never request a sale or click
+      // on a different item. Only check for an explicit service failure.
+      let u;
+      try { u = new URL(sender.url); } catch (_) { return false; }
+      if (u.protocol !== 'https:' || u.port || u.username || u.password
+          || !['www.ebay.com', 'ebay.com'].includes(u.hostname) || !u.pathname.startsWith('/itm/')) return false;
+      job.statusRequested = true;
+      chrome.tabs.sendMessage(job.tabId, { type:'P2W_EBAY_ITEM_STATUS' }).then(status => {
+        if (!job.done && !job.returnedToOriginal && status?.serviceError === true)
+          finishEbay(job, { state:'unknown', id:job.target.id, reason:'ebay-service-error' });
+      }).catch(() => {}); // A navigation still has its original deadline.
     }
   }
   return false;

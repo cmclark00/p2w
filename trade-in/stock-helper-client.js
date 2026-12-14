@@ -83,11 +83,13 @@ window.P2WEbayHelper = {
   },
   status: ebaySearchCapabilities, // Capability/version only; never opens a listing tab.
   targetedAvailable: async () => { const h = await ebaySearchCapabilities(); return !!h?.available && h.protocol === 2 && h.targeted === 1; },
-  async checkTargeted(url, signal) {
+  async checkTargeted(url, signal, fresh = false) {
     const h = await ebaySearchCapabilities();
     if (!h?.available) return { state: 'unknown', reason: 'helper-disconnected' };
     if (h.protocol !== 2 || h.targeted !== 1) return { state: 'unknown', reason: 'helper-update-required' };
-    const item = await ebayHelperRequest('P2W_EBAY_REQUEST', url, 'targeted', undefined, 1, false, 'price', signal);
+    // The worker throttles unreadable items for a minute. Only a staff
+    // refresh of the same failed original may bypass that negative cache.
+    const item = await ebayHelperRequest('P2W_EBAY_REQUEST', url, fresh ? 'manual' : 'targeted', undefined, 1, false, 'price', signal);
     // A real unreadable listing carries the worker's source. Missing bridge
     // replies say nothing about the sale and must not exhaust the whole list.
     return item && (item.state !== 'unknown' || item.source || item.id || item.reason === 'cancelled')

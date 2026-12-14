@@ -1,14 +1,30 @@
 'use strict';
 // Read only the original item's status/title/price, never recommendations or seller prose.
+function ebayItemErrorPage(doc) {
+  return !doc.querySelector('#mainContent h1.x-item-title__mainTitle') && /\bsorry[.!: ]+something went wrong on our end\b.{0,200}please go back and try again\b/i.test((doc.body?.innerText || '').slice(0, 700).replace(/\s+/g, ' '));
+}
 function readEbaySale(doc, id, href) {
   const unknown = { state: 'unknown' };
   let url;
   try { url = new URL(href); } catch (_) { return unknown; }
-  if (url.protocol !== 'https:' || !/^\d{9,15}$/.test(id) || !['www.ebay.com', 'ebay.com'].includes(url.hostname) || !new RegExp(`/itm/(?:[^/]+/)?${id}/?$`).test(url.pathname)) return unknown;
-  if (!doc.querySelector('#mainContent h1.x-item-title__mainTitle') && /\bsorry[.!: ]+something went wrong on our end\b.{0,200}please go back and try again\b/i.test((doc.body?.innerText || '').slice(0, 700).replace(/\s+/g, ' ')))
+  const itemId = u => u.protocol === 'https:' && !u.port && !u.username && !u.password
+    && ['www.ebay.com', 'ebay.com'].includes(u.hostname)
+    && u.pathname.match(/^\/itm\/(?:[^/]+\/)?(\d{9,15})\/?$/)?.[1];
+  if (!/^\d{9,15}$/.test(id) || itemId(url) !== id) return unknown;
+  if (ebayItemErrorPage(doc))
     return { state: 'unknown', id, reason: 'ebay-service-error' };
   const visible = el => !!el && el.getClientRects().length > 0;
-  const statuses = [...doc.querySelectorAll('.ux-layout-section__textual-display--statusMessage')].filter(visible).map(e => e.textContent.replace(/\s+/g, ' ').trim());
+  // A replacement listing can have the same title and price. An explicit
+  // different canonical item ID rules it out. A catalog link proves nothing.
+  const canonical = doc.querySelector('link[rel="canonical"]')?.href;
+  if (canonical) {
+    let original;
+    try { original = itemId(new URL(canonical, url)); } catch (_) { /* No usable ID. */ }
+    if (original && original !== id) return unknown;
+  }
+  const statuses = [...doc.querySelectorAll('.ux-layout-section__textual-display--statusMessage')]
+    .filter(e => visible(e) && !e.closest?.('.s-card, .s-item, [aria-roledescription="carousel"], [aria-hidden="true"]'))
+    .map(e => e.textContent.replace(/\s+/g, ' ').trim());
   // Explicit seller-ending evidence must not become a slow-seller archive fallback.
   const confirmedUnsold = statuses.some(t => /^This (?:listing|item) (?:was )?ended by the seller\b/i.test(t));
   // Archived items can expose only the original condensed card: no visible h1
@@ -68,8 +84,9 @@ function readEbaySale(doc, id, href) {
   const conditionNode = main.querySelector('.x-item-condition-text');
   const conditionText = visible(conditionNode) ? (conditionNode.innerText || conditionNode.textContent).trim().match(/^(Brand New|New \(Other\)|New|Pre-Owned|Used|Open box|(?:(?:Certified|Excellent|Very Good|Good|Acceptable)\s*-\s*)?Refurbished|Seller refurbished|Manufacturer refurbished|For parts or not working|Like New|Very Good|Good|Acceptable)(?=\s|:|$)/i)?.[1] : null;
   const locations = [...main.querySelectorAll('.ux-labels-values--shipping .ux-textspans, .ux-labels-values--location .ux-textspans')]
-    .filter(visible).map(el => el.textContent.trim().match(/^Located in\s*:\s*(.{2,120})$/i)?.[1]).filter(Boolean);
-  const sellerCountry = locations.length === 1 ? locations[0] : null;
+    .filter(visible).map(el => el.textContent.replace(/\s+/g, ' ').trim().match(/^Located in(?:\s*:\s*|\s+)(.{2,120})$/i)?.[1])
+    .map(label => label?.replace(/(?:^|[,|•·\s]+)(?:ships?|shipping|deliver(?:y|s)?)\s+to\b.*$/i,'').trim()).filter(Boolean);
+  const sellerCountry = new Set(locations).size === 1 ? locations[0] : null;
   if (!Number.isSafeInteger(price) || price <= 0) return unknown;
   const state = sold ? 'sold' : unitsSold ? 'multi-sold' : 'unknown';
   // Only keep unfamiliar status wording from the original status banner.
@@ -93,7 +110,16 @@ function readEbaySale(doc, id, href) {
     ...(conditionText ? { conditionText } : {}), ...(sellerCountry ? { sellerCountry, locationSource: 'ebay-located-in' } : {}) };
 }
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
-  if (sender.id !== chrome.runtime.id || message?.type !== 'P2W_EBAY_READ' || !/^\d{9,15}$/.test(message.id)
+  if (sender.id !== chrome.runtime.id) return false;
+  if (message?.type === 'P2W_EBAY_ITEM_STATUS') {
+    // No ID on an error redirect. Report only the outage flag.
+    const u = new URL(location.href);
+    if (u.protocol === 'https:' && !u.port && !u.username && !u.password
+        && ['www.ebay.com', 'ebay.com'].includes(u.hostname) && u.pathname.startsWith('/itm/'))
+      respond({ serviceError:ebayItemErrorPage(document) });
+    return false;
+  }
+  if (message?.type !== 'P2W_EBAY_READ' || !/^\d{9,15}$/.test(message.id)
     || !new RegExp(`/itm/(?:[^/]+/)?${message.id}/?$`).test(location.pathname)) return false;
   let previous = '', stableSince = 0, opened = false;
   const started = Date.now();

@@ -18,6 +18,90 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   const errorPage={state:'unknown',reason:'ebay-service-error'};
   const realTimer = ctx.setTimeout;
   ctx.setTimeout = fn => setImmediate(fn);
+  // A cheaper sale can still decide whether a high Amazon ask counts.
+  for (const [name,system] of [['Gotcha Force','Gamecube'],['Haunting Ground','Playstation 2']]) {
+    for (const [amazon,gs,state,expected,calls] of [
+      [62000,45000,'ended',62000,1], [50201,45000,'offer',50201,1],
+      [62000,45000,'sold',45000,1], [50200,45000,'ended',50200,0],
+      [62000,65000,'ended',65000,0], [40000,45000,'ended',45000,0],
+    ]) {
+      const id='147258369001',title=name+' '+system+' CIB Complete';
+      const row={...sale(41000,id,title),date:new Date(Date.now()-86400000).toISOString().slice(0,10)};
+      const c=cur({...product,'product-name':name,'console-name':system,'cib-price':42000,'gamestop-price':gs},[row]);
+      c.amazon={found:true,title:name,platforms:[system],offers:[{price:amazon,sub:'very_good'}]};
+      let count=0;
+      const helper={targetedAvailable:async()=>true,checkTargeted:async()=>{
+        count++;
+        return {...verified(id,row.price,title,state),confirmedUnsold:state==='ended'};
+      }};
+      await invoke('runFloorTargetedEbay',c,()=>{},()=>false,helper);
+      await invoke('runFloorTargetedEbay',c,()=>{},()=>false,helper);
+      assert.equal(count,calls,name+' '+amazon+' '+gs+' '+state);
+      assert.equal(result(c).b.basis,expected);
+    }
+  }
+  for(const side of ['standard','variant']){
+    const id='147258369003', p={...product,'cib-price':40000,'gamestop-price':0};
+    const variant={...p,id:'123','product-name':'Example Game [Deluxe Edition]'};
+    const c=cur(variant,[]); c.standardGame=cur(p,[]);
+    const target=side==='standard'?c.standardGame:c;
+    const other=side==='standard'?c:c.standardGame;
+    other.product['gamestop-price']=45000;
+    const title=target.product['product-name']+' PS4 CIB';
+    target.sales.cib=[{...sale(37000,id,title),date:new Date(Date.now()-86400000).toISOString().slice(0,10)}];
+    const amazon={found:true,title:target.product['product-name'],platforms:['Playstation 4'],offers:[{price:62000,sub:'very_good'}]};
+    if(side==='standard')c.amazon.standard=amazon;
+    else c.amazon=amazon;
+    assert.equal(result(c).b.basis,45000,side);
+    let calls=0;
+    await invoke('runFloorTargetedEbay',c,()=>{},()=>false,{targetedAvailable:async()=>true,checkTargeted:async()=>{
+      calls++;return {...verified(id,37000,title,'ended'),confirmedUnsold:true};
+    }});
+    assert.equal(calls,1,side);
+    assert.equal(target.ebayChecks.results[id].state,'ended');
+    assert.equal(result(c).b.basis,62000,side);
+  }
+  // A staff refresh of the sold search can recover one timed-out original.
+  // Do not retry automatically, or revive offers or a different transaction.
+  for (const [name,system] of [['Sonic Riders','Gamecube'],['Ico','Playstation 2']]) {
+    for (const mode of ['recover','offer','changed','offline','wrong','outage','cancel','unclear']) {
+      const game={...product,id:'987','product-name':name,'console-name':system};
+      const c=cur(game,[]),calls=[];
+      const cards=[4400,4100,3200].map((price,i)=>{
+        const id=String(123456789100+i);
+        return {...sale(price,id,name+' '+system+' CIB Complete'),id,shipping:0,state:'sold',
+          source:'ebay-search',conditionText:'Pre-Owned',date:new Date(Date.now()-86400000).toISOString().slice(0,10)};
+      });
+      let retry=false,cancelled=false;
+      const helper={targetedAvailable:async()=>true,search:async()=>{
+        if(retry && mode==='offline')return {state:'unavailable',sales:[]};
+        const sales=cards.map((r,i)=>retry && i<2
+          ? mode==='offer'?{...r,state:'offer'}:mode==='changed'?{...r,price:r.price+100}:r :r);
+        return {state:'ready',page:1,sales,sorted:true,more:false,order:'price',checkedAt:Date.now()};
+      },checkTargeted:async(url,signal,fresh)=>{
+        const card=cards.find(row=>row.url===url);
+        calls.push([card.id,!!fresh]);
+        if(card===cards[2])return card;
+        if(!retry)return {state:'unknown',source:'browser-helper',...(mode==='unclear'?{id:card.id}: {})};
+        if(mode==='cancel')cancelled=true;
+        if(mode==='outage')return errorPage;
+        return mode==='wrong'?{...card,title:'Unrelated Game'}:card;
+      }};
+      const scan=()=>invoke('runFloorTargetedEbay',c,()=>{},()=>cancelled,helper);
+      const read=()=>invoke('runFloorEbaySearch',c,()=>{},()=>false,helper,null,null);
+      await read();await scan();await scan();
+      assert.equal(result(c).b.basis,3200,name);
+      assert.equal(calls.length,3);
+      retry=true;
+      invoke('prepareFloorSearchRetry',c);
+      await read();await scan();await scan();
+      assert.equal(result(c).b.basis,mode==='recover'?4400:3200,name+' '+mode);
+      const canRead=['recover','outage','cancel','wrong'].includes(mode);
+      assert.equal(calls.length,canRead?(mode==='outage'?5:4):3,mode);
+      assert.deepEqual(calls.filter(v=>v[1]),canRead?[[cards[0].id,true]]:[]);
+      if(mode==='cancel'||mode==='outage')assert.equal(c.ebayChecks.results[cards[0].id].skipped,true);
+    }
+  }
   // Recreate an interruption after a lower original had already been
   // checked. These are synthetic IDs and helper replies, never live calls.
   for (const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Bayonetta','Nintendo Switch'],['Ape Escape','Playstation']]) {
@@ -271,6 +355,31 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   const originalApi = vm.runInContext('api',ctx);
   vm.runInContext('floorAiSet=true; api=async()=>answer',ctx);
   const recentDate = new Date().toISOString().slice(0,10);
+  // The first check didn't require a picture at $19.99. A second
+  // search now makes it $32.98 delivered. Check again before raising it.
+  for(const [game,system] of [['Viva Pinata','Xbox 360'],['Battalion Wars','Gamecube']])
+  for(const state of ['multi-sold','sold'])for(const ok of [false,true]){
+    const p={'product-name':game,'console-name':system,'cib-price':2199};
+    const card={id:'123000000031',url:'https://www.ebay.com/itm/123000000031',state:'sold',date:recentDate,
+      title:game+' '+system+' Complete CIB',price:1999,shipping:null,conditionText:'Excellent - Refurbished'};
+    const c=cur(p,[]); c.quickPricingEnabled=true;
+    c.directEbay={condition:'cib',result:{state:'ready',sales:[card],more:false}};
+    const item={...card,state,unitsSold:2};
+    const current=c=>invoke('floorSales',c)[0];
+    ctx.answer={photo:'unclear',photosRead:false};
+    const first=await invoke('reviewFloorEbaySale',c,c,current(c),item);
+    assert.equal(first.state,state);
+    c.ebayChecks={results:{[card.id]:first}};
+    c.directEbay.shortSearch={sales:[{...card,shipping:1299}]};
+    assert.equal(result(c).r.price,2000);
+    let reads=0;
+    ctx.answer={photo:ok?'consistent':'mismatch',photosRead:true,observation:ok?'US game':'Import'};
+    const helper={targetedAvailable:async()=>true,checkTargeted:async()=>{reads++;return {...item,photos:page.photos}}};
+    for(let i=0;i<2;i++)await invoke('runFloorTargetedEbay',c,()=>{},()=>false,helper);
+    assert.equal(reads,1);
+    assert.equal(current(c).verification.state,ok?state:'mismatch');
+    assert.equal(result(c).r.price,ok?3500:2000);
+  }
   const pair = cur(product, [sale(7100,'111111111111'), sale(6995,'222222222222')]);
   for (const s of pair.sales.cib) s.date = recentDate;
   pair.quickPricingEnabled = true;

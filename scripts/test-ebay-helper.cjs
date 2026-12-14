@@ -30,6 +30,25 @@ function parse(options, url = 'https://www.ebay.com/itm/404870222598') {
 }
 assert.equal(parse().state, 'sold'); assert.equal(parse().price, 1800);
 assert.equal(parse({price:'US $1,234.99'}).price,123499);
+{
+  const href='https://www.ebay.com/itm/404870222598';
+  const original=fixture(), find=original.querySelector;
+  const read=()=>reader.readEbaySale(original,'404870222598',href);
+  for (const other of [href,href.replace('itm/','itm/Title/'),'/itm/404870222598?foo=1','https://www.ebay.com/p/999999999']) {
+    original.querySelector=s=>s.includes('canonical')?{href:other}:find(s);
+    assert.equal(read().state,'sold','Same original or no item ID');
+  }
+  original.querySelector=s=>s.includes('canonical')?{href:'/itm/Other/404870222599'}:find(s);
+  assert.equal(read().state,'unknown','A replacement item must never verify this sale');
+  original.querySelector=find;
+  for (const url of [href.replace('itm','suggested/itm'),href.replace('.com/', '.com:81/'),href+'1'])
+    assert.equal(reader.readEbaySale(original,'404870222598',url).state,'unknown');
+  const recommendation=text=>({...el(text),closest:s=>s.includes('carousel')?{}:null});
+  original.querySelectorAll=()=>[recommendation('This listing sold.')];
+  assert.equal(read().state,'unknown','No sold evidence from suggested items');
+  original.querySelectorAll=()=>[el('This item sold.'),recommendation('This listing was ended by the seller')];
+  assert.equal(read().state,'sold','Suggested ended listing does not invalidate the original');
+}
 assert.equal(parse({price:'US $35,00'}).state,'unknown');
 
 for(const status of ['This item sold out.', 'This listing sold on another site.', 'This listing was sold previously and relisted.']) {
@@ -118,6 +137,8 @@ assert.equal(parse({ ...multi, status: 'This listing has ended.' }).state, 'ende
 assert.equal(parse({location:'Located in: Toronto, Canada'}).sellerCountry,'Toronto, Canada');
 assert.equal(parse({location:'Located in: Rome, Italy'}).locationSource,'ebay-located-in');
 assert.equal(parse({location:'Delivery to Italy'}).sellerCountry,undefined);
+assert.equal(parse({location:'Located in Naples, Italy · Ships to United States'}).sellerCountry,'Naples, Italy');
+assert.equal(parse({location:'Located in: Canada, Delivery to Italy'}).sellerCountry,'Canada');
 assert.equal(parse({ price: 'US $1,300.00' }).price, 130000);
 assert.equal(parse({ status: 'This listing has ended.' }).state, 'ended');
 assert.equal(parse({ status: 'This listing has ended.' }).confirmedUnsold, undefined);
@@ -238,6 +259,18 @@ const result = (job, extra = {}) => ({ id: job.message.id, title: 'Example Game 
   vm.runInContext("ebayCache.get('404870222600').checkedAt -= 301",background);
   assert.equal((await check('404870222600')).state,'sold','Single-sale cache unaffected');
   assert.equal(created.length,priorTabs+2);
+  // A manual refresh after a price change can land on an error.
+  // Never replay the old mutable counter as though it had been read again.
+  const lostMulti=check('404870222604'); await flush();
+  pending.at(-1).resolve({state:'unknown',id:'404870222604',reason:'ebay-service-error'});
+  assert.equal((await lostMulti).reason,'ebay-service-error'); await flush();
+  const priorRecovery=created.length;
+  const freshMulti=targetedMulti(); await flush();
+  assert.equal(created.length,priorRecovery+1,'Read again after a failed refresh');
+  pending.at(-1).resolve(result(pending.at(-1),{state:'multi-sold',unitsSold:6,price:6999}));
+  assert.equal((await freshMulti).price,6999);await flush();
+  assert.equal((await targetedMulti()).unitsSold,6);
+  assert.equal(created.length,priorRecovery+1,'Share the recovered result');
   const badMulti = check('404870222605'); await flush();
   pending.at(-1).resolve(result(pending.at(-1), { state: 'multi-sold', unitsSold: 0 }));
   assert.equal((await badMulti).state, 'unknown'); await flush();
@@ -272,6 +305,44 @@ const result = (job, extra = {}) => ({ id: job.message.id, title: 'Example Game 
   pending.at(-1).resolve(result(pending.at(-1)));
   assert.equal((await racing).state,'sold'); await flush();
   assert.equal(watchdogs.size,0);
+  // An eBay error page can strip the item's ID. Accept one outage flag
+  // on this worker's own top-level tab and no replacement sale details.
+  {
+    const redirected=check('404870222610');await flush();
+    const request=pending.at(-1), count=pending.length;
+    request.resolve(undefined);await flush();
+    const redirect={tab:{id:request.id},url:'https://www.ebay.com/itm/',frameId:0};
+    for(const other of [{...redirect,frameId:1},{...redirect,tab:{id:1}},{...redirect,url:'https://example.org/itm/'},{...redirect,url:'https://www.ebay.com/sch/i.html'}])
+      handler(signal,other,()=>{});
+    assert.equal(pending.length,count);
+    handler(signal,redirect,()=>{});handler(signal,redirect,()=>{});
+    assert.equal(pending.length,count+1);
+    const probe=pending.at(-1);
+    assert.deepEqual(JSON.parse(JSON.stringify(probe.message)),{type:'P2W_EBAY_ITEM_STATUS'});
+    const previous=[reader.document,reader.location];
+    reader.location={href:redirect.url,pathname:'/itm/'};
+    reader.document={...fixture({summary:true}),body:{innerText:'Sorry! Something went wrong on our end. 0.abc Please go back and try again.'}};
+    readHandler(probe.message,{id:'other'},()=>assert.fail('Wrong sender'));
+    readHandler(probe.message,{id:'helper'},v=>{
+      assert.equal(JSON.stringify(v),'{"serviceError":true}');
+      probe.resolve(v);
+    });
+    [reader.document,reader.location]=previous;
+    const error=await redirected;await flush();
+    assert.equal(error.reason,'ebay-service-error');
+    assert.equal(error.price,undefined);
+    assert.equal(watchdogs.size,0);
+    const recovered=check('404870222610');await flush();
+    const retry=pending.at(-1);
+    assert.equal(retry.message.type,'P2W_EBAY_READ');
+    handler(signal,{...redirect,tab:{id:retry.id},url:url('404870222699')},()=>{});
+    const staleStatus=pending.at(-1);
+    assert.equal(staleStatus.message.type,'P2W_EBAY_ITEM_STATUS');
+    handler(signal,{...redirect,tab:{id:retry.id},url:url('404870222610')},()=>{});
+    staleStatus.resolve({serviceError:true});await flush();
+    retry.resolve(result(retry));
+    assert.equal((await recovered).state,'sold','Do not let a late error replace a matching original');
+  }
   const disposed=check('404870222609'); await flush();
   const abandonedSend=pending.at(-1), countAtClose=pending.length;
   handler(signal,{...fromItem,tab:{id:abandonedSend.id},url:created.at(-1).url},()=>{});

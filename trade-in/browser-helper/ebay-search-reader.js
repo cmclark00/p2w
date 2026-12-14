@@ -15,8 +15,11 @@ function ebayDeliveryLine(lines) {
   const delivery = lines.filter(line => /^(?:\+\s*(?:(?:[a-z]{1,3})?\s*\$|[\u00a3\u20ac])|free (?:delivery|shipping))/i.test(line));
   return delivery.length === 1 ? delivery[0] : '';
 }
+function ebayCardItemId(url) {
+  return String(url || '').match(/^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[^/?#]+\/)?(\d{9,15})\/?(?:[?#]|$)/)?.[1];
+}
 function parseEbaySearchCard(card) {
-  const id = String(card.url || '').match(/^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[^/?]+\/)?(\d{9,15})(?:[/?#]|$)/)?.[1];
+  const id = ebayCardItemId(card.url);
   const date = String(card.sold || '').match(/^Sold\s+((?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\s+\d{1,2},\s+\d{4})$/i)?.[1];
   const time = date && Date.parse(date + ' 12:00:00 GMT');
   const price = String(card.price || '').match(/^(?:US\s*)?\$\s*((?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{2})?)$/);
@@ -27,7 +30,14 @@ function parseEbaySearchCard(card) {
   if (!Number.isSafeInteger(cents) || cents <= 0 || cents >= 100000000) return null;
   const offer = card.struck || /best offer accepted|accepted (?:best )?offer/i.test(card.details || '');
   const shipping = ebayDeliveryCents(card.shipping);
-  const sellerCountry = String(card.location || '').match(/^Located in\s*:?\s+([\p{L} .,'’()&-]{2,80})$/iu)?.[1]?.trim() || null;
+  // Keep the named origin even if a city includes a postal code. Do not
+  // include the postal code or accept a shipping destination as the origin.
+  const origin = String(card.location || '').match(/^Located in(?:\s*:\s*|\s+)(.{2,120})$/i)?.[1]?.trim() || '';
+  const trimmed = origin.replace(/(?:^|[,|•·\s]+)(?:ships?|shipping|deliver(?:y|s)?)\s+to\b.*$/i,'').trim()
+    .replace(/\b(United States(?: of America)?|USA|US)\s+\d{5}(?:-\d{4})?$/i, '$1')
+    .replace(/\b(Canada)\s+[A-Z]\d[A-Z] ?\d[A-Z]\d$/i, '$1');
+  const label = /\d/.test(trimmed) && trimmed.includes(',') ? trimmed.split(',').at(-1).trim() : trimmed;
+  const sellerCountry = /^[\p{L} .,'’()&-]{2,80}$/u.test(label) ? label : null;
   return { id, url: `https://www.ebay.com/itm/${id}`, title: card.title, price: cents,
     date: new Date(time).toISOString().slice(0, 10), conditionText: String(card.condition || '').slice(0, 100),
     state: offer ? 'offer' : 'sold', shipping, sellerCountry,
@@ -41,6 +51,7 @@ function readEbaySearch(doc, href, query, page = 1, order = 'price') {
   let u;
   try { u = new URL(href); } catch (_) { return unknown; }
   if (u.protocol !== 'https:' || u.port || u.username || u.password || !['www.ebay.com', 'ebay.com'].includes(u.hostname) || u.pathname !== '/sch/i.html'
+    || ['LH_Sold', 'LH_Complete', '_sop', '_pgn'].some(k => u.searchParams.getAll(k).length > 1)
     || u.searchParams.get('LH_Sold') !== '1' || u.searchParams.get('LH_Complete') !== '1'
     || !['price', 'recent'].includes(order) || u.searchParams.getAll('_nkw').length !== 1 || u.searchParams.get('_nkw') !== query
     || u.searchParams.get('_sop') !== (order === 'recent' ? '13' : '16') || Number(u.searchParams.get('_pgn') || 1) !== page) return unknown;
@@ -68,6 +79,12 @@ function readEbaySearch(doc, href, query, page = 1, order = 'price') {
     const condition = [...card.querySelectorAll('.s-card__subtitle')].map(text)
       .find(t => /^(?:Pre-Owned|Used|New \(Other\)|Brand New|New|Open box|For parts or not working|Like New|Very Good|Good|Acceptable|.+refurbished)$/i.test(t));
     const itemLink = titleEl?.closest('a') || card.querySelector('a.s-card__link[href*="/itm/"]');
+    // The standard and rendered layouts must agree on one item. Do not
+    // attach a second item's delivery, amount or sold badge to this title.
+    const linkedIds = new Set([...card.querySelectorAll('a[href*="/itm/"]')]
+      .filter(visible).map(a => ebayCardItemId(a.href)).filter(Boolean));
+    const id = ebayCardItemId(itemLink?.href);
+    if (linkedIds.size > 1 || (id && linkedIds.size && !linkedIds.has(id))) { skipped++; continue; }
     let row = parseEbaySearchCard({ title: text(titleEl), url: itemLink?.href,
       sold: text(status), positive: !!status, price: text(p),
       struck: !!p && [p, ...p.querySelectorAll('*')].some(el => visible(el) &&
@@ -93,7 +110,7 @@ function readEbayRenderedSoldCard(card, doc) {
   const amounts = lines.filter(s => /\$\s*\d/.test(s) && ebayDeliveryCents(s) == null && !/^\$\d+ off\b/i.test(s));
   if (sold.length !== 1 || amounts.length !== 1) return null;
   const links = [...card.querySelectorAll('a[href*="/itm/"]')].filter(a => a.getClientRects().length);
-  const itemId = a => a.href.match(/^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[^/?]+\/)?(\d{9,15})(?:[/?#]|$)/)?.[1];
+  const itemId = a => ebayCardItemId(a.href);
   const ids = new Set(links.map(itemId));
   if (ids.size !== 1 || !itemId(links[0])) return null;
   const titleEl = card.querySelector('.s-card__title, .s-item__title');
