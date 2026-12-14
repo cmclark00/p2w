@@ -214,6 +214,58 @@ function engine(request) {
     }
   }
   console.log('PASS Quick Loose honors original condition and location over seller packaging text');
+  for (const [game,platform,unit,wrong] of [['Patapon','PSP','UMD','cartridge'],['Brain Age','Nintendo DS','Cartridge','disc'],['Tekken 2','Playstation','Disc','UMD']]) {
+    const e=engine(()=>{throw Error('Offline only');});
+    const title=game+' '+platform;
+    const price=2399;
+    const product={'product-name':game,'console-name':platform,'loose-price':1499};
+    for (const [label,explicit,description,original,expected] of [
+      ['confirmed original',false,'Tested and working.',unit+' only',price],
+      ['neutral notes alone',false,'Tested and working.','Tested',1299],
+      ['different platform media',false,'Only the '+wrong+'.','Tested',1299],
+      ['wrong media on clear title',true,wrong+' only.',unit+' only',1299],
+      ['partial absence',true,'No manual. Case included.',unit+' only',1299],
+      ['partial absence comma',false,unit+' only. No case, manual included.','Tested',1299],
+      ['printed extras',true,'No manual\nPoster included.',unit+' only',1299],
+      ['original contradicts',false,unit+' only.','With manual',1299],
+      ['original faulty',false,'Tested.',unit+' only does not work',1299],
+      ['defective',true,'This game does not work.',unit+' only',1299],
+      ['no media',true,'No game included.',unit+' only',1299],
+      ['reproduction',true,'This is a reproduction.',unit+' only',1299],
+      ['returns',true,'If it does not work please contact us.',unit+' only',price],
+      ['authentic',true,'This is not a reproduction.',unit+' only',price],
+      ['no extras',false,unit+' only. No case or manual included.','Tested',price]
+    ]) {
+      const sample=[{title:title+' '+(explicit?unit+' only':'Tested'),price,url:'https://www.ebay.com/itm/123456789011'},
+        {title:title+' '+unit+' only',price:1299,url:'https://www.ebay.com/itm/123456789012'}];
+      e.ctx.c={condition:'loose',product,quickPricingEnabled:true,quickSales:{sales:{loose:sample}}};
+      e.ctx.seller=async(route,{params:{item}})=>({item,description:item.endsWith('1')?description:unit+' only.'});
+      e.ctx.helper={checkTargeted:async url=>({id:url.split('/').pop(),state:'sold',price:url.endsWith('1')?price:1299,
+        title:title+' '+(url.endsWith('1')?original:unit+' only')})};
+      await e.run('checkFloorQuickLoose(c,()=>true,seller,helper)');
+      assert.equal(e.run('floorResult(c).b.basis'),expected,game+' '+label);
+    }
+  }
+  for (const state of ['offer','ended']) {
+    const e=engine(()=>{throw Error('No network expected');});
+    const row={title:'Stuntman PS2 Disc Only',price:2199,url:'https://www.ebay.com/itm/123456789011',date:'2025-01-20'};
+    const sales={loose:[row]};
+    e.ctx.c={condition:'loose',product:{'product-name':'Stuntman','console-name':'Playstation 2','loose-price':1499},
+      quickPricingEnabled:true,quickSales:{sales},sales};
+    e.ctx.helper={checkTargeted:async()=>({id:'123456789011',state})};
+    await e.run('checkFloorQuickLoose(c,()=>true,async()=>({}),helper)');
+    e.ctx.c.researchRequested=true;
+    e.ctx.c.ebayChecks={results:{'123456789011':{state:'unknown'}}};
+    assert.equal(e.run('floorSales(c)[0].verification.state'),state,'Research retains a known original denial');
+    const card={...row,id:'123456789011',shipping:320,state:'sold',conditionText:'Pre-Owned'};
+    e.ctx.c.directEbay={result:{state:'ready',sales:[card]}};
+    assert.equal(e.run('floorSales(c)[0].verification.state'),state,'Shipping cannot expose a hidden price');
+    assert.equal(e.run('floorSales(c)[0].odd'),true);
+    card.price=1599;
+    assert.equal(e.run('floorSales(c)[0].verification.state'),'unknown','A different price gets its own check');
+  }
+  console.log('PASS Quick Loose cross-checks original titles and seller contradictions');
+
   for (const [game,platform,unit] of [['Star Ocean First Departure','PSP','UMD'],['Mario Kart DS','Nintendo DS','Cartridge'],['Crazy Taxi','Sega Dreamcast','Disc']]) {
     const e=engine(()=>{throw Error('No network expected');});
     const p={'product-name':game,'console-name':platform,'loose-price':1428};
@@ -336,6 +388,43 @@ function engine(request) {
       { ...sale, date: new Date().toISOString().slice(0,10) }],
     new: [{ ...sale, title: 'Example Game PS4 New Sealed', price: 1800 }],
   } };
+  {
+    const calls=[];
+    const lookup=engine((route,params)=>{
+      calls.push(route);
+      assert.equal(route,'pc/sales');
+      assert.equal(params.id,'1');
+      const date=new Date().toISOString().slice(0,10);
+      return {sales:{loose:[],new:[],cib:[{...sale,date,title:'Example Game Shattered Crystal PS4 CIB',price:2999},
+        {...sale,date,url:'https://www.ebay.com/itm/123456789013',price:1999}]}};
+    });
+    lookup.run(`tokenSet=true;
+      shortProduct={...product,'cib-price':1199};
+      floorSearch.results=[shortProduct,{...product,id:'2','product-name':'Example Game Shattered Crystal Kingdom'},
+        {...product,id:'3','console-name':'PSP','product-name':'Example Game Other Release'}];
+      pickFloorGame(floorSearch.results[0]);`);
+    await tick();
+    assert.deepEqual(calls,['pc/sales']);
+    assert.equal(lookup.run('floorCur.product.otherCatalogTitles.join()'),'example game shattered crystal kingdom');
+    assert.equal(lookup.run('shortProduct.otherCatalogTitles'),undefined);
+    assert.equal(lookup.run('floorQuickSales(floorCur,true)[0].odd'),true);
+    assert.equal(lookup.run('floorResult(floorCur).r.price'),2000);
+    console.log('PASS typed selection retains competing titles without an extra catalog request');
+    lookup.run("PC.byUpc=PC.byId=async()=>({...shortProduct});toast=renderFloorList=()=>{}");
+    await lookup.run('floorScanUpc("123456789012")');
+    await tick();
+    assert.equal(lookup.run('floorCur.product.otherCatalogTitles.join()'),'example game shattered crystal kingdom');
+    assert.equal(lookup.run('floorQuickSales(floorCur,true)[0].odd'),true);
+    await lookup.run(`floor.items=[{pcId:'1',condition:'cib',price:500,quickPricing:true}];
+      recheckFloorPrices()`);
+    assert.equal(lookup.run("floor.items[0].recheck.price"),2000);
+    assert.equal(lookup.run("floorWithCatalogEvidence({...shortProduct,id:'100'}).otherCatalogTitles"),undefined);
+    assert.equal(lookup.run("floorWithCatalogEvidence({...shortProduct,'console-name':'PSP'}).otherCatalogTitles"),undefined);
+    assert.equal(lookup.run("floorWithCatalogEvidence({...shortProduct,'product-name':'Example Game [Deluxe]'}).otherCatalogTitles"),undefined);
+    assert.equal(lookup.run("shortProduct.otherCatalogTitles"),undefined);
+    assert.ok(calls.every(route=>route==='pc/sales'));
+    console.log('PASS barcode and list recheck keep only recent identical catalog records without a new search');
+  }
   const quick = engine((route, params) => {
     quickCalls.push({ route, params });
     assert.equal(route,'pc/sales','Quick mode only reads the selected PriceCharting sales page');

@@ -42,6 +42,190 @@ let checks = 0;
   }
 }
 function test(name, fn) { fn(); checks++; console.log(`PASS ${name}`); }
+test('Bare inventories and activation keys cannot supply physical game evidence', () => {
+  for (const [name,system,platform,media] of [
+    ['God of War','Playstation 4','PS4','Disc'],['Mario Kart 8 Deluxe','Nintendo Switch','Nintendo Switch','Cartridge']
+  ]) {
+    const p={'product-name':name,'console-name':system,genre:'Action',id:'113'};
+    const base=name+' '+platform+' ';
+    for (const suffix of ['Manual Case','Case Manual','Box and Manual','Activation Code','Digital Activation Key','Download Voucher','DLC Code']) {
+      const title=base+suffix;
+      assert.ok(invoke('floorSaleListingMismatch',{title},p,title,true),title);
+      for (const condition of ['new','cib']) {
+        const sales={[condition]:[{title,price:2200}]};
+        const c={condition,product:p,sales,quickSales:{sales}};
+        for (const path of ['floorSales','floorQuickSales']) assert.ok(invoke(path,c)[0].odd,title+' '+path);
+      }
+    }
+    for (const suffix of ['CIB '+media+' Case Manual',media+' CIB with DLC Code','No Manual','Factory Sealed','CIB no DLC','With Case Manual'])
+      assert.equal(invoke('floorGameMediaMismatch',base+suffix,p),null,base+suffix);
+    const title=base+' Factory Sealed Brand New';
+    assert.ok(!invoke('floorSales',{condition:'new',product:p,sales:{new:[{title,price:2200}]}})[0].odd,title);
+  }
+});
+test('A full retail subtitle can match the guide without admitting a sequel or a loose box', () => {
+  const p={'product-name':'Boktai The Sun in Your Hands','console-name':'GameBoy Advance',genre:'Action'};
+  const matches=title=>!invoke('floorSales',{condition:'cib',product:p,sales:{cib:[{title,price:11000}]}})[0].odd;
+  assert.ok(matches('Boktai The Sun Is In Your Hand GBA CIB'));
+  assert.ok(!matches('Boktai 2 Solar Boy Django GBA Complete'));
+  assert.ok(!matches('Boktai The Sun Is In Your Hand GBA Box Only'));
+});
+test('Complete multi-disc media can be loose while packaging and missing discs stay excluded', () => {
+  for (const [title,n] of [['Chrono Cross',2],['Legend of Dragoon',4]]) {
+    const product={'product-name':title,'console-name':'Playstation','loose-price':2000};
+    const name=title+' PS1 Complete Game All '+n+' Discs (Discs only)';
+    for (const suffix of ['', ' Case Included', ' With Manual', ' Missing Disc 2',' CIB']) {
+      const sales={loose:[{title:name+suffix,price:3499,date:new Date().toISOString().slice(0,10)}]};
+      const cur={product,sales,condition:'loose',quickPricingEnabled:true,quickSales:{sales}};
+      for (const fn of ['floorSales','floorQuickSales']) assert.equal(!!invoke(fn,cur)[0]?.odd,!!suffix,name+suffix);
+    }
+  }
+});
+test('Title approval cannot supply an absent installment number from the console name', () => {
+  for(const [series,n,roman,sys] of [['Virtua Fighter',2,'II','Sega Saturn'],['Max Payne',3,'III','Playstation 3']]) {
+    const p={'product-name':series+' '+n,'console-name':sys};
+    const check=label=>invoke('floorListingMismatch',series+' '+label+' '+sys+' CIB',p,'',true);
+    assert.ok(check(''));
+    assert.equal(check(n),null);
+    assert.equal(check(roman),null);
+  }
+});
+test('A title review can confirm the right initials but cannot borrow a number from delivery or stock', () => {
+  for (const [series,code,n,sys] of [['Breath of Fire','BOF',2,'GameBoy Advance'],['Mortal Kombat','MK',3,'Super Nintendo']]) {
+    const p={'product-name':series+' '+n,'console-name':sys};
+    const check=label=>invoke('floorListingMismatch',label+' '+sys+' CIB',p,'',true);
+    const other=n===2?3:2;
+    for(const label of [code,code+other,series+other,series+' '+n+' '+code+other,series+' '+n+' months warranty',
+      series+' '+n+' day shipping',series+' qty '+n,series+' '+n+' sold']) assert.ok(check(label),label);
+    for(const label of [series+' '+code+n,series+' '+n+' '+code+n,code+n,series+n,series+' '+n+' '+n+' day shipping'])
+      assert.equal(check(label),null,label);
+  }
+});
+test('PSP media and year are metadata, while movies, bundles and the wrong condition still fail', () => {
+  for (const name of ['Ridge Racer','Lumines','Daxter']) {
+    const p={'product-name':name,'console-name':'PSP','loose-price':1499};
+    for (const [text,reject] of [['UMD 2005) Disc Only',false],['UMD Video 2005) Disc Only',true],
+      ['UMD 2005) Disc Only & Grand Theft Auto 3',true],['UMD 2005) Disc Only with manual',true]]) {
+      const sales={loose:[{title:name+' (Sony PSP, '+text,price:1250,date:new Date().toISOString().slice(0,10)}]};
+      const c={product:p,sales,condition:'loose',quickPricingEnabled:true,quickSales:{sales}};
+      for (const method of ['floorQuickSales','floorSales']) assert.equal(!!invoke(method,c)[0]?.odd,reject,text);
+    }
+  }
+});
+test('Loose media distinguishes shipping protection from original artwork and partial disc sales', () => {
+  for (const [name,system] of [['Rez','Playstation 2'],['Black','Xbox'],['Blue Dragon','Xbox 360']]) {
+    const p={'product-name':name,'console-name':system,'loose-price':1499};
+    for (const [suffix,excluded] of [
+      ['Disc Only and Generic Case',false], ['Disc Only, GameStop Generic Case',false],
+      ['Disc Only in Generic Case with Manual',true], ['Disc Only with Jewel Case',true],
+      ['Cover Art And Disc Only',true], ['Disc Only with Original Artwork',true],
+      ['Disc 1 ('+system+') NO TRACKING - DISC ONLY 6675',true],
+      ['Disc 2 Untracked - Disc Only',true], ['Disc 2 has light scratches - Disc Only',false],
+      ...(name === 'Blue Dragon' ? [['3 Discs Only',false]] : []),
+    ]) {
+      const title=name+' '+system+' '+suffix;
+      const sales={loose:[{title,price:1250,date:new Date().toISOString().slice(0,10)}]};
+      const c={product:p,sales,condition:'loose',quickPricingEnabled:true,quickSales:{sales}};
+      for (const method of ['floorQuickSales','floorSales']) assert.equal(!!invoke(method,c)[0]?.odd,excluded,title);
+    }
+    assert.ok(invoke('floorQuickLooseQuote','Disc only. Ships in a generic case.',p));
+    assert.ok(invoke('floorQuickLooseQuote','The original case and manual are not included.',p));
+    assert.equal(invoke('floorQuickLooseQuote','Game only. Tested.',p),'');
+    for (const text of ['Disc only. Includes original artwork.', 'Disc 1 only.', 'Disc only. Manual included.'])
+      assert.ok(invoke('floorQuickLooseConflict',text,p),text);
+  }
+});
+test('Copy counts and joined grading labels are distinct from player counts, discs and seller stock', () => {
+  for(const [name,system] of [['Rock Band 3','Xbox 360'],['Tetris','GameBoy'],['NBA Jam','Super Nintendo']]){
+    const p={'product-name':name,'console-name':system};
+    const check=text=>invoke('floorListingMismatch',name+' '+system+' CIB '+text,p,'',true);
+    for(const extra of ['2 copies','two game copies','PSA9.6','CGC9','WATA8.5','VGA85+'])
+      assert.ok(check(extra),name+' '+extra);
+    for(const ok of ['2 players','1-4 players','2 copies sold','two copies available','2 discs','Ungraded'])
+      assert.equal(check(ok),null,name+' '+ok);
+  }
+});
+
+test('Included rhythm instruments and extra controllers cannot set game-only prices', () => {
+  for(const [name,system,gear] of [['Rock Band 3','Xbox 360','Wireless Guitar'],['DJ Hero (game only)','Playstation 3','Turntable'],
+    ['Wii Party U','Wii U','Wii Remote'],['Virtua Tennis','Sega Dreamcast','Controller'],['Rock Band 4','Playstation 4','Fender Stratocaster']]){
+    const p={'product-name':name,'console-name':system,'cib-price':1800};
+    const check=text=>{
+      const title=name.split(' (')[0]+' '+system+' CIB '+text;
+      const sales={cib:[{title,price:2500,date:new Date().toISOString().slice(0,10)}]};
+      return !!invoke('floorSales',{product:p,sales,condition:'cib'})[0]?.odd;
+    };
+    for(const extra of [gear+' included','2x '+gear,'Includes two '+gear+'s','With '+gear])assert.ok(check(extra),name+' '+extra);
+    for(const ok of ['compatible with '+gear,'without '+gear,gear+' sold separately',gear+' not included'])assert.ok(!check(ok),name+' '+ok);
+  }
+});
+
+test('Vintage cartridge games retain the exact platform after a favorable title or cover review', () => {
+  for (const [name,system,wrong] of [['Q*bert','Atari 2600','Atari 5200'],['Pac-Man','Atari 5200','Atari 2600'],['Dig Dug','Atari 7800','Atari 5200']]) {
+    const p={'product-name':name,'console-name':system};
+    const title=tag=>name+' ('+tag+', 1983) Cartridge Only';
+    const reason=tag=>invoke('floorListingMismatch',title(tag),p,'',true);
+    const confirm=tag=>invoke('floorAmazonPlatformConfirmed',{platforms:[tag]},p);
+    assert.equal(invoke('floorListingMismatch',title(system),p),null);
+    assert.equal(confirm(system),true);
+    assert.equal(reason(system+' works on '+wrong),null);
+    for(const tag of [wrong,'ColecoVision','Intellivision','Atari Jaguar','Atari Lynx','NES','PS1',system+'/'+wrong.slice(-4)]) {
+      assert.ok(reason(tag),tag);
+      assert.equal(confirm(tag),false,tag);
+    }
+  }
+});
+
+test('Numbered contents statements overrule a loose quote and a matching Amazon cover', () => {
+  for (const [name,platform] of [['Final Fantasy VII','Playstation'],['Lost Odyssey','Xbox 360']]) {
+    const p={'product-name':name,'console-name':platform};
+    assert.equal(invoke('floorQuickLooseQuote','Disc only. Original insert included.',p),'');
+    for (const line of ['Only the first disc is included.', 'You get the second disc only.', 'Comes with just disc two.', 'Only disc 2 of 3 is included.']) {
+      assert.equal(invoke('floorQuickLooseQuote','Disc only. '+line,p),'',line);
+      for (const condition of ['cib','loose','new']) {
+        const amazon={title:name,platforms:[platform],found:true,regionDetails:[line],amazonIdentity:{decision:'match',source:'image',coverPlatform:platform}};
+        assert.match(invoke('floorAmazonMismatch',{product:p,condition,amazon}),/incomplete disc set/i,line);
+      }
+    }
+    for (const line of ['Only disc two has been resurfaced.', 'Only disc 2 is scratched.', 'Please insert disc 2 to continue.', 'All discs are included. Disc 2 of 3 is included.', 'You receive all discs.', 'Disc one and two are included.']) {
+      assert.equal(invoke('floorQuickLooseQuote','Disc only. '+line,p),'Disc only',line);
+      assert.equal(invoke('floorAmazonDescriptionMismatch',{regionDetails:[line]},p,'loose'),null,line);
+    }
+  }
+});
+
+test('Pristine describes the loose media only when adjacent to the media label', () => {
+  for(const [name,system,media] of [['Legend of Legaia','Playstation','Disc'],['Bubble Bobble','NES','Cart'],['Wario Land 4','GameBoy Advance','Cartridge']]) {
+    const p={'product-name':name,'console-name':system,'loose-price':1499};
+    const check=suffix=>{
+      const sales={loose:[{title:name+' '+system+' '+suffix,price:1250,date:new Date().toISOString().slice(0,10)}]};
+      const c={product:p,sales,condition:'loose',quickPricingEnabled:true,quickSales:{sales}};
+      return ['floorQuickSales','floorSales'].map(method=>!!invoke(method,c)[0]?.odd);
+    };
+    const label='Pristine '+media+' Only';
+    assert.deepEqual(check(label+' Authentic Tested And Works'),[false,false],name);
+    assert.deepEqual(check(label+' Not For Parts Or Repair'),[false,false],name);
+    for(const suffix of [label+' Parts or Repair',label+' Parts/Repair',label+' with manual','Pristine Edition '+media+' Only',label+' Japanese Import'])
+      assert.deepEqual(check(suffix),[true,true],name+' '+suffix);
+    assert.ok(invoke('floorQuickLooseConflict',media+' only. The game is parts or repair.',p));
+  }
+});
+
+test('Genuine media labels keep the exact game and platform requirements', () => {
+  for (const [name,system,media,wrong] of [["Yoshi's Island DS",'Nintendo DS','Game Cartridge','Disc'],
+    ['Sonic Advance','GameBoy Advance','Cartridge','Disc'], ['Tekken 2','Playstation','Disc','Cartridge']]) {
+    const p={'product-name':name,'console-name':system,'loose-price':1499};
+    const check=title=>{
+      const sales={loose:[{title,price:1250,date:new Date().toISOString().slice(0,10)}]};
+      const c={product:p,sales,condition:'loose',quickPricingEnabled:true,quickSales:{sales}};
+      return ['floorQuickSales','floorSales'].map(method=>!!invoke(method,c)[0]?.odd);
+    };
+    assert.deepEqual(check(system+' '+name+' Genuine '+media+' Only'),[false,false],name);
+    for(const suffix of ['Genuine '+wrong+' Only','Genuine Sequel '+media+' Only','Genuine '+media+' Only No manual. Case included.'])
+      assert.deepEqual(check(system+' '+name+' '+suffix),[true,true],name+' '+suffix);
+  }
+});
+
 test('Physical CD only is loose media, while soundtrack, demo and bonus discs do not price the game',()=>{
   for(const [name,system] of [['Burning Rangers','Sega Saturn'],['Jet Grind Radio','Sega Dreamcast'],['Folklore','Playstation 3']]) {
     const p={'product-name':name,'console-name':system};
@@ -133,6 +317,191 @@ test('A catalog conjunction cannot hide extra games even when title review is po
     assert.ok(invoke('floorSaleListingMismatch',{title},p,title,true),title);
   }
 });
+test('Collections keep included titles while two separately identified products cannot raise the price', () => {
+  for (const [name,system,tag] of [
+    ['God of War Collection','Playstation 3','PS3'],['Sonic Classic Collection','Nintendo DS','DS'],
+    ['Halo The Master Chief Collection','Xbox One','Xbox One'],['Borderlands The Handsome Collection','Playstation 4','PS4']
+  ]) {
+    const p={'product-name':name,'console-name':system};
+    const one=name+' '+tag+' CIB';
+    for (const both of [tag+' The Witcher Wild Hunt 3 & '+one,one+' and Dark Souls III '+tag]) {
+      assert.match(invoke('floorListingMismatch',both,p,'',true),/Multiple-game/,both);
+      assert.ok(invoke('floorAmazonCandidateMismatch',{title:both,platforms:[system]},p,'cib',true),both);
+    }
+    for (const title of [one,one+' & '+tag+' Disc 1 Manual',one+' & '+tag+' Includes Dark Souls 3',
+        one+' & '+tag+' '+name.split(' ')[0]+' Adventure 2'])
+      assert.equal(invoke('floorListingMismatch',title,p,'',true),null,title);
+  }
+});
+test('Catalog evidence can explain a named bonus disc but never another release, a missing game or seller extras', () => {
+  for (const [series,system,tag] of [['Bayonetta','Wii U','Wii U'],['Example Story','Playstation 3','PS3']]) {
+    const p={id:'52','product-name':series+' 2','console-name':system};
+    const t=series+' 2 + Bonus '+series+' 1 Disc ('+tag+') Complete/CIB with Manual';
+    for(const discContents of [null,{id:'51',bonus:series+' 1'},{id:'52',bonus:'Different 1'},{id:'52',bonus:series+' 3'}])
+      assert.ok(invoke('floorListingMismatch',t,{...p,discContents},'',true),t);
+    p.discContents={id:'52',bonus:series+' 1'};
+    assert.equal(invoke('floorListingMismatch',t,p),null,t);
+    for(const suffix of [' Japanese Import',' + Halo 3',' & Mario Kart 8',' Deluxe Edition',' disc only',' missing disc'])
+      assert.ok(invoke('floorListingMismatch',t+suffix,p,'',true),t+suffix);
+    assert.ok(invoke('floorListingMismatch',t.replace('1 Disc','3 Disc'),p,'',true));
+    assert.ok(invoke('floorListingMismatch',t+' Bonus Not Included',p,'',true));
+    const single={...p,'product-name':series+' 2 (Single Disc)',discContents:null};
+    assert.ok(invoke('floorListingMismatch',t,single,'',true));
+    assert.ok(invoke('floorListingMismatch',series+' 2 Single Disc Version '+tag+' CIB',p,'',true));
+    assert.ok(invoke('floorListingMismatch',series+' 2 '+tag+' 2 Disc Set CIB',single,'',true));
+    assert.equal(invoke('floorListingMismatch',series+' 2 Disc Only '+tag,single,'',true),null);
+    assert.equal(invoke('floorListingMismatch',series+' 2 '+tag+' 2 Disc Set CIB',p,'',true),null);
+  }
+});
+test('Paired releases recognize their own plus sign in either order and keep third games excluded', () => {
+  for(const [left,right,system,tag] of [['Sega GT 2002','JSRF','Xbox','Xbox'],['Alpha Road','Beta Racer','Playstation 2','PS2']]) {
+    const p={id:'33','product-name':left+' & '+right,'console-name':system,discContents:{id:'33',pair:true}};
+    for(const title of [left+' + '+right,right+' + '+left,right+' & '+left]){
+      const t=title+' '+tag+' CIB';
+      assert.equal(invoke('floorListingMismatch',t,p,'',true),null,t);
+      assert.ok(invoke('floorListingMismatch',t+' + Halo 3',p,'',true),t);
+      assert.ok(invoke('floorListingMismatch','Dark Souls 3 & '+t,p,'',true),t);
+    }
+    for(const t of [left,right,left+' & Diablo 3'])assert.ok(invoke('floorListingMismatch',t+' '+tag,p,'',true),t);
+  }
+  const p={'product-name':'Super Mario Bros and Duck Hunt','console-name':'NES'};
+  for(const t of ['Super Mario Bros + Duck Hunt','Duck Hunt + Super Mario Bros'])
+    assert.equal(invoke('floorListingMismatch',t+' NES Cartridge Only',p),null,t);
+});
+test('Title approval cannot admit a separate numbered game listed first or a standalone expansion', () => {
+  for (const [name,system,tag] of [
+    ['Dark Souls III','Playstation 4','PS4'],
+    ['Sonic Rush Adventure','Nintendo DS','DS'],
+    ['Resident Evil 5','Xbox 360','Xbox 360']
+  ]) {
+    const p={'product-name':name,'console-name':system};
+    const single=name+' '+tag+' CIB';
+    for(const title of [tag+' The Witcher Wild Hunt 3 & '+single, 'Diablo II and '+single,
+      single+' & Diablo II',single+' DLC only',single+' expansion disc only',single+' standalone expansion'])
+      assert.ok(invoke('floorListingMismatch',title,p,'',true),title);
+    for(const title of [single,'Disc 1 & '+single,'Day 1 & '+single,single+' No DLC',
+      single+' DLC only available separately',single+' with DLC','Capcom '+single])
+      assert.equal(invoke('floorListingMismatch',title,p,'',true),null,title);
+  }
+  for (const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Ratchet and Clank','Playstation 2'],
+    ['Example Game Standalone Expansion','Playstation 4'],['Borderlands The Handsome Collection','Playstation 4']]) {
+    const p={'product-name':name,'console-name':system};
+    assert.equal(invoke('floorListingMismatch',name+' '+system+' CIB',p,'',true),null,name);
+  }
+});
+test('Truncated competing subtitles require two distinctive adjacent catalog words on the selected system', () => {
+  for(const [base,system,tag,short,tail] of [
+    ['Xenoblade Chronicles 2','Nintendo Switch','Switch','Torna Golden','Country'],
+    ['Example Game','Playstation 4','PS4','Shattered Crystal','Kingdom']
+  ]) {
+    const p={id:'1','product-name':base,'console-name':system};
+    const other={...p,id:'2','product-name':base+' '+short+' '+tail};
+    const title=base+' '+tag+' '+short+' First Print CIB';
+    assert.equal(invoke('floorListingMismatch',title,p,'',true),null);
+    p.otherCatalogTitles=invoke('floorCatalogExtensions',p,[other]);
+    assert.match(invoke('floorListingMismatch',title,p,'',true),/listed separately/);
+    assert.match(invoke('floorAmazonCandidateMismatch',{title,platforms:[system]},p,'cib',true),/listed separately/);
+    assert.equal(invoke('floorListingMismatch',base+' '+short.split(' ')[0]+' '+tag,p,'',true),null);
+    assert.equal(invoke('floorListingMismatch',base+' '+tag+' CIB',p),null);
+    other.otherCatalogTitles=invoke('floorCatalogExtensions',other,[p]);
+    assert.equal(invoke('floorListingMismatch',other['product-name']+' '+tag+' CIB',other),null);
+  }
+});
+test('Broad search keeps distinctive sibling subtitles separate across the same series', () => {
+  for (const [name,platform,other] of [
+    ['Final Fantasy Tactics','Playstation','Final Fantasy IX'],
+    ['Final Fantasy Tactics','Playstation','Final Fantasy Anthology'],
+    ['Need for Speed Carbon','Xbox 360','Need for Speed Most Wanted'],
+    ['Metal Gear Solid Peace Walker','PSP','Metal Gear Solid Portable Ops']
+  ]) {
+    const p={id:'11','product-name':name,'console-name':platform};
+    const sibling={...p,id:'12','product-name':other};
+    const title=other+' '+platform+' Complete CIB';
+    p.otherCatalogTitles=invoke('floorCatalogExtensions',p,[p,sibling]);
+    assert.match(invoke('floorListingMismatch',title,p,'',true),/listed separately/);
+    assert.equal(invoke('floorListingMismatch',name+' '+platform+' CIB',p),null);
+    assert.equal(invoke('floorCatalogExtensions',p,[{...sibling,'console-name':'Wii'}]).length,0);
+  }
+  const anthology={id:'1','product-name':'Final Fantasy Anthology','console-name':'Playstation'};
+  anthology.otherCatalogTitles=invoke('floorCatalogExtensions',anthology,[{...anthology,id:'2','product-name':'Final Fantasy II'}]);
+  for (const text of ['2 discs','two discs','2 PS1 discs','2 playable discs'])
+    assert.equal(invoke('floorListingMismatch','Final Fantasy '+text+' Anthology PS1 CIB',anthology,'',true),null);
+  assert.match(invoke('floorListingMismatch','Final Fantasy II Disc Only PS1',anthology,'',true),/listed separately/);
+  const sample={id:'1','product-name':'Example Series Tactics','console-name':'Playstation'};
+  for (const label of ['Edition','HD','Standard','Collectors Edition','Remake','Special','Limited Edition','Tactics [Greatest Hits]'])
+    assert.equal(invoke('floorCatalogExtensions',sample,[{...sample,id:'2','product-name':'Example Series '+label}]).length,0,label);
+});
+test('A repeated series acronym cannot hide an entire competing release, even with a transposition', () => {
+  for (const [series, suffix, platform, initials, typo] of [
+    ['Need for Speed','Heat','Playstation 4','NFS','NSF'],
+    ['God of War','Ragnarok','Playstation 4','GOW','GWO'],
+    ['Prince of Persia','The Forgotten Sands','Playstation 3','POP','PPO']
+  ]) {
+    const p={id:'21','product-name':series,'console-name':platform};
+    const other={...p,id:'22','product-name':series+' '+suffix};
+    p.otherCatalogTitles=invoke('floorCatalogExtensions',p,[p,other]);
+    for (const tag of [initials,typo]) {
+      const title=series+' '+platform+' '+tag+' '+suffix+' CIB';
+      assert.match(invoke('floorListingMismatch',title,p,'',true),/listed separately/,title);
+      assert.match(invoke('floorAmazonCandidateMismatch',{title,platforms:[platform]},p,'cib',true),/listed separately/,title);
+      assert.doesNotMatch(String(invoke('floorListingMismatch',series+' '+tag+' CIB',p,'',true)),/listed separately/);
+      assert.doesNotMatch(String(invoke('floorListingMismatch',series+' XYZ '+suffix,p,'',true)),/listed separately/);
+      assert.equal(invoke('floorListingMismatch',other['product-name']+' '+platform+' CIB',other),null);
+    }
+  }
+});
+test('A same-platform catalog sibling cannot be restored through a system tag or a missing subtitle', () => {
+  for (const [series, subtitle, system, tag] of [
+    ['Persona 5','Royal','Playstation 4','PS4'],
+    ['Shin Megami Tensei IV','Apocalypse','Nintendo 3DS','3DS'],
+    ['Phoenix Wright Ace Attorney','Justice for All','Nintendo DS','DS'],
+  ]) {
+    const base={id:'1','product-name':series,'console-name':system};
+    const full={...base,id:'2','product-name':series+' '+subtitle};
+    for (const [p,other,conflict] of [[base,full,series+' '+system+' '+subtitle],[full,base,series+' '+tag]]) {
+      const title=conflict+' Complete CIB';
+      // The search can return after we have already checked the same title.
+      invoke('floorListingMismatch',title,p,'',true);
+      p.otherCatalogTitles=invoke('floorCatalogExtensions',p,[p,other]);
+      assert.match(invoke('floorListingMismatch',title,p,'',true),/listed separately/,title);
+      assert.match(invoke('floorAmazonCandidateMismatch',{title,platforms:[system]},p,'cib',true),/listed separately/,title);
+      assert.equal(invoke('floorListingMismatch',p['product-name']+' '+tag+' CIB',p),null);
+      const foreign=invoke('floorCatalogExtensions',p,[{...other,'console-name':'Wii'}]);
+      assert.equal(foreign.length,0);
+      assert.doesNotMatch(String(invoke('floorListingMismatch',title,{...p,otherCatalogTitles:foreign},'',true)),/listed separately/);
+    }
+  }
+});
+test('AI title quotes must add identity evidence and cannot change an installment in a shortened name', () => {
+  for (const [series,short,tag,system] of [
+    ['Shin Megami Tensei Persona','Persona','PS2','Playstation 2'],
+    ['Shin Megami Tensei','Megami Tensei','3DS','Nintendo 3DS'],
+  ]) {
+    const p={'product-name':series+' IV','console-name':system};
+    for(const quote of ['CIB',tag,system,'Tested','C.I.B.','2017','Complete In Box']) assert.equal(invoke('floorAiIdentityQuote',quote,p),false,quote);
+    assert.equal(invoke('floorAiIdentityQuote',short+' IV',p),true);
+    assert.equal(invoke('floorListingMismatch',short+' 4 '+tag+' CIB',p,'',true),null);
+    assert.match(invoke('floorListingMismatch',short+' 3 '+tag+' CIB',p,'',true),/numbered sequel/);
+  }
+  assert.equal(invoke('floorAiIdentityQuote','1942',{'product-name':'1942'}),true);
+});
+test('A positive title decision still needs the edition or its abbreviation', () => {
+  for (const [name,system,tag,edition,alias] of [
+    ['Persona 5','Playstation 4','PS4','Steelbook Edition','Steelbook'],
+    ['Persona 4','Playstation 2','PS2','Greatest Hits','GH'],
+    ['Shin Megami Tensei IV','Nintendo 3DS','3DS','Limited Edition','LE'],
+    ['Example Game','Playstation 3','PS3','Game of the Year Edition','GOTY'],
+    ['Example Series','Playstation 3','PS3','Collectors Edition','CE'],
+    ['Gran Turismo 6','Playstation 3','PS3','Anniversary Edition','Anniv. Ed.'],
+  ]) {
+    const p={'product-name':name+' ['+edition+']','console-name':system};
+    const title=name+' '+tag+' CIB';
+    assert.ok(invoke('floorListingMismatch',title,p,'',true),title);
+    assert.equal(invoke('floorListingMismatch',title+' '+alias,p,'',true),null,alias);
+    assert.ok(invoke('floorListingMismatch',title+' '+alias+' Japan Import',p,'',true));
+  }
+});
+
 test('A known distinct catalog title blocks a mistaken AI restoration on the same system', () => {
   for (const [name, platform, tag, sibling] of [
     ['Baten Kaitos','Gamecube','GameCube','Origins'],
@@ -226,6 +595,16 @@ test('Physical key cards retain the title, year range and exact platform after r
     'Street Fighter 6 Year 1-2 Fighters Edition for Nintendo Switch',
     'Street Fighter 6 Year 1-2 Fighters Edition Nintendo Switch 2 Code Only']) {
     for (const ai of [false,true]) assert.ok(invoke('floorSaleListingMismatch',{title},p,title,ai),title);
+  }
+});
+test('Publisher credits and paired rating labels leave imports and other versions excluded', () => {
+  for (const [name,system,tag] of [['The Last Story','Wii','T-Teen'],['Rune Factory Frontier','Wii','E10+'],
+    ['Story of Seasons','Nintendo 3DS','E10+'],['No More Heroes','Wii','M-Mature']]) {
+    const p={'product-name':name,'console-name':system};
+    const title='XSEED Games '+name+' '+system+' '+tag+' NTSC-U/C';
+    assert.equal(invoke('floorListingMismatch',title,p),null,title);
+    for (const extra of [' Japanese Import',' Deluxe Edition',' + Mario Kart Wii Game'])
+      assert.ok(invoke('floorListingMismatch',title+extra,p),title+extra);
   }
 });
 test('Publisher credits preserve exact editions and never complete a partial disc set', () => {
@@ -416,6 +795,20 @@ test('catalog possessives and Game Boy Color aliases preserve platform, sequel, 
   reject({ 'product-name':'Tetris', 'console-name':'GameBoy' },'Tetris GBC CIB');
   reject({ 'product-name':'Dragon', 'console-name':'GameBoy Color' },'Dragons GBC');
 });
+test('a separate ownership note does not make a lot or hide a second game', () => {
+  for (const [name,system,platform] of [['Pokemon Emerald','GameBoy Advance','GBA'],['Gotcha Force','Gamecube','GameCube'],['Rule of Rose','Playstation 2','PS2']]) {
+    const p={'product-name':name,'console-name':system};
+    const title=name+' '+platform+' Complete CIB';
+    for (const note of ['One Owner','Original Owner','Single-owner']) {
+      const marked=title+', '+note;
+      assert.equal(invoke('floorSaleListingMismatch',{title:marked},p),null,marked);
+      for (const other of [marked+' + Super Mario World',title+' + Super Mario World, '+note,marked+' + Tony Hawk 2']) {
+        assert.ok(invoke('floorSaleListingMismatch',{title:other},p,other,true),other);
+      }
+    }
+  }
+});
+
 test('an additional subtitle stays reviewable without admitting an explicit second game', () => {
   const product = { 'product-name':'Donkey Kong Country 2', 'console-name':'Super Nintendo' };
   const title = "Donkey Kong Country 2 Diddy's Kong Quest SNES CIB";
@@ -981,6 +1374,52 @@ test('Bare box and inserts cannot be rescued by title review, but complete copie
     assert.equal(invoke('floorSaleListingMismatch',{title:full},product),null,full);
   }
 });
+test('A printed handheld code is neither an extra game nor evidence of included media', () => {
+  for (const [name,system,code] of [
+    ['Tetris','GameBoy','DMG-TR-USA'],
+    ["Kirby's Dream Land",'GameBoy','DMG-KY-USA-1'],
+    ['Wario Land 3','GameBoy Color','CGB-AW8A-USA'],
+    ['Mario Kart DS','Nintendo DS','NTR-AMCE-USA'],
+    ['Metroid Fusion','GameBoy Advance','AGB-AMTE-USA']
+  ]) {
+    const product={'product-name':name,'console-name':system};
+    const manual=system+' Manual - '+name+' ('+code+')';
+    const cart=name+' '+system+' '+code+' Authentic Cartridge Only Tested';
+    const complete=name+' '+system+' '+code+' CIB with Manual';
+    for(const title of [manual,cart,complete]) {
+      const condition=title===cart?'loose':'cib';
+      const sales={[condition]:[{title,price:1750}]};
+      const cur={product,condition,sales,quickSales:{sales}};
+      for(const path of ['floorSales','floorQuickSales']) for(const preview of [false,true])
+        assert.equal(!!invoke(path,cur,preview)[0].odd,title===manual,path+' '+title);
+    }
+    const check=title=>invoke('floorSaleListingMismatch',{title},product,title,true);
+    assert.match(check(manual),/manual listed/i);
+    assert.ok(check(cart.replace('USA','EUR')));
+    assert.ok(check(cart.replace('USA','JPN')));
+    assert.ok(check(cart+' + extra game bundle'));
+    assert.ok(check(complete+' [Limited Edition]'));
+  }
+  const gb={'product-name':'Tetris','console-name':'GameBoy'};
+  assert.ok(invoke('floorListingMismatch','Tetris Game Boy DMG-TR-USA 2 Cartridge Only',gb,'',true));
+  assert.ok(invoke('floorListingMismatch','Tetris Game Boy DMG-01 Console with game',gb,'',true));
+  const compatible='Tetris Game Boy for DMG-01 console with game and manual';
+  assert.equal(invoke('floorIncludedConsole',compatible,gb),false);
+  assert.equal(invoke('floorListingMismatch',compatible,gb,'',true),null);
+});
+test('A trailing action adventure genre beside condition details does not require a title override', () => {
+  for(const [name,platform,description] of [
+    ['Ghost of Tsushima','Playstation 4','Playstation PS4 - Ghost of Tsushima Action & Adventure - NEW SEALED GAME'],
+    ['Uncharted 2 Among Thieves','Playstation 3','Uncharted 2 Among Thieves Sony PlayStation 3 PS3 Action Adventure Game Disc Only'],
+    ['Donkey Kong Country Returns','Wii','Nintendo Donkey Kong Country Returns Wii Multiplayer Action Adventure Disc Only']
+  ]){
+    const product={'product-name':name,'console-name':platform};
+    assert.equal(invoke('floorListingMismatch',description,product),null,description);
+    for(const suffix of [' PAL',' Collector Edition',' + extra game bundle'])
+      assert.ok(invoke('floorListingMismatch',description+suffix,product,'',true),description+suffix);
+    assert.ok(invoke('floorListingMismatch',name+' '+platform+' Action Adventure Reborn',product));
+  }
+});
 test('Platform normalization keeps rating and genre fields distinct from extra games', () => {
   for(const [name,platform,listing,other] of [
     ['Persona 4: Dancing All Night','Playstation Vita','Persona 4: Dancing All Night Sony PS Vita - T, Atlus, NTSC-U/C','Persona 5'],
@@ -1119,6 +1558,8 @@ test('Games do not inherit handheld or console sale prices in either listing ord
     ['Tetris','GameBoy','Original Nintendo Gameboy DMG-01 Gray Complete in Box w/ Tetris'],
     ['Super Mario World','Super Nintendo','Rare HTF SNES Super Nintendo APU-01 Console, Super Mario World, clean, CIB'],
     ['Glover','Nintendo 64','Glover (Nintendo 64) CIB with Nintendo 64'],
+    ['Tetris','GameBoy','Tetris Game Boy DMG-01 Console with game'],
+    ['Mario Kart DS','Nintendo DS','Mario Kart DS NTR-001 system w/game included'],
     ['Forza Horizon 4','Xbox One','Xbox One S White with Forza Horizon 4']
   ]) {
     const product={'product-name':name,'console-name':platform,'cib-price':3000};
@@ -1681,6 +2122,25 @@ test('Vanguard publisher credit preserves matching while guides and unrelated pr
     'Working Designs Vanguard Bandits Sega Saturn',
     'Working Designs Vanguard Bandits PS1 PAL',
   ]) assert.ok(invoke('floorListingMismatch',title,p),title);
+});
+
+test('Extra assorted games or multiple extra platforms cannot establish a single game sale', () => {
+  for (const [name, system, loose, extra] of [
+    ['The Simpsons Hit and Run','Gamecube','The Simpsons Hit & Run - Nintendo GameCube - Disc Only','plus assorted Xbox, Wii'],
+    ['Golden Compass','PSP','Golden Compass PSP UMD only','+ assorted DS, GBA games'],
+    ['Gran Turismo 3','Playstation 2','Gran Turismo 3 PS2 disc only','with assorted games'],
+  ]) {
+    const product = {'product-name':name,'console-name':system};
+    const looseRows = [loose,loose+' '+extra].map(title=>({title,price:1000}));
+    const cur = {product,condition:'loose',sales:{loose:looseRows},quickSales:{sales:{loose:looseRows}}};
+    for (const path of ['floorSales','floorQuickSales']) {
+      const result = invoke(path,cur);
+      assert.ok(!result[0].odd,path+' '+loose);
+      assert.ok(result[1].odd,path+' '+extra);
+    }
+    assert.ok(invoke('floorSaleListingMismatch',looseRows[1],product,looseRows[1].title,true));
+    assert.equal(invoke('floorGameMediaMismatch',loose+' with assorted scratches',product) || null,null);
+  }
 });
 
 test('Luigi audit excludes game-themed skins and Mario Maker bundle before outlier pricing', () => {
@@ -2883,6 +3343,14 @@ test('six-month evidence window excludes old sales but retains labeled scarce-sa
     assert.equal(invoke('floorSales',duplicate)[0].ageInfo.recentCount,2,'Duplicates do not establish sales frequency');
     const mismatch=cur(item,{sales:{cib:[old,...recent.slice(0,2),{...recent[2],title:'Example Game PS4 French Version'}]}});
     assert.equal(invoke('floorSales',mismatch)[0].ageInfo.retained,true,'Wrong variants do not count as recent matches');
+    for (const issue of [{failed:true},{serviceError:true},{partial:true},{pending:true},{}]) {
+      sparse.directEbay={result:{state:'ready',sales:[]},shortSearch:{query:'Example PS4',...issue}};
+      const rows=invoke('floorSales',sparse), blocked=Object.keys(issue).length>0;
+      assert.equal(rows[0].odd,blocked,'An unread alternate page cannot establish scarcity');
+      assert.equal(invoke('floorLimitedHistoryHtml',sparse,rows,{}).includes('Search incomplete'),blocked);
+    }
+    sparse.directEbay={result:{state:'ready',sales:[]},shortSearch:{failed:true}};
+    assert.equal(invoke('floorSales',sparse)[0].odd,false,'No alternate query was sent');
     sparse.directEbay={result:{state:'ready',sales:[],more:true}};
     assert.equal(invoke('floorSales',sparse)[0].ageInfo.pending,true,'First-page scarcity is not proof of a slow seller');
     assert.equal(invoke('floorSales',sparse)[0].odd,true);
@@ -2956,6 +3424,48 @@ test('Overseas sales are excluded while North American shipping and premiums rem
     assert.equal(invoke('floorSaleLocation',{sellerCountry:country,locationSource:'ebay-located-in'}),'north-america');
   for(const country of ['Australia','Italy','United Kingdom','Japan','Brazil','Germany'])
     assert.equal(invoke('floorSaleLocation',{sellerCountry:country,locationSource:'ebay-located-in'}),'outside-north-america');
+});
+
+test('Rating labels do not hide a legitimate title, import, later edition or subtitle', () => {
+  for (const [name,system] of [['Xenoblade Chronicles 2','Nintendo Switch'],['Dark Cloud 2','Playstation 2'],['Fable II','Xbox 360']]) {
+    const p = {...item,'product-name':name,'console-name':system};
+    const title = name+' ('+system+') ESRB';
+    assert.equal(invoke('floorListingMismatch',title+' Sealed',p),null);
+    assert.equal(invoke('floorListingMismatch',title+' Complete CIB',p),null);
+    for (const tail of [' Japanese Import', ' Deluxe Edition', ' Unrelated Subtitle', ' + Other Game Bundle'])
+      assert.ok(invoke('floorListingMismatch',title+tail,p),title+tail);
+    assert.ok(invoke('floorListingMismatch',title,{...p,'console-name':'JP '+system}));
+  }
+  assert.equal(invoke('floorListingMismatch','Nintendo Xenoblade Chronicles 2 (Nintendo Switch) ESRB Sealed',
+    {...item,'product-name':'Xenoblade Chronicles 2','console-name':'Nintendo Switch'}),null);
+});
+
+test('Current seller origin survives overlapping reads and differs from the delivery destination', () => {
+  const origin=sellerCountry=>({sellerCountry,locationSource:'ebay-located-in'});
+  for (const place of ['United States, Ships to Italy','Toronto, Canada M5V 2T6','United States 37912-0001'])
+    assert.equal(invoke('floorSaleLocation',origin(place)),'north-america',place);
+  for (const place of ['Japan, Delivery to Canada','London, UK · Ships to United States'])
+    assert.equal(invoke('floorSaleLocation',origin(place)),'outside-north-america',place);
+  for (const [name,platform] of [['Perfect Dark','Nintendo 64'],['Dark Cloud 2','Playstation 2']]) {
+    const product={...item,'product-name':name,'console-name':platform,'cib-price':3000};
+    const canada={id:'280000000001',url:'https://www.ebay.com/itm/280000000001',title:name+' '+platform+' CIB',
+      date:invoke('floorSaleAgeWindow').today,price:2499,shipping:1250,state:'sold',conditionText:'Pre-Owned',...origin('Canada')};
+    const japan={...canada,...origin('Japan')};
+    const sample=(a,b,check)=>cur(product,{sales:{cib:[]},ebayChecks:{results:check?{[canada.id]:check}:{}},
+      directEbay:{result:{state:'ready',sales:[a]},shortSearch:{sales:[b]}}});
+    for (const [first,second] of [[canada,japan],[japan,canada]]) {
+      const row=verdict=>invoke('floorSales',sample(first,second,verdict))[0];
+      assert.equal(row().exclusion,'Seller outside North America');
+      assert.equal(row({state:'sold',price:2499,...origin('Not specified')}).odd,true);
+      assert.equal(row({state:'sold',price:2499,...origin('Canada')}).odd,false);
+    }
+    assert.equal(invoke('floorSales',sample(canada,{...japan,price:999}))[0].odd,false);
+    const missing={...canada,shipping:null};
+    assert.equal(invoke('floorMergeCurrentEvidence',missing,{...canada,...origin('Toronto, Canada')}).shipping,1250);
+    assert.equal(invoke('floorMergeCurrentEvidence',missing,{...canada,...origin('United States')}).shipping,null);
+    assert.equal(invoke('floorMergeCurrentEvidence',missing,{...canada,date:'2020-09-03'}).shipping,null);
+    assert.equal(invoke('floorMergeCurrentEvidence',{...canada,shipping:0},canada).shipping,0);
+  }
 });
 
 test('matching variants and ordinary packaging remain eligible while unconfirmed special editions do not', () => {
@@ -3265,6 +3775,125 @@ test('named collections cannot raise the standard game price, including the Valo
   run('settings.floorPremiums=savedCollectionTestPremiums');
 });
 
+test('short catalog names keep the season, tour, and numbered handheld game', () => {
+  for (const [name,system,good,bad] of [
+    ['Tiger Woods 2005','Xbox','Tiger Woods PGA Tour 2005','Tiger Woods PGA Tour 2004'],
+    ['Madden 2005','Playstation 2','Madden NFL 05','Madden NFL 06'],
+    ['Just Dance 2017','Wii','Just Dance 17','Just Dance 16'],
+    ['Tony Hawk','GameBoy Color',"Tony Hawk's Pro Skater","Tony Hawk's Pro Skater 2"],
+    ['Tony Hawk 2','GameBoy Advance',"Tony Hawk’s Pro Skater 2","Tony Hawk’s Pro Skater 3"]
+  ]) {
+    const p = { ...item, 'product-name':name, 'console-name':system };
+    const check = label => invoke('floorListingMismatch',label+' - '+system+' CIB',p);
+    assert.equal(check(good), null, good);
+    for (const other of [bad, good+' and '+bad, good+' PAL', good+' Deluxe Edition']) assert.ok(check(other),other);
+    assert.equal(invoke('floorAmazonCandidateMismatch',{title:good,platforms:[system]},p,'cib',true),null,good);
+    assert.ok(invoke('floorAmazonCandidateMismatch',{title:bad,platforms:[system]},p,'cib',true),bad);
+  }
+});
+test('a repeated full name can also hide a different subtitle before or after the selected game', () => {
+  for (const [name,subtitle,system] of [
+    ["Assassin's Creed",'Black Flag','Xbox 360'],
+    ["Dragon's Dogma",'Dark Arisen','Playstation 3'],
+    ['Castlevania Aria of Sorrow','Revisited','GameBoy Advance']
+  ]) {
+    const p = { ...item, 'product-name':name, 'console-name':system };
+    for (const label of [name+' & '+name+' '+subtitle,name+' '+subtitle+' and '+name])
+      assert.ok(invoke('floorListingMismatch',label+' '+system+' CIB',p,'',true),label);
+    for (const extra of ['Manual','Map','Black Label','Original Case'])
+      assert.equal(invoke('floorListingMismatch',name+' and '+name+' '+extra+' '+system+' CIB',p),null,extra);
+  }
+});
+test('repeated series names can hide a second game with a different subtitle', () => {
+  for (const [name,other,system] of [
+    ['Tony Hawk American Sk8land',"Tony Hawk's Pro Skater 2",'Nintendo DS'],
+    ['Grand Theft Auto Liberty City Stories','Grand Theft Auto Vice City Stories','PSP'],
+    ['Super Mario Galaxy','Super Mario Sunshine','Wii'],
+    ['Fire Emblem Awakening','Fire Emblem Fates Conquest','Nintendo 3DS']
+  ]) {
+    const p = { ...item, 'product-name':name, 'console-name':system };
+    for (const list of [name+' and '+other,other+' & '+name,name+' + '+other]) {
+      const title = list+' '+system+' CIB';
+      assert.ok(invoke('floorListingMismatch',title,p),title);
+      assert.ok(invoke('floorListingMismatch',title,p,'',true),title);
+    }
+    for (const note of ['Tested and Working','with Manual & Inserts','& '+name+' Manual'])
+      assert.equal(invoke('floorListingMismatch',name+' '+note+' '+system+' CIB',p),null,name+' '+note);
+  }
+});
+test('separate quantities and edition markers survive review without dropping single copies', () => {
+  for (const [name,system] of [["Dragon's Dogma 2",'Playstation 5'],["Assassin's Creed",'Xbox 360'],["Kirby's Epic Yarn",'Wii']]) {
+    const p = { ...item, 'product-name':name, 'console-name':system };
+    for (const label of ['2 Pack '+name,name+' 2-pack',name+' x2','2x '+name,name+' Pack of 2',name+' LTD Edt',name+' Limited Ed.',name+' Walmart Variant',name+' Target Edition',name+' Black Flag',name+' Black Ops']) {
+      const title = label+' '+system+' CIB';
+      assert.ok(invoke('floorListingMismatch',title,p,'',true),title);
+    }
+    for (const note of ['Black Label','Black Case','Black Disc','with Manual and Map','Original Pack-in Inserts','2 copies sold','2x discs','2x maps','with Walmart sticker']) {
+      const reason = invoke('floorGameAccessoryMismatch',name+' '+note+' '+system,p);
+      assert.notEqual(reason,'Multiple copies of the game',note);
+    }
+    for (const note of ['Non Factory Sealed','non-factory seal','non sealed','non factory shrink wrap'])
+      assert.equal(invoke('floorOdd',{title:name+' '+note},'new',null,p),true,note);
+    for (const note of ['Brand New Factory Sealed','New Sealed Never Opened','New Factory Sealed, non smoking home'])
+      assert.equal(invoke('floorOdd',{title:name+' '+note},'new',null,p),false,note);
+  }
+});
+test('Only eligible complete game listings with sealed inserts reenter CIB, once', () => {
+  for(const [name,system] of [['Kid Icarus Uprising','Nintendo 3DS'],['Splatoon 2','Nintendo Switch']]) {
+    const p = { ...item, id:'321', 'product-name':name, 'console-name':system };
+    const row = {title:name+' '+system+' Complete CIB with Sealed AR Cards', sourcePcId:'321',
+      sourceCondition:'new', price:2999, date:'2026-11-10', url:'https://www.ebay.com/itm/139000000001'};
+    const input = {cib:[],new:[row,{...row}]};
+    const list = invoke('floorCatalogConditionRows',input,'cib',p);
+    assert.equal(list.length,1);
+    assert.equal(list[0].sourceCondition,'new');
+    assert.equal(input.cib.length,0);
+    assert.equal(input.new[0].recovered,undefined);
+    assert.equal(invoke('floorCatalogConditionRows',{...input,cib:[row]},'cib',p).length,1);
+    for(const change of [{sourcePcId:'456'},{url:''},{title:row.title+' Japanese Import'},
+      {title:row.title+' Game Factory Sealed'},{title:row.title+' No Game'},
+      {title:name+' '+system+' Sealed AR Cards Only'},{title:row.title.replace('Complete CIB','Not CIB')},
+      {title:row.title+' Limited Edition'},{title:row.title.replace('Complete CIB','')}])
+      assert.equal(invoke('floorCatalogConditionRows',{new:[{...row,...change}]},'cib',p).length,0,JSON.stringify(change));
+  }
+});
+test('Distinguish games with sealed insert cards from sealed games and merchandise', () => {
+  for (const [name,system] of [['Kid Icarus Uprising','Nintendo 3DS'],['Splatoon 2','Nintendo Switch'],['Halo Wars 2','Xbox One']]) {
+    const p = { ...item, 'product-name':name, 'console-name':system };
+    const base = name+' '+system+' ';
+    for (const note of ['Complete with Sealed AR Cards','CIB w/ Unopened Promo Card','CIB Sealed Cards Works Tested']) {
+      const title = base+note;
+      assert.equal(invoke('floorOdd',{title},'cib',null,p),false,title);
+      assert.equal(invoke('floorOdd',{title},'new',null,p),true,title);
+    }
+    for (const note of ['Factory Sealed with Sealed AR Cards','Brand New Sealed with AR cards']) {
+      const title = base+note;
+      assert.equal(invoke('floorOdd',{title},'cib',null,p),true,title);
+      assert.equal(invoke('floorOdd',{title},'new',null,p),false,title);
+    }
+    for (const note of ['New Sealed AR Cards Only','AR Cards','CIB Action Figure','Brand New Sealed Headset','Wireless Headset Compatible With Nintendo Switch','Gaming Headphones','Charging Dock','Plush','Wall Poster']) {
+      assert.ok(invoke('floorListingMismatch',base+note,p,'',true),note);
+    }
+    for (const note of ['CIB Complete with AR Cards','No Headset','Headset required','Works with Wireless Headset','VR Headset sold separately']) {
+      assert.equal(invoke('floorGameAccessoryMismatch',base+note,p),null,note);
+    }
+    assert.equal(invoke('floorListingMismatch',name+' Wireless Headset Sold Separately '+system+' CIB',p),null,name);
+  }
+});
+test('New checks read explicit seal and play claims in context', () => {
+  for (const [name,system] of [['Crackdown','Xbox 360'],['Just Dance 4','Wii'],['Horizon Zero Dawn','Playstation 4']]) {
+    const p = { ...item, 'product-name':name, 'console-name':system };
+    const base = name+' '+system+' ';
+    for (const note of ['New Re-Wrap','New Store Sealed','New Seal Has Been Removed','New Not Original Seal','New Re-Shrink Wrapped','New Never Played But Opened','New Never Opened Disc Tested','Not A Reseal - Used']) {
+      assert.equal(invoke('floorOdd',{title:base+note},'new',null,p),true,note);
+    }
+    for (const note of ['New Sealed Never Opened or Played','Factory Sealed Not A Re-seal','Factory Sealed Never Before Used','New Not Rewrapped','Never Tested Or Played']) {
+      assert.equal(invoke('floorOdd',{title:base+note},'new',null,p),false,note);
+    }
+    assert.ok(invoke('floorListingMismatch',name+' Remastered '+system,p,'',true),name);
+    assert.equal(invoke('floorListingMismatch',name+' Remastered '+system,{...p,'product-name':name+' Remastered'}),null,name);
+  }
+});
 test('PS1 Tony Hawk accepts its Pro Skater title without admitting sequels, bundles or graded copies', () => {
   const product = { ...item, id: '12916', 'product-name': 'Tony Hawk', 'console-name': 'Playstation', 'cib-price': 1649 };
   const titles = ["Tony Hawk's Pro Skater PlayStation PS1 CIB Tested", 'Tony Hawks Pro Skater (Sony PlayStation 1, 1999) Complete',
@@ -3686,6 +4315,54 @@ test('Numbered compilations keep their own games and reject bundles with more se
   assert.equal(result.r.price,8000);
 });
 
+test('Annual games keep the specific season despite other dates or a permissive title review', () => {
+  for(const [game,system,same,wrong,extra] of [
+    ['NFL Blitz 2000','Nintendo 64','NFL Blitz 2000','NFL Blitz 2001','2001'],
+    ['NCAA Football 2006','Playstation 2','NCAA 06 Football','NCAA Football 05','07'],
+    ['Madden NFL 25','Playstation 5','Madden 25','Madden NFL 24','24'],
+    ['MLB The Show 23','Playstation 4','MLB The Show 2023','MLB The Show 22','22'],
+    ['NBA 2K2','Sega Dreamcast','NBA 2K2','NBA 2K','2K1'],
+    ['NBA 2K24','Playstation 5','NBA2K24','NBA 2K23','2K23'],
+    ['Just Dance 2022','Nintendo Switch','Just Dance 2022','Just Dance 2023','2023']
+  ]) {
+    const p={'product-name':game,'console-name':system};
+    const match=(title,ai=false)=>invoke('floorListingMismatch',title+' ('+system+', 2021) CIB',p,'',ai);
+    assert.equal(match(same),null,game);
+    for(const title of [wrong,game+' and '+wrong,game+' and '+extra,game+' & '+extra,same+' Deluxe Edition'])
+      assert.ok(match(title,true),title);
+  }
+  const p={'product-name':'NCAA Football 2006','console-name':'Playstation 2'};
+  assert.equal(invoke('floorListingMismatch','NCAA Football 06 (Sony PlayStation 2, 2005) CIB Complete W/Manual',p),null);
+  for(const name of ['Super Mario 64','Starcraft 64']) {
+    const same={'product-name':name,'console-name':'Nintendo 64'};
+    assert.equal(invoke('floorAnnualListing',name+' N64 1999',same).title,name+' N64 1999');
+  }
+});
+test('Repeated PlayStation labels keep only the selected generation', () => {
+  for(const [game,n] of [['MLB The Show 23',4],['NCAA Football 2006',2],['Madden NFL 25',5]]) {
+    const p={'product-name':game,'console-name':'Playstation '+n};
+    const match=v=>invoke('floorListingMismatch',game+' (PS'+n+', PLAYSTATION'+v+') BRAND NEW AND FACTORY SEALED',p,'',true);
+    assert.equal(match(n),null,game);
+    assert.ok(match(n%5+1),game);
+  }
+});
+test('Platinum Family Hits and two-game combos remain separate after title review', () => {
+  for (const [game,extra] of [['Viva Pinata','Banjo Kazooie'],['Kung Fu Panda','LEGO Indiana Jones']]) {
+    const base={'product-name':game,'console-name':'Xbox 360'};
+    const family={...base,'product-name':game+' [Platinum Family Hits]'};
+    const match=(p,t)=>invoke('floorListingMismatch',t+' Xbox 360 CIB',p,'',true);
+    assert.equal(invoke('floorStandardGame',family),null);
+    assert.equal(match(base,game),null);
+    assert.ok(match(base,game+' Platinum Family Hits'));
+    assert.ok(match(family,game));
+    assert.ok(match(family,game+' Platinum Hits'));
+    assert.equal(match(family,game+' Platinum Family Hits'),null);
+    assert.ok(match(base,extra+' & '+game+' combo'));
+    assert.equal(match(base,game+' Case & Manual Combo'),null);
+    const combo=extra+' and '+game+' Combo';
+    assert.equal(match({...base,'product-name':combo},combo),null);
+  }
+});
 test('GTA IV reprints reject IV and V bundles despite duplicate numerals and intervening labels', () => {
   const p={'product-name':'Grand Theft Auto IV [Platinum Hits]','console-name':'Xbox 360','cib-price':1040};
   const bundles=[
@@ -3832,6 +4509,50 @@ test('quick sales locally reject mismatches and outliers, retain history and rem
   assert.doesNotMatch(html, /data-sale="/);
   assert.match(invoke('floorQuickSalesHtml', { ...c, showAll: true }, basis), /\$19\.95/);
   assert.match(invoke('floorQuickSalesHtml', { ...c, quickSales: { error: '<offline>' } }, {}), /&lt;offline&gt;/);
+});
+
+test('System in a software title keeps game pricing and review while consoles and accessories retain hardware rules', () => {
+  for(const [name,platform] of [['System Shock','Playstation 5'],['Metal Arms Glitch in the System','Xbox']]) {
+    const p={...item,'product-name':name,'console-name':platform,genre:'Action & Adventure','cib-price':1200};
+    assert.equal(invoke('floorConsoleProduct',p),false);
+    assert.equal(invoke('floorIsHardware',p),false);
+    assert.equal(invoke('floorQuickPricing',cur(p,{quickPricingEnabled:true})),true);
+    assert.equal(invoke('floorIsHardware',{...p,genre:'Systems'}),true);
+  }
+  for(const name of ['Super Nintendo Entertainment System','Nintendo Switch System','System Controller','System Only','Sega Master System','System Bundle','System PS5 Slim']) {
+    const p={...item,'product-name':name,genre:'Action & Adventure'};
+    assert.equal(invoke('floorIsHardware',p),true,name);
+  }
+});
+
+test('quick pricing counts a linked transaction once and keeps distinct copies', () => {
+  for (const [game,platform] of [["Mirror's Edge",'Playstation 3'],['The Order: 1886','Playstation 4']]) {
+    const product={...item,'product-name':game,'console-name':platform,'cib-price':1425};
+    const rows=[2400,1100,1000,900].map((price,i)=>({title:game+' '+platform+' CIB Complete',
+      date:'2025-12-20',url:'https://www.ebay.com/itm/'+(112233445566+i),price}));
+    const repeated=row=>({...row,url:row.url+'?tracking=1'});
+    const card=stock=>cur(product,{quickSales:{sales:{cib:stock}}});
+    const doubled=card([rows[0],repeated(rows[0]),...rows.slice(1)]);
+    assert.equal(invoke('floorQuickBasis',doubled).basis,1100);
+    assert.match(invoke('floorQuickSalesHtml',doubled,{}),/Duplicate eBay sale/);
+    assert.equal(invoke('floorQuickBasis',card([...rows.slice(0,3),repeated(rows[2])])).basis,2400);
+    assert.equal(invoke('floorQuickBasis',card([...rows,{...rows[0],url:'https://www.ebay.com/itm/123456780000'}])).basis,2400);
+    assert.equal(invoke('floorQuickBasis',card([...rows,{...rows[0],date:'2025-12-19'}])).basis,2400);
+    assert.equal(rows[0].exclusion,undefined);
+  }
+});
+test('impossible supplied dates stay visible but cannot drive pricing or count as sold evidence', () => {
+  const product={...item,'product-name':'Dark Cloud','console-name':'Playstation 2','cib-price':1425};
+  const id='123456789011', sale={id,title:'Dark Cloud PS2 Complete CIB',price:2400,state:'sold',url:'https://www.ebay.com/itm/'+id};
+  for (const date of ['','2026-02-29','2025-04-31','2099-01-01']) {
+    const sales={cib:[{...sale,date},{...sale,url:'https://www.ebay.com/itm/123456789012',date:'2024-02-29',price:1100}]};
+    const c=cur(product,{sales,quickSales:{sales}});
+    assert.equal(invoke('floorQuickBasis',c).basis,1100);
+    assert.equal(invoke('floorResult',c).b.basis,1100);
+    assert.match(invoke('floorSales',c)[0].mismatch,/sale date/);
+    assert.equal(invoke('floorEbayPageSales',{sales:[sales.cib[0]]}).length,0);
+  }
+  assert.equal(invoke('floorEbayPageSales',{sales:[{...sale,date:'2024-02-29'}]}).length,1);
 });
 
 test('NBA 2K22 quick pricing rejects the Switch console and high outlier without marketplace research', () => {
@@ -4606,6 +5327,33 @@ test('stock controllers exclude multiple units and TMR/Hall upgrades across pric
   const c = cur(p,{condition:'loose',sales:{loose:[...rejected.map(title=>({title,price:8317,date})),{title:valid,price:4999,date}]}});
   assert.equal(invoke('floorSales',c).filter(s=>!s.odd && !s.outlier).length,1);
   assert.equal(invoke('floorResult',c).b.basis,4999,'The valid single controller sets the baseline');
+});
+
+test('Controller generation, quantity, extras and explicit faults stay separate', () => {
+  for (const [platform,name,ok,bad] of [
+    ['Playstation 4','Playstation 4 Dualshock 4 Black Controller','Sony PS4 DualShock 4 Controller Black','2x Sony PS4 DualShock 4 Controllers Black'],
+    ['Xbox 360','Black Xbox 360 Wireless Controller','Xbox 360 Wireless Controller Black','2 Microsoft Xbox 360 Wireless Controllers'],
+    ['Nintendo Switch 2','Nintendo Switch 2 Pro Controller','Nintendo Switch 2 Pro Controller','2 Nintendo Switch 2 Pro Controllers'],
+    ['Nintendo Switch','Nintendo Switch Pro Controller','Nintendo Switch Pro Controller no stick drift','Nintendo Switch Pro Controller OEM NEW DEFECTIVE Stick Drift'],
+    ['Wii','White Wii Remote','White Wii Remote without Nunchuk','Nintendo Wii RVL-003 White Wii Remote W/ Nunchuck OEM Tested'],
+    ['Wii','White Wii Remote','White Wii Remote Nunchuk sold separately','2 Wii Remotes'],
+    ['Gamecube','Wavebird Wireless Controller','WaveBird Wireless Controller w/ Receiver Dongle','Nintendo GameCube WaveBird Controller DOL-005 Wireless Receiver Dongle OEM']
+  ]) {
+    const p = {'product-name':name,'console-name':platform,genre:'Accessories'};
+    assert.equal(invoke('floorControllerMismatch',ok,p),null,ok);
+    assert.ok(invoke('floorControllerMismatch',bad,p),bad);
+  }
+});
+test('Distinguish standard consoles from alternative loading mechanisms and case modifications', () => {
+  const nes = {'product-name':'Nintendo NES Console','console-name':'NES',genre:'Systems'};
+  const top = {...nes,'product-name':'Nintendo NES Top Loader Console'};
+  const slim = {'product-name':'Slim Playstation 2 System','console-name':'Playstation 2',genre:'Systems'};
+  assert.ok(invoke('floorConsoleListingMismatch','Nintendo NES-101 Control Deck',nes));
+  assert.ok(invoke('floorConsoleListingMismatch','Original Nintendo NES System',top));
+  assert.equal(invoke('floorConsoleListingMismatch','Nintendo NES-101 Top Loader Console',top),null);
+  assert.equal(invoke('floorConsoleListingMismatch','Nintendo NES Console not a Top Loader',nes),null);
+  assert.ok(invoke('floorConsoleListingMismatch','Slim Playstation 2 System w/ Clear Purple Shell',slim));
+  assert.equal(invoke('floorConsoleListingMismatch','Slim PlayStation 2 System black tested',slim),null);
 });
 
 test('WaveBird quantities and lots cannot price a single controller across sources', () => {
