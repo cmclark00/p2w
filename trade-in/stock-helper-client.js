@@ -42,8 +42,8 @@ function ebayHelperRequest(type, url, mode = 'manual', query, page = 1, refresh 
       if (event.data.type === 'P2W_EBAY_ACK') acknowledged = true;
       if (event.data.type === 'P2W_EBAY_RESULT' && acknowledged) finish(event.data.result || { state: 'unknown' });
     };
-    const probe = setTimeout(() => { if (!acknowledged) finish(null); }, 800);
-    const deadline = setTimeout(() => finish({ state: 'unknown' }), type === 'P2W_EBAY_PING' ? 2500 : 28000);
+    const probe = setTimeout(() => { if (!acknowledged) finish(null); }, 1800);
+    const deadline = setTimeout(() => finish({ state: 'unknown' }), type === 'P2W_EBAY_PING' ? 4500 : 44000);
     window.addEventListener('message', receive);
     window.postMessage({ type, nonce, url, query, page, refresh, order, protocol: 2, mode }, location.origin);
   });

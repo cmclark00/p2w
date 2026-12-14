@@ -33,12 +33,20 @@ async function finishEbaySearch(job, result) {
 function readEbaySearchJob(job) {
   return readEbayTab(job, { type: 'P2W_EBAY_SEARCH_READ', query: job.query, page: job.page, order: job.order }, finishEbaySearch);
 }
+// Allow the content script its 12s observation window after navigation.
+// Both phases still share a fixed queue limit.
+function ebaySearchWatch(job, ms) {
+  clearTimeout(job.activeTimer);
+  job.activeTimer = setTimeout(() => finishEbaySearch(job, ebaySearchUnknown(job.readerReady
+    ? 'The eBay results reader did not finish before the timeout.'
+    : 'The eBay search tab did not return readable results before the timeout.')), ms);
+}
 function pumpEbaySearch() {
   if ([...ebaySearchJobs.values()].some(j => j.running)) return;
   const job = [...ebaySearchJobs.values()].find(j => !j.done);
   if (!job) return;
   job.running = true;
-  job.activeTimer = setTimeout(() => finishEbaySearch(job, ebaySearchUnknown('The eBay search tab did not return readable results before the timeout.')), 18000);
+  ebaySearchWatch(job, 26000);
   chrome.tabs.create({ url: ebaySearchUrl(job.query, job.page, job.order), active: false }).then(tab => {
     job.tabId = tab.id;
     if (job.done) { chrome.tabs.remove(tab.id).catch(() => {}); return; }
@@ -58,7 +66,7 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
     if (ebaySearchJobs.size >= 3) { respond(ebaySearchUnknown('The helper is busy with other eBay searches.')); return false; }
     const job = { query, page, order, key, waiters: [{ owner: sender.tab.id, nonce: m.nonce, respond }] };
     // Includes time in queue so callers never abandon a still-running job silently.
-    job.timer = setTimeout(() => finishEbaySearch(job, ebaySearchUnknown('The eBay search exceeded the helper time limit.')), 24000);
+    job.timer = setTimeout(() => finishEbaySearch(job, ebaySearchUnknown('The eBay search exceeded the helper time limit.')), 40000);
     ebaySearchJobs.set(key, job); pumpEbaySearch(); return true;
   }
   if (m?.type === 'P2W_EBAY_SEARCH_READY' && sender.frameId === 0) {
@@ -75,7 +83,10 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
       const expected = terms[0] === job.query && Number(u.searchParams.get('_pgn') || 1) === job.page
         && u.searchParams.get('_sop') === (job.order === 'recent' ? '13' : '16')
         && u.searchParams.get('LH_Sold') === '1' && u.searchParams.get('LH_Complete') === '1';
-      if (expected) readEbaySearchJob(job);
+      if (expected) {
+        if (!job.readerReady) { job.readerReady = true; ebaySearchWatch(job, 15000); }
+        readEbaySearchJob(job);
+      }
       else if (!job.statusRequested) {
         job.statusRequested = true;
         chrome.tabs.sendMessage(job.tabId, { type:'P2W_EBAY_SEARCH_STATUS', query:terms[0] || '' }).then(status => {

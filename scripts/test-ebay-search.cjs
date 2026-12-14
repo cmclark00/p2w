@@ -1250,6 +1250,17 @@ async function checkScarfaceShortSearch() {
   const a = send(query), b = send(query), other = send('Road Redemption PS4'); await flush();
   assert.equal(created.length, 1); assert.equal(created[0].active, false);
   assert.equal(new URL(created[0].url).searchParams.get('LH_Sold'), '1'); assert.equal(new URL(created[0].url).searchParams.get('_sop'), '16');
+  assert.equal(new URL(created[0].url).searchParams.has('LH_ItemCondition'),false,'Read all seller grades');
+  {
+  const slowTab={tab:{id:10},frameId:0,url:created[0].url};
+  const beforeReady=new Set(timers);
+  const announce=()=>listeners[1]({type:'P2W_EBAY_SEARCH_READY'},slowTab,()=>{});
+  announce();
+  assert.equal([...timers].filter(t=>!beforeReady.has(t)).length,1,'One reader timer replaces the navigation timer');
+  const observed=new Set(timers);
+  announce();
+  assert.deepEqual(timers,observed,'Repeated ready messages cannot extend the deadline');
+  }
   requests[0].resolve(ready([sold])); await a; await b; await flush();
   assert.equal(created.length, 2); assert.ok(removed.includes(10));
   assert.equal((await send(query)).sales.length, 1); assert.equal(created.length, 2, 'Five-minute cache avoids repeat searches');
@@ -1416,11 +1427,11 @@ async function checkScarfaceShortSearch() {
   assert.equal((await pageWindow.P2WEbayHelper.search(query, 2)).order, 'price', 'The worker separates ranked and recent results');
   // Reproduce a green header immediately followed by an unanswered search.
   const client = pageWindow.P2WEbayHelper, statuses = [];
-  worker.chrome.runtime.getManifest = () => ({ version:'1.1.18' });
+  worker.chrome.runtime.getManifest = () => ({ version:'1.1.19' });
   client.onStatus = h => statuses.push(invoke(ctx,'floorHelperStatusInfo',h).state);
   messages.length=0;
   const [header,available]=await Promise.all([client.status(),client.targetedAvailable()]);
-  assert.equal(header.version,'1.1.18'); assert.ok(available);
+  assert.equal(header.version,'1.1.19'); assert.ok(available);
   assert.equal(messages.length,1,'Concurrent checks share one live handshake');
   offline=true;
   const lost=await client.search(query);

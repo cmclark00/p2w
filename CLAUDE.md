@@ -1053,7 +1053,7 @@ The site's **only server-side code**. Everything else is static.
     promotion or managed-enrollment flow. Update needed expands the same guide.
     Connection checks run on entering Floor Pricing, window focus and
     individual eBay checks. Concurrent checks share an in-flight probe. Ready
-    requires 1.1.18+ and protocol 2/targeted/search/pagination/location/searchRetry/
+    requires 1.1.19+ and protocol 2/targeted/search/pagination/location/searchRetry/
     recentSearch capabilities. A missed handshake gets a delayed recheck and
     a dropped ranked search can retry once. Only a responding helper can be
     marked outdated. Keep manual search retry available after missed replies. Staff extract to a permanent folder, Load unpacked once, then replace
@@ -1210,7 +1210,10 @@ The site's **only server-side code**. Everything else is static.
     partial results without diagnostic metadata explicitly say the cause was not
     reported. These labels never alter eligibility, partial flags or pricing and
     work with existing helpers. Helper 1.1.9 adds a fresh-page retry capability.
-    Searches stay broad across seller grades.
+    Searches stay broad across seller grades. Helper 1.1.19 arms a
+    separate reader timer once for the expected tab and URL. The overall
+    limits are 40s for a search and 32s for an item including queue time.
+    Count skipped cards only for page load progress. Keep them unverified.
     Error pages pause automatic item and search requests in the pricing tab
     for three seconds. Keep the warning without reloading a partial page if
     at least ten valid rows per skipped card include an eligible direct match.

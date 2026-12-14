@@ -137,7 +137,9 @@ if (typeof chrome !== 'undefined') {
       if (signature !== last) { last = signature; changedAt = now; }
       const count = document.querySelector('#srp-results-heading')?.textContent.trim().match(/^([\d,]+)\+? results? for\b/i);
       const expected = count ? Math.min(120, Number(count[1].replace(/,/g, '')) - ((message.page ?? 1) - 1) * 120) : 0;
-      const fullPage = expected > 0 && value.sales.length >= expected;
+      // Count skipped cards only for page-load progress. Never treat
+      // them as sales. Keep the partial warning and normal retry rules.
+      const fullPage = expected > 0 && value.sales.length + (value.skipped || 0) >= expected;
       if (now - started >= 12000 || value.serviceError && now - changedAt >= 500 || value.state === 'ready' && (document.readyState === 'complete' || fullPage) && now - started >= 2000 && now - changedAt >= 1000) {
         clearInterval(timer); respond(value);
       }

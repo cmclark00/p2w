@@ -78,7 +78,7 @@ function pumpEbay() {
     if (ebayRunning >= 2) break;
     if (job.running || job.done) continue;
     job.running = true; ebayRunning++;
-    job.timer = setTimeout(() => finishEbay(job, null), 12000);
+    job.timer = setTimeout(() => finishEbay(job, null), 20000);
     chrome.tabs.create({ url: job.target.url, active: false }).then(async tab => {
       job.tabId = tab.id;
       if (job.done) { try { await chrome.tabs.remove(tab.id); } catch (_) {} return; }
@@ -105,15 +105,23 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     if (cached && ttl && Date.now() / 1000 - cached.checkedAt < ttl) { respond(cached); return false; }
     if (ebayJobs.size >= 8) { respond(ebayUnknown()); return false; }
     const job = { target, waiters: [{ owner: sender.tab.id, nonce: message.nonce, respond }], done: false };
-    // Eight requests at two per wave can exceed the client's 28s
+    // Eight requests at two per wave can exceed the client
     // deadline. Bound queue + active time, not just time in the tab.
-    job.queueTimer = setTimeout(() => finishEbay(job, null), 24000);
+    job.queueTimer = setTimeout(() => finishEbay(job, null), 32000);
     ebayJobs.set(target.id, job);
     pumpEbay(); return true;
   }
   if (message?.type === 'P2W_EBAY_READY' && sender.frameId === 0) {
     const target = ebayTarget(sender.url), job = target && ebayJobs.get(target.id);
-    if (job && job.tabId === sender.tab?.id) readEbay(job);
+    if (job && job.tabId != null && job.tabId === sender.tab?.id) {
+      // Allow the original's 9s reader time even after slow navigation.
+      if (!job.readerReady) {
+        job.readerReady = true;
+        clearTimeout(job.timer);
+        job.timer = setTimeout(() => finishEbay(job, null), 12000);
+      }
+      readEbay(job);
+    }
   }
   return false;
 });
