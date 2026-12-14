@@ -53,5 +53,19 @@ run(fs.readFileSync('trade-in/app.js','utf8').replace(/\binit\(\);\s*$/, ''));
  ctx.retry=async (route,{body})=>{assert.equal(body.id,full.id); if(++count===1)throw Error('offline');return {saved:true};};
  await run('saveFloorDecision(full,retry)'); assert.equal(count,2);assert.equal(el.hidden,true);
  await run('saveFloorDecision(full,async()=>{throw Error("offline")})');assert.equal(el.hidden,false);
+ // The sale, title status and rejected alternatives should describe the grade that set the price.
+ const held=run(`const minimum={...card,condition:'new',directEbay:null,product:{...card.product,'new-price':1500,'cib-price':1499},
+   sales:{new:[{title:'Example Game PS3 Brand New Sealed',price:1599,date:new Date().toISOString().slice(0,10)}]},
+   aiReviews:{[floorAiScope(card,true)]:{checked:new Set(['cib'])}}};
+   const heldResult=floorResult(minimum);
+   floorHistoryDecision(minimum,heldResult.b,heldResult.r,[],false)`);
+ assert.match(held.source,/CIB/);assert.equal(held.price,2000);assert.equal(held.basis,1975);
+ assert.equal(held.sale.item,'123456789011');assert.equal(held.higher.length,1);
+ assert.equal(held.ai,'Titles checked');assert.equal(held.quick,true);assert.equal(held.timeout,false);
+ assert.match(held.research,/CIB minimum/);
+ assert.equal(run("floorHistoryDecision({...minimum,directEbay:{timedOut:true}},heldResult.b,heldResult.r,[],false).timeout"),true);
+ assert.equal(run(`const updated={price:1,cibReference:{price:20},recheck:{price:2000,condition:'new',cibReference:{price:2000}}};
+   useRecheck(updated);updated.cibReference.price`),2000);
+ assert.equal(run("updated.recheck={price:1500,condition:'cib'};useRecheck(updated);updated.cibReference"),undefined);
  console.log('PASS final prices, scan deduplication, higher exclusions, private fields, escaping, retry and failure isolation');
 })().catch(e=>{console.error(e);process.exitCode=1;});

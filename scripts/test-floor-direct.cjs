@@ -4,7 +4,7 @@ const pending = () => { let resolve; const promise = new Promise(r => resolve = 
 const tick = () => new Promise(r => setTimeout(r, 5));
 const nodes = new Map();
 const storage = new Map([['p2w-scan-queue', JSON.stringify([{product:{id:'old-black-ops'}}])]]);
-const ctx = vm.createContext({ console, Date, URL, URLSearchParams, setTimeout, clearTimeout,
+const ctx = vm.createContext({ console, Date, URL, URLSearchParams, AbortController, AbortSignal, setTimeout, clearTimeout,
   localStorage: { getItem:k=>storage.get(k)||null, setItem:(k,v)=>storage.set(k,v) },
   document: {querySelector:s=>{if(!nodes.has(s))nodes.set(s,{innerHTML:'',value:'',focus(){},addEventListener(){}});return nodes.get(s);},addEventListener(){}},
 });
@@ -41,5 +41,49 @@ const product = id => ({id,'product-name':'Example Game '+id,'console-name':'PSP
   run(`refreshFloorHelperStatus=()=>{};renderFloorList=()=>{};renderFulcrum=()=>{};loadFloorSessions=()=>{};showFloor();`);
   assert.deepEqual(Array.from(ctx.researchCalls),['1'],'Opening Floor Pricing never replays the old saved scan queue');
   assert.doesNotMatch(fs.readFileSync('trade-in/index.html','utf8'),/floor-queue\.js|floorQueueDock/);
+  // An unreviewed CIB sale must not inflate New just because staff opened New first.
+  run('floorCur=null; floorAiSet=true;');
+  for (const [name,guide] of [['LittleBigPlanet',1499],['Killzone Shadow Fall',1500]]) {
+    const high=name+' CIB Complete Read', gate=pending(), requests=[];
+    const date=new Date().toISOString().slice(0,10);
+    const sales={new:[{title:name+' Brand New Sealed',price:1599,date}],
+      cib:[{title:high,price:2199,date},{title:name+' CIB Complete',price:1200,date}]};
+    ctx.testCard={product:{id:'123','product-name':name,'console-name':guide===1499?'Playstation 3':'Playstation 4',
+      'new-price':2000,'cib-price':guide},condition:'new',typed:null,pick:null,quickPricingEnabled:true,sales,quickSales:{sales}};
+    ctx.mockReview=async(route,{body})=>{
+      assert.equal(route,'floor/ai-price');
+      requests.push(body.condition);
+      return body.condition==='new'?{excluded:[]}:gate.promise;
+    };
+    run('api=mockReview; floorMarketWindow(testCard)');
+    const both=run('runFloorTitleChecks(testCard)');
+    run('runFloorTitleChecks(testCard)');
+    await tick();
+    assert.deepEqual(requests,['new','cib']);
+    assert.equal(run('floorResult(testCard).b.cibWaiting'),true);
+    assert.equal(run('floorResult(testCard).r'),null);
+    const excluded=[{index:0,reason:'Test mismatch',quote:high}];
+    if (guide===1499) {
+      assert.equal(run('expireFloorMarket(testCard,testCard.marketWindow)'),true);
+      assert.equal(run('floorResult(testCard).b.cibReview'),true);
+      ctx.mockReview=async()=>({excluded:[]});
+      run('api=mockReview;retryFloorMarket(testCard)');
+      await tick();
+      assert.equal(run('floorResult(testCard).r.cibFloor'),2000,'approved higher CIB wins');
+      gate.resolve({excluded});await both;
+      assert.equal(run('floorResult(testCard).r.price'),2000,'late exclusion ignored after retry');
+    } else {
+      gate.resolve({excluded});await both;
+      assert.equal(run('floorResult(testCard).r.price'),1500,'excluded higher CIB does not raise New');
+    }
+    run('testCard.marketWindow.ebayController.abort();testCard.aiReviews={};testCard.typed=1234;api=mockReview');
+    ctx.mockReview=async()=>{requests.push('unexpected');return {excluded:[]};};
+    run('api=mockReview');
+    const callsBefore=requests.length;
+    await run('runFloorTitleChecks(testCard)');
+    await run('testCard.typed=null;floorAiSet=false;runFloorTitleChecks(testCard)');
+    assert.equal(requests.length,callsBefore);
+    run('floorAiSet=true');
+  }
   console.log('PASS direct pricing: immediate research, stale response isolation, latest scan, research button, no saved-queue replay');
 })().catch(error=>{console.error(error);process.exitCode=1;});

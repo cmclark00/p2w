@@ -528,6 +528,10 @@ async function pcReadRequest(route, params) {
   if (!entry || entry.expires <= Date.now()) {
     entry = { expires: Infinity };
     entry.promise = api(route, { params }).then(data => {
+      if (route === 'pc/sales' && (data?.salesPageUnconfirmed || !data?.sales
+        || !['loose','cib','new'].some(c => Array.isArray(data.sales[c])))) {
+        throw new Error('PriceCharting sold tables could not be confirmed.');
+      }
       entry.expires = Date.now() + 5 * 60 * 1000;
       return data;
     }).catch(err => {
@@ -4643,7 +4647,7 @@ function pickFloorGame(product) {
 // Only ordinary low-value games use the fast path. Evidence-dependent specific
 // rules, edition floors and hardware still get their normal research.
 function floorQuickPricing(cur) {
-  if (!cur?.quickPricingEnabled || cur.researchRequested) return false;
+  if (!cur?.quickPricingEnabled || cur.researchRequested || cur.recheckQuick?.[cur.condition] === false) return false;
   const p = cur.product;
   if (floorIsHardware(p) || floorToyFamily(p) || floorStandardGame(p)
     || floorSwitchGsBasis({ ...cur, typed: null })
@@ -4700,7 +4704,10 @@ function expireFloorMarket(cur, win) {
   // A CIB title pass may still be pricing the minimum after switching
   // to New. Its completion and deadline must release the same card.
   const scopes = [floorAiScope(cur, false)];
-  if (floorNeedsCibFloor(cur)) scopes.push(floorAiScope(floorCibCur(cur), false));
+  if (floorNeedsCibFloor(cur)) {
+    const comparison = floorCibCur(cur);
+    scopes.push(floorAiScope(comparison, floorQuickPricing(comparison)));
+  }
   const pending = scopes.filter(scope => cur.aiReviews?.[scope]?.pending);
   const amazon = amazonSet && (!cur.amazon || cur.amazon.loading);
   const stock = cur.gamestopStock?.state === 'loading';
@@ -4811,7 +4818,7 @@ function retryFloorMarket(cur) {
   const scope = floorAiScope(cur, false);
   if (cur.aiReviews?.[scope]?.timedOut) delete cur.aiReviews[scope];
   if (floorNeedsCibFloor(cur)) {
-    const comparison = floorCibCur(cur), key = floorAiScope(comparison, false);
+    const comparison = floorCibCur(cur), key = floorAiScope(comparison, floorQuickPricing(comparison));
     if (cur.aiReviews?.[key]?.timedOut) {
       delete cur.aiReviews[key];
       void runFloorAi(comparison, cur);
@@ -5347,7 +5354,20 @@ async function fetchFloorGameSales(product, request) {
   const conditions = ['loose', 'cib', 'new'];
   const emptySales = () => Object.fromEntries(conditions.map(c => [c, []]));
   const sales = emptySales(), baseSales = emptySales(), errors = [], sources = [];
-  const seen = new Set(), baseSeen = new Set();
+  const seen = new Map(), baseSeen = new Map();
+  const { today } = floorSaleAgeWindow();
+  // Retain catalog order. A broken date must not reserve the listing's
+  // slot ahead of another source with a usable date for that same ID.
+  const include = (list, positions, row, own, target, page, condition) => {
+    const key = condition + '|' + floorSaleKey(row);
+    const index = positions.get(key);
+    if (index !== undefined && (!floorSaleDateProblem(list[index].date, today)
+      || !row.date || floorSaleDateProblem(row.date, today))) return;
+    if (!own && !accepts(row, condition, target, page)) return;
+    const slot = index ?? list.length;
+    positions.set(key, slot);
+    list[slot] = { ...row, recovered: !own };
+  };
   let pages = [product], standard = floorStandardGame(product), gamestopUrl = null, standardUrl = null;
   try {
     // Discover competing original/remake releases without pooling their sales.
@@ -5405,18 +5425,17 @@ async function fetchFloorGameSales(product, request) {
     const page = pages[i], data = pageData[i];
     if (!data) continue;
     const own = String(page.id) === String(product.id), baseOwn = standard && String(page.id) === String(standard.id);
-    if (own) { gamestopUrl = data.gamestopUrl || null; product.catalogBarcodes = data.barcodes || []; }
+    if (own) {
+      gamestopUrl = data.gamestopUrl || null;
+      product.catalogBarcodes = data.barcodes || [];
+      product.discContents = data.discContents || null;
+    }
     if (baseOwn) standardUrl = data.gamestopUrl || null;
     sources.push({ id: String(page.id), name: page['product-name'] });
     for (const condition of conditions) for (const sale of data.sales?.[condition] || []) {
-      const key = `${condition}|${floorSaleKey(sale)}`;
       const row = { ...sale, sourceCondition: condition, sourcePcId: String(page.id), sourcePcName: page['product-name'], sourcePcConsole: page['console-name'] };
-      if (!seen.has(key) && (own || accepts(sale, condition, product, page))) {
-        seen.add(key); sales[condition].push({ ...row, recovered: !own });
-      }
-      if (standard && !baseSeen.has(key) && (baseOwn || accepts(sale, condition, standard, page))) {
-        baseSeen.add(key); baseSales[condition].push({ ...row, recovered: !baseOwn });
-      }
+      include(sales[condition], seen, row, own, product, page, condition);
+      if (standard) include(baseSales[condition], baseSeen, row, baseOwn, standard, page, condition);
     }
   }
   const recovered = conditions.reduce((n, c) => n + sales[c].filter(s => s.recovered).length, 0);
@@ -5517,6 +5536,7 @@ async function loadFloorSales(product) {
     if (floorCur !== cur) return;
     const previousCodes = floorCatalogBarcodes(product).join(',');
     product.catalogBarcodes = data.barcodes || [];
+    product.discContents = data.discContents || null;
     if (amazonSet && !cur.fullLoading && previousCodes !== floorCatalogBarcodes(product).join(',')) loadFloorAmazon();
     cur.sales = data.sales;
     cur.gamestopUrl = data.gamestopUrl || null;
@@ -6677,13 +6697,55 @@ async function fetchFloorQuickSales(product) {
     if (!data?.sales || !['loose', 'cib', 'new'].every(c => Array.isArray(data.sales[c]))) {
       throw new Error('PriceCharting sales response incomplete.');
     }
+    product.discContents = data.discContents || null;
     return { sales: Object.fromEntries(Object.entries(data.sales).map(([condition, rows]) => [condition,
       rows.map(s => ({ ...s, sourceCondition: condition, sourcePcId: String(product.id),
         sourcePcName: product['product-name'], sourcePcConsole: product['console-name'] }))])) };
   } catch (err) { return { error: err.message }; }
 }
-function floorQuickLooseQuote(description, product) {
-  if (!description || floorLoosePackagingMismatch(description, 'loose', product)
+
+// An explicit loose title does not cancel a contradictory original
+// description. Ignore hypothetical return-policy text when checking faults.
+// A separate sentence can narrow "disc only" to one part of a set.
+// Require a contents statement. Instructions to insert a disc or notes
+// describing the condition of one disc don't establish missing media.
+function floorSingleDiscStatement(sentence, product) {
+  if (!/\bdis[ck]\b/i.test(sentence) || floorIsHardware(product) || floorToyFamily(product)) return false;
+  const disc = /\b(?:dis[ck] (?:[1-9]|one|two|three|four|five|six)|(?:first|second|third|fourth|fifth|sixth) dis[ck])\b/;
+  if (disc.test(norm(product?.['product-name']))) return false;
+  const line = norm(sentence).replace(disc, '#');
+  if (!line.includes('#')) return false;
+  const offered = line.replace(/^(?:this (?:listing |sale )?is (?:for )?|(?:this (?:listing )?)?(?:includes?|comes with) |you (?:will )?(?:receive|get) )/, '');
+  return /^(?:(?:only|just) (?:the )?#|(?:the )?# only)(?: of [2-9])?(?: (?:is )?included)?$/.test(offered)
+    || /^you (?:will )?only (?:get|receive) (?:the )?#(?: of [2-9])?$/.test(line);
+}
+function floorQuickLooseConflict(description, product) {
+  if (!description) return null;
+  const packaging = floorLoosePackagingMismatch(description, 'loose', product);
+  if (packaging) return packaging;
+  for (const sentence of description.split(/[.!?\n]+/)) {
+    const text = norm(sentence);
+    if (!text || /\b(?:if|unless|may|might|sometimes|depending|in case|in the event|returns? policy)\b/.test(text)) continue;
+    // Compare "only the disc" and "loose cartridge" using the same
+    // platform rule as the equivalent "disc only" title.
+    const medium = sentence.replace(/\b(?:only (?:the |a )?|loose )((?:game )?(?:dis[ck]s?|umd|cart|cartridge))\b(?=\s*(?:$|[,;]|tested\b|working\b))/gi, '$1 only');
+    if (floorSingleDiscStatement(sentence, product) || floorPartialDiscSet(medium, product)) return 'Incomplete game disc set';
+    const media = floorGameMediaMismatch(medium, product);
+    if (media === 'Missing game media' || media === 'Game media conflicts with the selected platform') return media;
+    if (/\b(?:not loose|not (?:the |a )?(?:disc|disk|umd|cart|cartridge) only)\b/.test(text))
+      return 'Seller contradicts loose condition';
+    if (/^(?:(?:this|it|this (?:game|copy|cart|cartridge|disc|disk)) is )?(?:a |an )?(?:repro|reproduction|counterfeit|bootleg)\b/.test(text))
+      return 'Seller identifies a reproduction';
+    const subject = text.replace(/^(?:(?:this |the )?(?:game|it|copy|dis[ck]|umd|cart|cartridge) )?(?:(?:is|has) )?/, '');
+    if (/^(?:does not|doesn t|doesnt|won t|wont|for parts|parts only|parts (?:(?:or|and) )?repair|not working|non working|unplayable|cracked|skips|freezes|read errors|disc rot|untested|not tested)\b/.test(subject)) {
+      const fault = floorGameFaultMismatch(sentence, product);
+      if (fault) return fault;
+    }
+  }
+  return null;
+}
+function floorQuickLooseQuote(description, product, conflict = floorQuickLooseConflict(description, product)) {
+  if (!description || conflict
     || floorOdd({title:description}, 'loose', null, product)
     || floorGameFaultMismatch(description, product)
     || /\b(?:if|unless|may|might|sometimes|choose|depending|no (?:game|disc|umd|cartridge) included|not included in (?:this|the) (?:sale|listing)|not loose|not (?:a |the )?(?:disc|disk|umd|cart|cartridge) only|repro(?:duction)?|bundle|lot of|stock phot(?:o|os))\b/i.test(description)) return '';
@@ -6694,7 +6756,7 @@ function floorQuickLooseQuote(description, product) {
   for (const part of description.split(/[.!?\n]+/)) {
     const quote = part.trim();
     if (assertion.test(quote) || /\b(?:this (?:listing|sale) is for|you (?:will )?(?:get|receive)) (?:only (?:the |a )?(?:disc|disk|umd|cart|cartridge)|(?:the |a )?(?:disc|disk|umd|cart|cartridge) only)\b/i.test(quote)
-      || /^(?:no (?:original |retail )?(?:box|case)(?: (?:and|or) (?:manual|case|box))?|(?:original |retail )?(?:case|box)(?: and manual)? (?:is |are )?not included)$/i.test(quote)) return quote;
+      || /^(?:no (?:original |retail )?(?:box|case|packaging)(?: (?:and|or) (?:manual|case|box))?|(?:the )?(?:original |retail )?(?:case|box|packaging)(?: and manual)? (?:is |are )?not included)$/i.test(quote)) return quote;
   }
   return '';
 }
@@ -6702,7 +6764,7 @@ function floorQuickLooseQuote(description, product) {
 // An item ID may appear at different amounts or dates. The original
 // page is shared, but a price match belongs to just one catalog row.
 function floorQuickLooseKey(sale) {
-  return JSON.stringify([floorSaleKey(sale),sale.price,sale.date,sale.title]);
+  return JSON.stringify([floorSaleKey(sale),sale.itemPrice ?? sale.price,sale.date,sale.title]);
 }
 function floorQuickLooseCandidates(cur, checkLeader) {
   if (cur.condition !== 'loose' || !floorQuickPricing(cur) || cur.typed != null) return [];
@@ -6762,14 +6824,19 @@ function checkFloorQuickLoose(cur, active = () => true, request = api, helper = 
           reason = 'Original item is not comparable loose stock';
         else if (listing?.state === 'sold' && listing.price !== sale.price) reason = 'Original sold price differs from PriceCharting';
         else {
-          reason = floorLoosePackagingMismatch(description, 'loose', cur.product)
+          reason = floorQuickLooseConflict(description, cur.product)
             || floorLoosePackagingMismatch(listing?.title || '', 'loose', cur.product);
-          if (!reason && description) quote = floorQuickLooseQuote(description, cur.product);
-          if (!reason && !description && listing?.state === 'sold' &&
+          if (description) quote = floorQuickLooseQuote(description, cur.product, reason);
+          // A same-item, same-price original title can establish loose
+          // condition when the seller adds only neutral testing notes.
+          const neutral = !description || /^(?:tested(?: and)? working|tested|working|tested works|tested and works)$/.test(norm(description));
+          if (!reason && neutral && listing?.state === 'sold' && listing.title &&
               !floorLooseConditionMismatch(listing.title, 'loose', cur.product) && !floorOdd({title:listing.title}, 'loose', null, cur.product))
             quote = listing.title;
         }
-        cur.quickLooseEvidence.set(floorQuickLooseKey(sale), {quote, reject: reason, reason: reason || (description
+        cur.quickLooseEvidence.set(floorQuickLooseKey(sale), {quote, reject: reason,
+          terminal: ['offer','ended'].includes(listing?.state) ? listing.state : null,
+          reason: reason || (description
           ? 'Seller description checked · loose condition unconfirmed' : 'Loose condition unconfirmed · seller description unavailable')});
       }));
     }
@@ -6783,11 +6850,40 @@ function checkFloorQuickLoose(cur, active = () => true, request = api, helper = 
   return cur.quickLoosePending;
 }
 
+// Some catalog New rows explicitly describe a complete, used game with
+// sealed inserts. Recheck only those rows against the CIB rules. Keep
+// the source bucket and run normal edition, identity and sale checks.
+function floorCatalogConditionRows(data, condition, product) {
+  const rows = data?.[condition] || [];
+  if (condition !== 'cib' || !data?.new?.length || !product || floorIsHardware(product) || floorToyFamily(product)) return rows;
+  let result, seen;
+  for (const row of data.new) {
+    if (!/\b(?:sealed|unopened)\s+(?:ar|promo|bonus|trading|collector)\s+cards?\b/i.test(row.title)
+      || !/\b(?:cib|complete\s+(?:in\s+box|(?:&|and)\s+tested))\b/i.test(row.title)
+      || /\b(?:not|no|without|missing)\s+(?:a\s+)?(?:cib|complete)\b/i.test(row.title)
+      || !row.sourcePcId || String(row.sourcePcId) !== String(product.id)) continue;
+    const rhythm = rhythmKind(product['product-name']);
+    if (!floorOdd(row, 'new', rhythm, product) || floorOdd(row, 'cib', rhythm, product)
+      || floorSaleListingMismatch(row, product)) continue;
+    if (!result) {
+      result = rows.slice();
+      seen = new Set(rows.map(floorSaleKey));
+    }
+    const key = floorSaleKey(row);
+    if (!/^\d{9,15}$/.test(key) || seen.has(key)) continue;
+    seen.add(key);
+    result.push({ ...row, recovered:true, sourceCondition:'new' });
+  }
+  return result || rows;
+}
+
 function floorQuickSales(cur, previewMatches = false) {
-  const sales = (cur.quickSales?.sales?.[cur.condition] || []).map((s, i) => ({
+  const { today } = floorSaleAgeWindow();
+  const seen = new Set();
+  const sales = floorCatalogConditionRows(cur.quickSales?.sales, cur.condition, cur.product).map((s, i) => ({
     title: s.title, url: s.url, date: s.date, price: Number(s.price), i,
     sourcePcConsole: s.sourcePcId && String(s.sourcePcId) === String(cur.product?.id) ? s.sourcePcConsole : '',
-  })).filter(s => Number.isFinite(s.price) && s.price > 0).sort((a, b) => b.price - a.price);
+  })).filter(s => Number.isFinite(s.price) && s.price > 0);
   const market = Number(cur.product?.[PC_FIELDS.market[cur.condition]]);
   const limit = market > 0 ? market * FLOOR_SALE_PC_LIMIT_RATIO + FLOOR_PRICE_CUTOFF_BUFFER : Infinity;
   for (const sale of sales) {
@@ -6795,7 +6891,7 @@ function floorQuickSales(cur, previewMatches = false) {
     sale.aiTitleMatch = floorAiTitleMatch(cur, sale, true, mismatch);
     const reconsider = sale.aiTitleMatch || previewMatches && FLOOR_AI_AMBIGUOUS.has(mismatch);
     const looseIssue = floorLooseConditionMismatch(sale.title, cur.condition, cur.product);
-    sale.exclusion = floorGameMediaMismatch(sale.title, cur.product)
+    sale.exclusion = floorSaleDateProblem(sale.date, today) || floorGameMediaMismatch(sale.title, cur.product)
       || (reconsider ? floorSaleReleaseMismatch(sale.title, cur.product, sale.sourcePcConsole, true) : mismatch)
       || (looseIssue && looseIssue !== 'Loose condition unconfirmed — review' ? looseIssue : null)
       || (HOME_CONSOLE_RE.test(sale.title) ? 'Console/hardware bundle, not the game' : null)
@@ -6812,12 +6908,22 @@ function floorQuickSales(cur, previewMatches = false) {
       sale.looseQuote = evidence?.quote;
       if (!sale.looseQuote) sale.exclusion = evidence?.reason || looseIssue;
     }
+    // A duplicate cannot support its own price or create a fourth
+    // comparable. One listing can have separate transactions. Check
+    // titles and original responses before deciding which copy to use.
+    const id = floorSaleKey(sale);
+    if (!sale.exclusion && /^\d{9,15}$/.test(id)) {
+      const key = JSON.stringify([id, sale.date, sale.price]);
+      if (seen.has(key)) sale.exclusion = 'Duplicate eBay sale';
+      else seen.add(key);
+    }
     sale.odd = !!sale.exclusion;
     if (!sale.odd && sale.price > limit) {
       sale.outlier = { pcMarket: market, pcLimit: limit };
       sale.exclusion = `Above 3× PriceCharting plus $2 (${money(limit)})`;
     }
   }
+  sales.sort((a, b) => b.price - a.price);
   const normal = sales.filter(s => !s.odd && !s.outlier);
   if (normal.length >= FLOOR_SALE_OUTLIER_MIN) {
     const [top, next] = normal;
@@ -7137,7 +7243,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
   const rhythm = rhythmKind(name);
   const cap = rhythmDiscSaleCap(cur);
   const pool = floorToyFamily(cur.product) ? Object.entries(cur.sales || {}).flatMap(([condition, rows]) =>
-    rows.filter((s) => floorFigureSaleCondition(s, condition) === cur.condition)) : cur.sales?.[cur.condition] || [];
+    rows.filter((s) => floorFigureSaleCondition(s, condition) === cur.condition)) : floorCatalogConditionRows(cur.sales, cur.condition, cur.product);
   const unique = floorMergedSales(cur, floorToyFamily(cur.product) ? [...new Map(pool.map((s) => [floorSaleKey(s), s])).values()] : pool);
   const photoLimit = floorPhotoBudgetHit(cur);
   const { today, cutoff } = floorSaleAgeWindow();
@@ -7151,6 +7257,10 @@ function floorSales(cur = floorCur, previewMatches = false) {
     const invalid = !!mismatch || floorOdd(s, cur.condition, rhythm, cur.product) || s.price > cap
       || (!floorConsoleProduct(cur.product) && HOME_CONSOLE_RE.test(s.title));
     let checked = cur.ebayChecks?.results[floorSaleKey(s)];
+    // Research must not revive the same ended or hidden-price transaction
+    // after an unavailable reread. A quick check never confirms a full sale.
+    const terminal = cur.condition === 'loose' && cur.quickLooseEvidence?.get(floorQuickLooseKey(s))?.terminal;
+    if (terminal) checked = { state: terminal };
     // A saved pre-policy location rejection needs a fresh sold/price check,
     // not automatic promotion to a verified sale.
     if (checked?.state === 'location' && floorAllowsOverseasSellers(cur.product)) checked = { ...checked, state: 'unknown' };
@@ -8160,6 +8270,35 @@ function floorCatalogPossessives(title, product) {
 // has a separate release named "Game Subtitle" on this very system, AI
 // cannot restore it as a spelling of "Game". Require a distinctive suffix,
 // not a platform number, case label, bracketed edition or retail alias.
+// A barcode or list recheck returns one product. Reuse only recently seen
+// competing names for that exact catalog record in this tab. A read alone
+// never extends the lifetime, and a price or AI decision is never carried.
+const floorRecentCatalogNames = new Map();
+function floorWithCatalogEvidence(product, results = []) {
+  const found = results.length ? floorCatalogExtensions(product, results) : [];
+  const id = String(product.id || ''), title = product['product-name'], system = product['console-name'];
+  const names = new Set(product.otherCatalogTitles || []);
+  if (/^\d+$/.test(id) && title && system) {
+    const key = JSON.stringify([id, title, system]);
+    const now = Date.now(), seen = floorRecentCatalogNames.get(key) || new Map();
+    for (const [name, at] of seen) {
+      if (at > now || now - at >= 5 * 60 * 1000) seen.delete(name);
+      else names.add(name);
+    }
+    if (found.length) {
+      for (const name of found) {
+        seen.delete(name);
+        seen.set(name, now);
+      }
+      while (seen.size > 64) seen.delete(seen.keys().next().value);
+      floorRecentCatalogNames.delete(key);
+      floorRecentCatalogNames.set(key, seen);
+      if (floorRecentCatalogNames.size > 128) floorRecentCatalogNames.delete(floorRecentCatalogNames.keys().next().value);
+    } else if (!seen.size) floorRecentCatalogNames.delete(key);
+  }
+  for (const name of found) names.add(name);
+  return names.size ? { ...product, otherCatalogTitles: [...names] } : product;
+}
 function floorCatalogExtensions(product, results) {
   const base = floorTitleWords(floorRetailTitle(floorVariantName(product), product));
   const selected = floorTitleWords(product['product-name']).join(' ');
@@ -9642,6 +9781,7 @@ function floorCibCur(cur) {
   // shadow a completed read with its earlier loading placeholder.
   return { ...cur, ...saved, quickSales: cur.quickSales, marketWindow: cur.marketWindow, product: cur.product, condition: 'cib', manualMissing: false,
     pick: null, typed: null, cibComparison: null, amazon,
+    aiReviews: cur.aiReviews, researchRequested: cur.researchRequested,
     sales: cur.sales, salesError: cur.salesError, salesLoading: cur.salesLoading, fullLoading: cur.fullLoading,
     gamestopStock: cur.gamestopStock,
     standardGame: cur.standardGame ? { ...cur.standardGame, ebayChecks: saved.standardGame?.ebayChecks } : null,
@@ -9652,7 +9792,9 @@ function floorResult(cur) {
   const result = floorConditionResult(cur);
   if (!floorNeedsCibFloor(cur) || result.b.need) return result;
   const cibCur = floorCibCur(cur), cib = floorConditionResult(cibCur);
-  const b = { ...result.b, checks: [...result.b.checks], cibReference: { price: cib.r?.price || null } };
+  const b = { ...result.b, checks: [...result.b.checks], cibReference: {
+    price: cib.r?.price || null, ...(cib.b.quick ? { quickPricing: true } : {})
+  } };
   if (cib.b.waiting || cib.b.ebayChecking) {
     return { ...result, b: { ...b, waiting: true, cibWaiting: true }, r: null };
   }
@@ -9709,6 +9851,15 @@ function floorNumberedSubtitle(title, product) {
     }
   }
   return null;
+}
+// New can be raised by a separate CIB recommendation. Check both grades
+// in parallel using the same per-scan, per-grade decisions as a condition switch.
+function runFloorTitleChecks(cur) {
+  const own = runFloorAi(cur);
+  if (!floorNeedsCibFloor(cur) || !floorAiSet || !cur.quickPricingEnabled) return own;
+  cur.aiReviews ||= {};
+  const other = runFloorAi(floorCibCur(cur), cur);
+  return other ? Promise.all([own, other]) : own;
 }
 function runFloorAi(cur, owner = cur) {
   if (!floorAiGame(cur)) return;
@@ -10073,18 +10224,19 @@ function floorHistorySale(row) {
     date: row.date, price: row.price, shipping: row.shipping, why: [why,evidence].filter(Boolean).join(' · ').slice(0,220) };
 }
 function floorHistoryDecision(cur, b, r, sales, incomplete) {
-  const p = cur.product, quick = !!b.quick;
+  const p = cur.product;
   const origin = r.cibFloor ? floorCibCur(cur) : cur;
   const comparison = r.cibFloor ? floorConditionResult(origin) : null;
-  const basis = comparison?.b || b;
+  const basis = comparison?.b || b, quick = !!basis.quick;
   const ref = basis.from === 'standard' ? basis.standardReference : basis;
   const selected = ['sale','pcsale','ebay'].includes(ref?.from) ? ref.sale : null;
-  const rows = quick ? floorQuickSales(cur) : ref?.cur ? floorSales(ref.cur) : r.cibFloor ? floorSales(origin) : sales;
+  const rows = quick ? floorQuickSales(origin) : ref?.cur ? floorSales(ref.cur) : r.cibFloor ? floorSales(origin) : sales;
   const higher = rows.filter(s => s.price > (selected?.price ?? basis.basis ?? r.price) && !s.unrelatedSuggestion
     && (s.odd || s.outlier || s.exclusion || s.mismatch || s.ageInfo?.pending || s.historicalInfo?.pending));
   const direct = origin.directEbay, target = origin.targetedEbay;
-  const aiState = cur.aiReviews?.[floorAiScope(cur, quick)];
-  const timeout = quick ? !!cur.quickLooseTimedOut : !!(cur.marketWindow?.expired || direct?.timedOut || target?.timedOut);
+  const aiState = origin.aiReviews?.[floorAiScope(origin, quick)];
+  const timeout = !!(r.cibFloor && !b.quick && (cur.marketWindow?.expired || cur.directEbay?.timedOut || cur.targetedEbay?.timedOut))
+    || (quick ? !!origin.quickLooseTimedOut : !!(origin.marketWindow?.expired || direct?.timedOut || target?.timedOut));
   const warnings = quick ? [] : floorSearchReviewWarnings(origin).map(w => w.label);
   const amzCur = !quick && !floorAmazonLowest(origin) && basis.standardReference?.cur && floorAmazonLowest(basis.standardReference.cur)
     ? basis.standardReference.cur : origin;
@@ -10101,7 +10253,7 @@ function floorHistoryDecision(cur, b, r, sales, incomplete) {
   return {
     id:uid(), version:FLOOR_HISTORY_VERSION, game:p['product-name'], platform:p['console-name'], pcId:String(p.id || ''),
     condition:GAME_CONDITIONS[cur.condition] + (cur.condition === 'cib' && cur.manualMissing ? ' · manual missing' : ''),
-    staff:floor.staff, session:floor.name, source:FROM_LABELS[b.from] || b.from, price:r.price, basis:b.basis,
+    staff:floor.staff, session:floor.name, source:(r.cibFloor ? 'CIB · ' : '') + (FROM_LABELS[basis.from] || basis.from), price:r.price, basis:basis.basis,
     math:floorMath(b,r) + (comparison?.r ? ' · CIB calculation ' + floorMath(basis, comparison.r) : ''), quick, timeout, review:!!(timeout || b.ownerReview || b.ebayReview || b.cibReview || b.marketIncomplete || b.quickFallback || incomplete),
     sale:floorHistorySale(selected), higher:higher.slice(0,16).map(floorHistorySale), higherCount:higher.length,
     pc:Number(p[PC_FIELDS.market[cur.condition]]) || null, gs:Number(p['gamestop-price']) || null,
@@ -10109,10 +10261,10 @@ function floorHistoryDecision(cur, b, r, sales, incomplete) {
     amazon:quick ? null : floorAmazonLowest(amzCur), used:reference('used'), new:reference('new'), renewed:reference('renewed'),
     amazonStatus:quick ? 'Skipped' : !a ? 'Not checked' : a.error || a.incomplete || floorAmazonIdentityUnavailable(a)
       ? 'Incomplete' : a.loading ? 'Pending' : !a.found ? 'No verified match' : (amzCur === origin ? '' : 'Standard · ') + (r.cibFloor ? 'CIB · ' : '') + kind,
-    helper:floorHelperSummary, ai:floorScanAiLimit(cur) || (b.aiUnavailable || aiState?.failed ? 'Unavailable' : b.aiReviewed || aiState?.checked?.size ? 'Titles checked'
+    helper:floorHelperSummary, ai:floorScanAiLimit(cur) || (basis.aiUnavailable || aiState?.failed ? 'Unavailable' : basis.aiReviewed || aiState?.checked?.size ? 'Titles checked'
       : !floorAiSet ? 'Off' : aiState?.pending ? 'Pending when priced' : 'No title decision'),
-    research:quick ? 'Quick pricing' : [direct?.result?.state || 'No direct search', target?.serviceError && 'Item check unavailable',
-      ...warnings, incomplete && 'Incomplete'].filter(Boolean).join(' · ')
+    research:(r.cibFloor ? 'CIB minimum · ' : '') + (quick ? 'Quick pricing' : [direct?.result?.state || 'No direct search', target?.serviceError && 'Item check unavailable',
+      ...warnings, incomplete && 'Incomplete'].filter(Boolean).join(' · '))
   };
 }
 function floorHistoryMissed() {
@@ -10198,7 +10350,7 @@ function renderFloorPricer() {
     if (check) void check.then(() => { if (floorCur === cur) renderFloorPricer(); });
   }
   if (!quick) floorMarketWindow(cur);
-  if (quick || !cur.marketWindow.expired) runFloorAi(cur);
+  if (quick || !cur.marketWindow.expired) runFloorTitleChecks(cur);
   if (quick && !cur.quickSales) startFloorResearch(); // Stock checks may return a loose Switch game to quick mode.
   if (!quick && floorLooseSwitch(cur) && cur.gamestopStock?.state === 'in'
     && !cur.amazon && !cur.fullLoading && amazonSet) void loadFloorAmazon();
@@ -10669,9 +10821,13 @@ async function recheckFloorPrices() {
   for (const it of items) {
     if (floorRecheck.stop || floorEpoch !== epoch) break;
     try {
-      const product = await PC.byId(it.pcId);
+      const product = floorWithCatalogEvidence(await PC.byId(it.pcId));
       const condition = floorCondition(product, it.condition);
-      const cur = { product, condition, quickPricingEnabled: floorAiSet || !!it.quickPricing,
+      // A saved full check stays full even if AI is available and the guide
+      // drops. A New item can have a separately quick CIB comparison.
+      const cur = { product, condition, quickPricingEnabled: true,
+        recheckQuick: { [condition]: !!it.quickPricing,
+          cib: !!it.quickPricing || (condition === 'new' && !!it.cibReference?.quickPricing) },
         manualMissing: it.manualMissing, toyGroup: it.toyGroup, pick: null, typed: null };
       if (floorQuickPricing(cur)) {
         cur.quickSales = await fetchFloorQuickSales(product);
@@ -10683,7 +10839,7 @@ async function recheckFloorPrices() {
         if (amazonSet) cur.amazon = await fetchFloorAmazon(product, it.condition).catch((err) => ({ error: err.message }));
         cur.gamestopStock = await fetchFloorGameStopStock(product, cur.gamestopUrl);
       }
-      await runFloorAi(cur);
+      await runFloorTitleChecks(cur);
       if (floorQuickPricing(cur)) await checkFloorQuickLoose(cur, () => !floorRecheck.stop && floorEpoch === epoch);
       const { b, r } = floorResult(cur);
       it.recheck = r ? { price: r.price, condition, ...floorBasisInfo(b), at: new Date().toISOString() } : { error: b.need || 'no sales to go by' };
@@ -10711,6 +10867,8 @@ function useRecheck(it) {
     if (it.condition !== 'cib') it.manualMissing = false;
   }
   Object.assign(it, { price, basis, from, saleDate, reviewNotes, quickPricing: !!it.recheck.quickPricing, edited: false });
+  if (it.recheck.cibReference) it.cibReference = { ...it.recheck.cibReference };
+  else delete it.cibReference;
   delete it.recheck;
   return true;
 }

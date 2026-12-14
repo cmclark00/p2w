@@ -425,9 +425,12 @@ function floor_ai_sale(array $raw, string $key): void {
         $quote = trim($raw['statusText']);
         $conflict = trim((string)($row['descriptionConflict'] ?? ''));
         $exact = $textReview && ($row['exactTitle'] ?? false) === true && $conflict === '' && $row['photo'] === 'unclear';
+        // A title pasted into the description can be reordered or punctuated
+        // differently. Independent support must contribute some new wording.
         $support = trim((string)($row['sellerEvidence'] ?? ''));
         return ['exactTitle'=>$exact, 'sellerSupported'=>$exact && strlen($support) >= 8 && strlen($support) <= 300
-            && str_contains($description, $support) && stripos($raw['title'], $support) === false,
+            && str_contains($description, $support) && stripos($raw['title'], $support) === false
+            && array_diff(explode(' ', floor_ai_cover_words($support)), explode(' ', floor_ai_cover_words($raw['title'])), ['']) !== [],
           'descriptionRead'=>$description !== '', 'descriptionConflict'=>$conflict !== '' && strlen($conflict) <= 500 && str_contains($description, $conflict) ? $conflict : '',
           'saleConfirmed'=>$quote !== '' && ($row['statusQuote'] ?? '') === $quote && preg_match('/\bsold\b/i', $quote) === 1,
           'photosRead'=>!empty($raw['photos']), 'photo'=>$raw['photos'] && trim($row['observation']) !== '' ? $row['photo'] : 'unclear',

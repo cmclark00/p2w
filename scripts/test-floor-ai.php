@@ -43,7 +43,7 @@ function http_get(string $url, bool $follow, int $timeout): array {
     return [200, '<link rel="canonical" href="' . $url . '"><div id="PicturePanel"><div class="ux-image-carousel-item"><img data-zoom-src="' . $GLOBALS['photo'] . '"></div></div><main id="mainContent"></main>'];
   if ($url === 'https://www.ebay.com/itm/111111111111' && !$follow) return [404,''];
   if ($url === 'https://itm.ebaydesc.com/itmdesc/111111111111' && !$follow)
-    return [200, '<div id="ds_div">Includes original PS3 Gran Turismo 6 Anniversary Edition disc and case.</div>'];
+    return [200, '<div id="ds_div">' . ($GLOBALS['fixtureDescription'] ?? 'Includes original PS3 Gran Turismo 6 Anniversary Edition disc and case.') . '</div>'];
 
   if ($url === $GLOBALS['photo'] && !$follow && $timeout <= 2) return [200, $GLOBALS['imageBytes'] ?? '<html>Unavailable</html>'];
   if ($url === 'https://www.ebay.com/itm/286469968834' && !$follow && $timeout <= 4)
@@ -111,6 +111,17 @@ try {
   if (review_fixture($textInput)['sellerSupported']) throw new RuntimeException('Invented quote accepted');
   $answer['sellerEvidence']='Gran Turismo 6 Anniversary Edition';
   if (review_fixture($textInput)['sellerSupported']) throw new RuntimeException('Title echo accepted');
+  foreach ([
+    ['Gran Turismo 6 Anniversary Edition PS3 Racing Game','PS3 Gran Turismo 6 Anniversary Edition Racing Game'],
+    ['God of War II PS2 CIB','God of War II - PS2 CIB.'],
+    ['Final Fantasy IX PS1 CIB','PS1 Final Fantasy IX CIB'],
+    ['Sonic Advance 3 GBA','Sonic Advance 3 (GBA)'],
+  ] as [$listing, $fixtureDescription]) {
+    $answer['sellerEvidence']=$fixtureDescription;
+    if (review_fixture(array_replace($textInput, ['title'=>$listing]))['sellerSupported'])
+      throw new RuntimeException('Reordered or reformatted listing title counted as seller evidence');
+  }
+  unset($fixtureDescription);
   $answer=$savedAnswer;
   echo "PASS separate picture panel and verified seller text fallback\n";
   $imageBytes = base64_decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZUAAAAASUVORK5CYII=');

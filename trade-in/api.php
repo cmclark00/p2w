@@ -409,6 +409,29 @@ function pc_catalog_barcodes(string $html): array {
   return array_values(array_unique($codes));
 }
 
+// Only the selected product's own details table can establish a factory
+// pack-in. Never use seller text, cross-links or the sales page's ads.
+function pc_disc_contents(string $html, string $id): ?array {
+  if (!preg_match('/^\d{1,10}$/D', $id)
+    || !preg_match('#<[^>]+id=["\']full_details["\'][^>]*>(.*?)</table>#si', $html, $details)) return null;
+  preg_match_all('#<tr\b[^>]*>(.*?)</tr>#si', $details[1], $rows);
+  $fields = [];
+  foreach ($rows[1] as $row) {
+    if (!preg_match('#<td\b[^>]*>\s*(PriceCharting ID|Notes|Disc Count):\s*</td>\s*<td\b[^>]*>(.*?)</td>#si', $row, $m)) continue;
+    $key = strtolower($m[1]);
+    if (isset($fields[$key])) return null;
+    $fields[$key] = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($m[2]), ENT_QUOTES | ENT_HTML5, 'UTF-8')));
+  }
+  if (($fields['pricecharting id'] ?? '') !== $id) return null;
+  $count = strtolower($fields['disc count'] ?? '');
+  $notes = $fields['notes'] ?? '';
+  if ($count === '1 game disc' && preg_match('/^Both games on one disc(?:[.,]|$)/i', $notes))
+    return ['id' => $id, 'pair' => true];
+  if ($count === '2 game discs' && preg_match('/^Includes ([a-z0-9][a-z0-9 -]{1,60} [1-9]) Bonus Disc\.?$/iD', $notes, $game))
+    return ['id' => $id, 'bonus' => $game[1]];
+  return null;
+}
+
 // Floor pricing: the recent sold listings on a game's public PriceCharting page (the API has no
 // sales data). One page read covers Loose, CIB, and New; it's cached for SALES_CACHE_SECONDS.
 // If PriceCharting changes their page, this returns no sales and staff use the page link instead.
@@ -434,9 +457,12 @@ function pc_sales(string $id): void {
   if ($status !== 200) fail(502, "PriceCharting returned HTTP $status.");
 
   $out = ['status' => 'success', 'sales' => [], 'barcodes' => pc_catalog_barcodes($html), 'gamestopUrl' => pc_gamestop_url($html)];
+  $out['discContents'] = pc_disc_contents($html, $id);
+  $hasSalesTable = false;
   foreach (['loose' => 'used', 'cib' => 'cib', 'new' => 'new'] as $cond => $cls) {
     $list = [];
     if (preg_match('#<div class="completed-auctions-' . $cls . '"[^>]*>(.*?)</table>#s', $html, $m)) {
+      $hasSalesTable = true;
       preg_match_all('#<tr id="[^"]*">(.*?)</tr>#s', $m[1], $rows);
       foreach ($rows[1] as $row) {
         if (!preg_match('#class="js-price"\s*>\s*\$([\d,]+\.\d{2})#', $row, $pm)) continue;
@@ -457,6 +483,9 @@ function pc_sales(string $id): void {
     }
     $out['sales'][$cond] = $list;
   }
+  // A successful HTTP status can still contain an error page. Recognized
+  // empty tables are a valid result, even for games with no barcodes.
+  if (!$hasSalesTable && !$out['barcodes'] && !$out['gamestopUrl']) $out['salesPageUnconfirmed'] = true;
   $json = json_encode($out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
   if ($out['sales']['loose'] || $out['sales']['cib'] || $out['sales']['new']) @file_put_contents($cacheFile, $json, LOCK_EX);
   respond_raw(200, $json);

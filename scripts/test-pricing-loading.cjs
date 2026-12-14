@@ -438,7 +438,13 @@ function engine(request) {
   assert.equal(quickRecheck.run('floor.items[0].recheck.quickPricing'),true);
   assert.equal(quickRecheck.run('floor.items[0].recheck.price'),2500,'Saved quick rechecks apply the same local checks');
   assert.equal(quickRecheck.run('floor.items[1].recheck.quickPricing'),undefined);
-  quickRecheck.run('useRecheck(floor.items[0]);useRecheck(floor.items[1]);');
+  quickRecheck.run('floorAiSet=true;api=async()=>({excluded:[],restored:[]});savedCalls=0;stockCalls=0;amzCalls=0;');
+  await quickRecheck.run('recheckFloorPrices()');
+  assert.equal(quickRecheck.run('savedCalls'),2,'AI cannot switch a researched item to quick pricing');
+  assert.equal(quickRecheck.run('amzCalls'),2);
+  assert.equal(quickRecheck.run('floor.items[2].recheck.quickPricing'),undefined);
+  assert.equal(quickRecheck.run('floor.items[0].recheck.quickPricing'),true);
+  quickRecheck.run('floorAiSet=false;useRecheck(floor.items[0]);useRecheck(floor.items[1]);');
   assert.equal(quickRecheck.run('floor.items[0].quickPricing'),true);
   assert.equal(quickRecheck.run('floor.items[1].quickPricing'),false);
   console.log('PASS quick saved-list rechecks retain provenance and promote $15+ items to research');
@@ -766,6 +772,21 @@ function engine(request) {
   await assert.rejects(failed.run('pcReadRequest("pc/products",{q:"Example"})'));
   await failed.run('pcReadRequest("pc/products",{q:"Example"})');
   assert.equal(attempts, 2, 'failures remain retryable');
+  for (const first of [{salesPageUnconfirmed:true,sales:{loose:[],cib:[],new:[]}},{sales:null}]) {
+    let reads=0;
+    const e=engine(()=>++reads===1?first:{sales:{loose:[],cib:[sale],new:[]}});
+    const fetch=()=>e.run('fetchFloorQuickSales(product)');
+    const [one,two]=await Promise.all([fetch(),fetch()]);
+    assert.equal(reads,1);
+    assert.ok(one.error && two.error);
+    assert.equal((await fetch()).sales.cib[0].price,sale.price);
+    assert.equal(reads,2);
+  }
+  let blankReads=0;
+  const blank=engine(()=>{blankReads++;return {sales:{loose:[],cib:[],new:[]}};});
+  await blank.run('fetchFloorQuickSales(product)');
+  await blank.run('fetchFloorQuickSales(product)');
+  assert.equal(blankReads,1,'A confirmed empty table remains cacheable');
   console.log('PASS in-flight reuse, canonical search keys, isolated objects, expiration and failure retries');
 
   const oldPrimary = deferred(), oldSearch = deferred(), oldCalls = [];

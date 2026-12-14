@@ -26,4 +26,22 @@ check(pc_gamestop_url('') === null, 'No match remains unavailable');
 $barcodes = '<tr itemprop="identifier"><td class="title">EAN / GTIN:</td><td class="details" itemprop="value">5055277024889,5055277023776</td></tr>';
 check(pc_catalog_barcodes('<div id="full_details"><table>' . $barcodes . '</table></div>') === ['5055277024889','5055277023776'], 'Keep both catalog barcodes');
 check(pc_catalog_barcodes('<table>' . $barcodes . '</table><div id="full_details"><table><tr><td>ePID (eBay):</td><td>123456789012</td></tr></table></div>') === [], 'Never borrow identifiers from ads, sales or another identifier type');
-echo "GameStop product-link extraction checks passed.\n";
+function detail(string $key, string $value): string {
+  return '<tr><td class="title">' . $key . ':</td><td class="details">' . $value . '</td></tr>';
+}
+$open = '<div id="full_details"><table>';
+$close = '</table></div>';
+$id = detail('PriceCharting ID', '35450');
+$count = detail('Disc Count', '2 game discs');
+$bonus = detail('Notes', 'Includes Bayonetta 1 Bonus Disc');
+$pair = detail('Notes', 'Both Games on One Disc, two manuals, one for each game.');
+$page = $open . $count . $bonus . $id . $close;
+check(pc_disc_contents($page, '35450') === ['id'=>'35450','bonus'=>'Bayonetta 1'], 'Named bonus disc');
+check(pc_disc_contents($page, '654') === null, 'Do not borrow a pack-in from another entry');
+check(pc_disc_contents($open . detail('Disc Count','1 game disc') . $pair . $id . $close, '35450') === ['id'=>'35450','pair'=>true], 'Pair on a single disc');
+foreach ([$bonus . $open . $count . $id . $close, $open . $count . $pair . $id . $close, $open . $bonus . $id . $close,
+  $open . $bonus . $count . $close, $open . $bonus . $count . $id . $id . $close,
+  $open . $count . $bonus . $pair . $id . $close, str_replace('Includes ', 'Some copies include ', $page),
+  str_replace('2 game discs','1 game disc',$page), str_replace('Bonus Disc','Bonus Disc or DLC',$page)] as $bad)
+  check(pc_disc_contents($bad,'35450') === null, 'Do not infer contents from conflicting or incomplete catalog data');
+echo "GameStop product links and factory disc evidence checks passed.\n";
