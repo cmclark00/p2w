@@ -71,6 +71,9 @@ readers[0](statusQuery,{id:'helper'},r=>reports.push(r));
 assert.deepEqual(JSON.parse(JSON.stringify(reports[1])),{serviceError:true});
 assert.equal(JSON.stringify(reports).includes('0.ref'),false);
 assert.equal(invoke(reader, 'readEbaySearch', doc, href, query).sales[0].price, 4000);
+assert.equal(invoke(reader,'readEbaySearch',doc,href,query,1,'price',false).state,'unknown');
+assert.equal(invoke(reader,'readEbaySearch',doc,href+'&LH_PrefLoc=3',query,1,'price',false).state,'ready');
+assert.equal(invoke(reader,'readEbaySearch',doc,href,query,1,'price',true).state,'ready');
 const paidCard = {...row, querySelectorAll: s => s === '.s-card__attribute-row' ? [el('+ $5.57 shipping')] : row.querySelectorAll(s)};
 const paidDoc = {...doc,querySelectorAll:()=>[paidCard]};
 assert.equal(invoke(reader,'readEbaySearch',paidDoc,href,query).sales[0].shipping,557);
@@ -334,10 +337,15 @@ assert.equal(new URL(invoke(ctx, 'floorLinks', wwe, 'cib').ebay).searchParams.ge
 // Staff links add the selected condition to the helper's ranked discovery query.
 const helperUrls = vm.createContext({ chrome: { runtime: { onMessage: { addListener() {} } }, tabs: { onRemoved: { addListener() {} } } } });
 vm.runInContext(fs.readFileSync('trade-in/browser-helper/ebay-search-background.js', 'utf8'), helperUrls);
+for (const name of ['Example Game [Japan]', 'Example Game (Import)', 'Example Game Import Edition']) {
+  const imported = {'product-name':name, 'console-name':'Playstation 4'};
+  assert.equal(new URL(invoke(ctx,'floorLinks',imported,'cib').ebay).searchParams.has('LH_PrefLoc'),false);
+}
 for (const p of [wwe, urbanProduct, product,
   { 'product-name': 'WaveBird Wireless Controller', 'console-name': 'Gamecube' }]) {
   const query = invoke(ctx, 'floorEbaySearchQuery', p);
   const helperUrl = invoke(helperUrls, 'ebaySearchUrl', query);
+  assert.equal(new URL(helperUrl).searchParams.get('LH_PrefLoc'), '3');
   assert.equal(invoke(ctx, 'floorEbaySearchUrl', query), helperUrl, 'Cached-result link matches live helper discovery');
   for (const condition of ['loose', 'cib', 'new']) {
     const link = invoke(ctx, 'floorLinks', p, condition).ebay;
@@ -349,6 +357,7 @@ for (const p of [wwe, urbanProduct, product,
       result:{state:'ready',sales:[],url:helperUrl,sharedCache:'fresh'},shortSearch:{query:'Short PS4'}}});
     const urls = [...html.matchAll(/href="([^"]+)"/g)].map(m=>new URL(m[1].replace(/&amp;/g,'&')));
     assert.deepEqual(urls.map(u=>u.searchParams.get('_nkw')), [query, 'Short PS4']);
+    assert.ok(urls.every(u=>u.searchParams.get('LH_PrefLoc') === '3'));
     assert.ok(urls.every(u=>u.searchParams.get('LH_ItemCondition') === new URL(link).searchParams.get('LH_ItemCondition')));
   }
 }
@@ -665,8 +674,8 @@ async function checkScarfaceShortSearch() {
       let stage=0;
       const c=makeScar(p),reads=[];
       const get=()=>invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{
-        search:async(q,page,refresh,signal,grade)=>{
-          assert.equal(grade,undefined);
+        search:async(q,page,refresh,signal,worldwide)=>{
+          assert.equal(worldwide,false,'Both ranked and short searches use North America');
           reads.push([q===small,!!refresh]);
           if(q!==small)return ready([stage && mode==='relisted'?{...visible,date:new Date(Date.now()-86400000).toISOString().slice(0,10),price:7950}:visible,lower]);
           if(!stage)return {...ready([extra,hidden]),checkedAt:Math.floor(Date.now()/1000)};
@@ -841,12 +850,17 @@ async function checkScarfaceShortSearch() {
     const wrong=Array.from({length:10},(_,i)=>({...comp(i,'Pre-Owned','Juiced 2 Hot Import Nights Xbox 360 Complete'),date:day(-5)}));
     const requests=[], keys=[];
     const cache=async(route,{params})=>{keys.push(params);return {now:Math.floor(Date.now()/1000),entry:null};};
-    const helper={search:async(q,p,r,s,grade)=>{
-      requests.push([p,r,grade]);return {...ready([...wrong,match]),partial:true,skipped:1};},
+    const helper={search:async(q,p,r,s,worldwide)=>{
+      requests.push([p,r,worldwide]);return {...ready([...wrong,match]),partial:true,skipped:1};},
       targetedAvailable:async()=>true,checkTargeted:async url=>url.includes(match.id) ? {...match,state:'sold'} : null};
     await invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,helper,cache,null);
-    assert.deepEqual(requests,[[1,false,undefined]],'Discovery stays broad regardless of seller grade');
-    assert.ok(keys.length && keys.every(k=>k.store==='site'));
+    assert.deepEqual(requests,[[1,false,false]],'North America discovery stays broad regardless of seller grade');
+    assert.ok(keys.length && keys.every(k=>k.store==='site' && k.query.endsWith(' [NA]')));
+    const legacy={product:game,condition:'cib',sales:{cib:[]}};
+    const beforeLegacy=keys.length;
+    await invoke(ctx,'runFloorEbaySearch',legacy,()=>{},()=>false,{...helper,northAmerica:false},cache);
+    assert.equal(keys.length,beforeLegacy,'Older helpers cannot share worldwide offsets with filtered registers');
+    assert.equal(legacy.directEbay.result.state,'ready');
     assert.ok(c.directEbay.result.partial && c.directEbay.result.issues.some(i=>i.code==='unreadable'));
     await invoke(ctx,'runFloorTargetedEbay',c,()=>{},()=>false,helper);
     assert.equal(c.ebayChecks.results[match.id].state,'sold');
@@ -916,8 +930,8 @@ async function checkScarfaceShortSearch() {
       return { now, entry: null, fresh: false };
     }
     assert.equal(route, 'ebay/sales-cache');
-    if (options.params.query === '[unreadable cards] WWE 2K20 PS4' && options.method !== 'POST') return { now, entry: null, fresh: false };
-    assert.equal(options.params.query, 'WWE 2K20 PS4');
+    if (options.params.query === '[unreadable cards] WWE 2K20 PS4 [NA]' && options.method !== 'POST') return { now, entry: null, fresh: false };
+    assert.equal(options.params.query, 'WWE 2K20 PS4 [NA]');
     if (options.method !== 'POST') return { now, entry, fresh: now - (entry?.checkedAt || 0) < 300 };
     writes.push(options.body);
     entry = { ...options.body, checkedAt: options.body.startedAt, revision: String(writes.length) };
@@ -1197,7 +1211,7 @@ async function checkScarfaceShortSearch() {
   await cachedScan(coldElden, eldenHelper, eldenCache);
   assert.equal(coldElden.directEbay.result.sales.length, 832);
   assert.deepEqual(eldenPages, [1, 2, 2, 3, 4, 5, 6, 7]);
-  assert.equal(snapshots.has('Elden Ring PS5'), false, 'Legacy clients must never see this snapshot as clean');
+  assert.equal(snapshots.has('Elden Ring PS5 [NA]'), false, 'Legacy clients must never see this snapshot as clean');
   for (const status of ['fresh', 'refreshed']) {
     const repeat = elden();
     await cachedScan(repeat, eldenHelper, eldenCache);
@@ -1233,14 +1247,14 @@ async function checkScarfaceShortSearch() {
   await cachedScan(resumed, interruptedHelper, eldenCache);
   assert.deepEqual(eldenPages, [6, 7], 'A new lookup continues with the failed page');
   assert.equal(resumed.directEbay.result.sales.length, 828);
-  assert.equal(snapshots.get('[unreadable cards] Elden Ring PS5').startedAt, interruptedStart);
+  assert.equal(snapshots.get('[unreadable cards] Elden Ring PS5 [NA]').startedAt, interruptedStart);
   assert.match(invoke(ctx, 'floorDirectSearchHtml', resumed), /resumed on page 6/);
   assert.doesNotMatch(invoke(ctx, 'floorDirectSearchHtml', resumed), /Helper not connected/);
   const afterRecovery = elden();
   await cachedScan(afterRecovery, interruptedHelper, eldenCache);
   assert.equal(afterRecovery.directEbay.result.sharedCache, 'fresh');
   assert.deepEqual(eldenPages, [6, 7], 'The next lookup uses the completed shared result');
-  snapshots.delete('[unreadable cards] Elden Ring PS5');
+  snapshots.delete('[unreadable cards] Elden Ring PS5 [NA]');
   now += 300; eldenPages.length = 0;
   await cachedScan(elden(), interruptedHelper, eldenCache);
   assert.equal(eldenPages[0], 1, 'Expired ranked pagination cannot skip pages');
@@ -1499,6 +1513,7 @@ async function checkScarfaceShortSearch() {
   const a = send(query), b = send(query), other = send('Road Redemption PS4'); await flush();
   assert.equal(created.length, 1); assert.equal(created[0].active, false);
   assert.equal(new URL(created[0].url).searchParams.get('LH_Sold'), '1'); assert.equal(new URL(created[0].url).searchParams.get('_sop'), '16');
+  assert.equal(new URL(created[0].url).searchParams.get('LH_PrefLoc'),'3');
   assert.equal(new URL(created[0].url).searchParams.has('LH_ItemCondition'),false,'Read all seller grades');
   {
   const slowTab={tab:{id:10},frameId:0,url:created[0].url};
@@ -1690,13 +1705,21 @@ async function checkScarfaceShortSearch() {
   requests.at(-1).resolve({ ...ready([sold]), page: 2, order: 'recent' });
   assert.equal((await recentRequest).order, 'recent');
   assert.equal((await pageWindow.P2WEbayHelper.search(query, 2)).order, 'price', 'The worker separates ranked and recent results');
+  assert.equal(new URL(created.at(-1).url).searchParams.get('LH_PrefLoc'),'3');
+  const overseas=pageWindow.P2WEbayHelper.search(query,2,false,undefined,true);
+  await flush();
+  assert.equal(new URL(created.at(-1).url).searchParams.has('LH_PrefLoc'),false);
+  assert.equal(requests.at(-1).m.worldwide,true);
+  requests.at(-1).resolve({...ready([sold]),page:2});
+  assert.equal((await overseas).state,'ready');
   // Reproduce a green header immediately followed by an unanswered search.
   const client = pageWindow.P2WEbayHelper, statuses = [];
-  worker.chrome.runtime.getManifest = () => ({ version:'1.1.20' });
+  worker.chrome.runtime.getManifest = () => ({ version:'1.1.21' });
   client.onStatus = h => statuses.push(invoke(ctx,'floorHelperStatusInfo',h).state);
   messages.length=0;
   const [header,available]=await Promise.all([client.status(),client.targetedAvailable()]);
-  assert.equal(header.version,'1.1.20'); assert.ok(available);
+  assert.equal(client.northAmerica,true);
+  assert.equal(header.version,'1.1.21'); assert.ok(available);
   assert.equal(messages.length,1,'Concurrent checks share one live handshake');
   offline=true;
   const lost=await client.search(query);

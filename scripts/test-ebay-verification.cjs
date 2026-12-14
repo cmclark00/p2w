@@ -16,6 +16,22 @@ const result = c => invoke('floorResult', c);
 const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => ({ id, price, title, state });
 (async () => {
   const errorPage={state:'unknown',reason:'ebay-service-error'};
+  {
+    const c=cur({...product,'product-name':'Attack on Titan','cib-price':2624},[]);
+    const card={id:'940040904235',url:'https://www.ebay.com/itm/940040904235',
+      title:'Attack On Titan - Sony PlayStation 4, PS4 - GREAT CONDITION',state:'sold',
+      date:new Date(Date.now()-86400000).toISOString().slice(0,10),price:3824,shipping:2781,
+      conditionText:'Pre-Owned',sellerCountry:'Canada',locationSource:'ebay-located-in',source:'ebay-search'};
+    c.directEbay={result:{state:'ready',sales:[card]}};
+    const row=invoke('floorSales',c).find(s=>s.id===card.id);
+    const proof=invoke('floorEbayResult',row,c.product,{...card,conditionText:'Good'},'cib');
+    assert.equal(proof.state,'sold');
+    for(const price of [5499,3825,6605])
+      assert.equal(invoke('floorEbayResult',row,c.product,{...card,price},'cib').state,'price');
+    c.ebayChecks={results:{[card.id]:proof}};
+    assert.equal(result(c).b.basis,6605);
+    assert.equal(result(c).r.price,6500);
+  }
   const realTimer = ctx.setTimeout;
   ctx.setTimeout = fn => setImmediate(fn);
   // A cheaper sale can still decide whether a high Amazon ask counts.

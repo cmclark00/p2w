@@ -4405,8 +4405,9 @@ function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging
 }
 
 // eBay grades describe wear or refurbishment. Loose vs. CIB requires inspecting the listing.
-function floorEbaySearchUrl(query, condition) {
-  const url = 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=16&_ipg=120&_pgn=1';
+function floorEbaySearchUrl(query, condition, product) {
+  const url = 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=16&_ipg=120&_pgn=1'
+    + (floorAllowsOverseasSellers(product) ? '' : '&LH_PrefLoc=3');
   if (condition === 'new') return url + '&LH_ItemCondition=1000';
   if (condition === 'loose' || condition === 'cib') {
     // Open box, refurbished grades, and used grades (including media-specific grades).
@@ -4421,7 +4422,7 @@ function floorLinks(p, condition) {
   const q = (s) => encodeURIComponent(s.replace(/\s+/g, ' ').trim());
   return {
     // Short identity query, highest total first; do not require CIB/complete words.
-    ebay: floorEbaySearchUrl(floorEbaySearchQuery(p), condition),
+    ebay: floorEbaySearchUrl(floorEbaySearchQuery(p), condition, p),
     gamestop: `https://www.gamestop.com/search/?q=${q(name)}`,
     amazon: `https://www.amazon.com/s?k=${q(floorNetworkAdapterProduct(p) ? floorEbaySearchQuery(p) : `${name} ${sys}`)}`,
     pc: /^\d+$/.test(String(p.id)) ? pcUrl(p.id) : '',
@@ -4449,7 +4450,7 @@ const floorAmazonProgress = new Map(); // successful request results retained on
 const amazonCond = (condition) => (condition === 'new' ? 'new' : 'used');
 const AMZ_SUB = { new: 'New', mint: 'Mint', like_new: 'Like new', very_good: 'Very good', good: 'Good', acceptable: 'Acceptable', poor: 'Poor', club: 'Club', oem: 'OEM', warranty: 'Warranty', refurbished_warranty: 'Refurbished', refurbished: 'Refurbished', open_box: 'Open box', other: 'Other' };
 
-const FLOOR_HELPER_RECOMMENDED = '1.1.20';
+const FLOOR_HELPER_RECOMMENDED = '1.1.21';
 function floorHelperStatusInfo(helper) {
   if (!helper?.available) return { state: 'missing', text: 'Not connected', hint: 'Enable the helper in this Chrome profile, then refresh the page. No response does not prove it is uninstalled.' };
   const version = typeof helper.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(helper.version) ? helper.version : null;
@@ -6213,8 +6214,9 @@ async function floorPacedEbayRead(helper, signal, request) {
 function floorComparisonReader(cur, helper) {
   if (!helper?.search) return helper;
   const lookup = { product:cur.product, condition:cur.condition, marketWindow:cur.marketWindow };
-  const read = (method, args) => floorComparisonRead(lookup, floorComparisonPages, [method, ...args.slice(0, -1)],
-    () => floorPacedEbayRead(helper, args.at(-1), () => helper[method](...args)), value => value?.state === 'ready' || value?.serviceError);
+  const worldwide = floorAllowsOverseasSellers(cur.product);
+  const read = (method, args) => floorComparisonRead(lookup, floorComparisonPages, [method, worldwide, ...args.slice(0, -1)],
+    () => floorPacedEbayRead(helper, args.at(-1), () => helper[method](...args, worldwide)), value => value?.state === 'ready' || value?.serviceError);
   return {
     search: (query, page, refresh, signal) => read('search', [query, page, refresh, signal]),
     searchRecent: helper.searchRecent && ((query, page, signal) => read('searchRecent', [query, page, signal]))
@@ -6242,6 +6244,9 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   const resumeOwn = same && !previous.loading && resume(previous.result, cur);
   const resumeStandard = same && !previous.loading && cur.standardGame && resume(previous.standard?.result, cur.standardGame);
   if (cancelled() || cur.typed != null || !/^\d+$/.test(String(cur.product.id))) return;
+  // Older helpers can still price items while staff update. Never mix their
+  // worldwide page offsets with a filtered search from another register.
+  if (helper?.northAmerica === false && !floorAllowsOverseasSellers(cur.product)) cacheRequest = null;
   helper = floorComparisonReader(cur, helper);
   if (same && !resumeOwn && !resumeStandard) return floorTryShortSearch(cur, progress, cancelled, helper, aiRequest);
   const pending = previous?.retryInterrupted && previous.condition === cur.condition ? previous.prefix : null;
@@ -6280,14 +6285,16 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   const read = async (product, evidence = {}, seed = null) => {
     delete state.resumedPages;
     const query = floorEbaySearchQuery(product);
-    const params = { id: String(product.id), query, condition, store:'site' };
+    // Keep worldwide pages and pagination offsets separate from North America.
+    const cacheQuery = floorAllowsOverseasSellers(cur.product) ? query : query + ' [NA]';
+    const params = { id: String(product.id), query:cacheQuery, condition, store:'site' };
     const scanKey = product === cur.product ? ownKey : keyFor(product);
     // Keep coverage that depended on an alternate query local to this card.
     const supplemental = product === cur.product && state.shortSearch?.sales?.length ? state.shortSearch : null;
     let rankedStart = seed?.rankedStart ?? Date.now();
     // Brackets are stripped from real search queries. Keep readable rows from a
     // scan with skipped cards isolated from complete evidence, including for older clients.
-    const reviewParams = { ...params, query: '[unreadable cards] ' + query };
+    const reviewParams = { ...params, query: '[unreadable cards] ' + cacheQuery };
     // Reserve the staff window for the ranked page and original listings.
     // Both snapshots and the offset share one grace period, even if the
     // offset starts later. Leave manual retries and batch reads unchanged.
@@ -6327,7 +6334,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     // If either lookup failed, we cannot tell which snapshot is newer.
     const entry = cleanCache && reviewCache ? cache?.entry : null;
     let recentOutage, recentCards;
-    const url = floorEbaySearchUrl(query, condition);
+    const url = floorEbaySearchUrl(query, condition, product);
     if (!stopped() && !seed && !forceRankedSearch && Array.isArray(entry?.sales)
       && Number.isSafeInteger(entry.checkedAt) && entry.checkedAt > 0 && entry.checkedAt <= cache.now) {
       let sales = entry.sales;
@@ -6686,8 +6693,8 @@ function floorDirectSearchHtml(cur) {
   const short = s.shortSearch;
   const retryLabel = r?.sharedCache && !interrupted ? 'Run full search'
     : r?.state === 'ready' && !interrupted && !short?.failed ? 'Search again (optional)' : 'Retry search';
-  const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query, cur.condition))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>${short.partial ? ' (some results unreadable)' : ''}` : '';
-  return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(floorEbaySearchUrl(floorEbaySearchQuery(cur.product), cur.condition))}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${retryLabel}</button>` : ''}</p>`;
+  const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query, cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>${short.partial ? ' (some results unreadable)' : ''}` : '';
+  return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(floorEbaySearchUrl(floorEbaySearchQuery(cur.product), cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${retryLabel}</button>` : ''}</p>`;
 }
 // A reusable listing ID is not a transaction ID. Hold on to the card
 // actually reviewed, excluding shipping and location which can fill in later.
@@ -7703,7 +7710,10 @@ function floorAllowsOverseasSellers(product) {
   const name = product['product-name'] || '', system = product['console-name'] || '';
   const expected = norm(`${name} ${system}`);
   return FLOOR_REGIONS.some(([region, re]) => region !== 'North America' && re.test(expected))
-    || /\bimport(?:ed)?\b/.test(expected)
+    // A title can contain the word "Import" without being an import release.
+    || /\bimport(?:ed)?\b/.test(norm(system))
+    || /\bimport(?:ed)?(?: (?:edition|version|release|copy))?$/.test(norm(name))
+    || /[\[(]\s*import(?:ed)?\b/i.test(name)
     || [...floorListingLanguages(name), ...floorListingLanguages(system)].some(language => language !== 'English');
 }
 // A negated region must never become positive "US Version" evidence.

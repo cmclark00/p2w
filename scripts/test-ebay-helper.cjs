@@ -10,15 +10,15 @@ vm.runInContext(fs.readFileSync(root + 'ebay-reader.js', 'utf8'), reader);
 // Minimal DOM fixture follows original eBay item markup, not the collapsed SOLD card.
 const el = (text = '', visible = true, strike = false) => ({ textContent: text,
   getClientRects: () => visible ? [1] : [], matches: () => strike, querySelector: () => null, querySelectorAll: () => [] });
-function fixture({ status = 'This listing sold on Mon, Oct 19 at 10:00 AM.', price = 'US $18.00', offer = false, condition = '', location = '', quantity = '', hiddenQuantity = false,
+function fixture({ title = 'Skylanders Giants Glow In The Dark Sonic Boom', conversions = [], status = 'This listing sold on Mon, Oct 19 at 10:00 AM.', price = 'US $18.00', offer = false, condition = '', location = '', quantity = '', hiddenQuantity = false,
   strike = false, hiddenStrike = false, hiddenSold = false, summary = false, conflict = false, hiddenPrice = false, duplicatePrice = false } = {}) {
   const primary = el(), section = el(), main = el();
   primary.querySelectorAll = s => s === '.x-price-primary__price' ? [el(price, !hiddenPrice), ...(duplicatePrice ? [el(price)] : [])]
     : [el(price, true, strike), el('$99.99', !hiddenStrike && strike, strike)];
   section.querySelector = () => primary;
-  section.querySelectorAll = () => offer ? [el('Best offer accepted')] : [];
+  section.querySelectorAll = s => s === '.x-price-approx .x-price-approx__price' ? conversions : offer ? [el('Best offer accepted')] : [];
   const qty = el(quantity, !hiddenQuantity); qty.querySelectorAll = () => [el(quantity, !hiddenQuantity)];
-  main.querySelector = s => s === 'h1.x-item-title__mainTitle' ? el('Skylanders Giants Glow In The Dark Sonic Boom') : s === '.x-item-condition-text' ? el(condition) : s === '.x-price-section' ? section : s === '.x-quantity' ? qty : null;
+  main.querySelector = s => s === 'h1.x-item-title__mainTitle' ? el(title) : s === '.x-item-condition-text' ? el(condition) : s === '.x-price-section' ? section : s === '.x-quantity' ? qty : null;
   main.querySelectorAll = () => location ? [el(location)] : [];
   return { readyState: 'complete', defaultView: { getComputedStyle: () => ({ textDecorationLine: '' }) },
     querySelector: selector => selector === '#mainContent' && !summary ? main : null,
@@ -30,6 +30,20 @@ function parse(options, url = 'https://www.ebay.com/itm/404870222598') {
 }
 assert.equal(parse().state, 'sold'); assert.equal(parse().price, 1800);
 assert.equal(parse({price:'US $1,234.99'}).price,123499);
+{
+  const cad = { title:'Attack On Titan - Sony PlayStation 4, PS4 - GREAT CONDITION',
+    status:'This listing sold on Fri, Oct 30 at 8:01 PM.', price:'C $54.99', conversions:[el('US $38.24')] };
+  assert.equal(parse(cad).state,'sold');
+  assert.equal(parse(cad).price,3824);
+  assert.equal(parse({...cad,title:'Zelda Skyward Sword Wii',price:'CAD $39.99',conversions:[el('US $27.81')]}).price,2781);
+  for (const conversions of [[],[el('US $38.24',false)],[el('US $38.24',true,true)],
+    [el('US $38.24'),el('US $39.00')],[el('$38.24')],[el('US $0.00')]])
+    assert.equal(parse({...cad,conversions}).state,'unknown');
+  assert.equal(parse({...cad,price:'AU $54.99'}).state,'unknown');
+  assert.equal(parse({...cad,offer:true}).state,'offer');
+  assert.equal(parse({...cad,status:'This listing has ended.'}).state,'ended');
+  assert.equal(parse({...cad,price:'US $54.99'}).price,5499);
+}
 {
   const href='https://www.ebay.com/itm/404870222598';
   const original=fixture(), find=original.querySelector;

@@ -1128,11 +1128,13 @@ item prices agree. Hidden offers and ended listings stay excluded.
      wrong items and price outliers remain excluded.
      Untested sales within six months remain eligible under the existing rules;
      the amber date does not introduce a new 90-day cutoff for pricing.
-     Sales explicitly located outside North America are excluded. Canadian
-     and other North American sales still include shipping, even when expensive.
-     Missing seller location is flagged for review; shipping cost is not proof
-     of location. Update the manual helper to **1.1.8** to read location labels.
-     **Helper 1.1.9** also retries an unreadable or failed eBay page once automatically.
+     **Market Helper 1.1.21** searches eBay sold listings by North American
+     item location. Imported game editions still get a worldwide search.
+     Automatic searches include all seller grades. The tool flags missing
+     locations for review and includes known shipping once, even when expensive.
+     For Canadian prices, the helper checks that eBay’s USD conversion on the
+     original listing matches the item price in the sold results.
+     The helper retries an unreadable or failed eBay page once automatically.
      If the retry fails, usable sales stay available and Review notes explain what
      still needs checking. Download the latest ZIP, replace the installed files,
      reload the helper in Chrome, then refresh the pricing tool.

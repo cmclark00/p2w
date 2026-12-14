@@ -1,15 +1,20 @@
-Play2Win Market Helper 1.1.20
+Play2Win Market Helper 1.1.21
 
 Update each staff computer/profile manually:
 1. Download the helper ZIP from Floor Pricing and extract it over the helper's
    permanent folder (the folder containing manifest.json).
 2. Open chrome://extensions and click Reload on Play2Win Market Helper.
    Allow eBay search-page access if Chrome asks. Keep only one helper enabled.
-3. Refresh the pricing tool. The header should say Connected - v1.1.20.
+3. Refresh the pricing tool. The header should say Connected - v1.1.21.
 For first installation, enable Developer mode and choose Load unpacked instead.
 Manual guide: https://play2wingames.com/trade-in/helper-setup.html
 Connection checks: https://play2wingames.com/trade-in/helper.html
 Privacy: https://play2wingames.com/trade-in/helper-privacy.html
+
+Version 1.1.21 reads eBay's USD conversion for Canadian listings.
+Standard sold searches use North America. Import inventory still searches
+worldwide. All seller grades remain eligible for automatic searches.
+No new browser permissions are needed.
 
 Version 1.1.20 keeps a failed refresh from reusing stale eBay prices.
 It checks for conflicting item numbers and recognizes temporary eBay

@@ -52,9 +52,10 @@ function readEbaySale(doc, id, href) {
   if (ended && !sold) return { state: 'ended', id, title, ...(confirmedUnsold ? { confirmedUnsold: true } : {}) };
   if (![section, primary].every(visible)) return unknown;
   const offer = [...section.querySelectorAll('.x-additional-info')].filter(visible).some(e => /\bbest offer accepted\b|\baccepted (?:a )?best offer\b/i.test(e.textContent));
-  const strike = [...primary.querySelectorAll('span, s, del')].filter(visible).some(e =>
+  const struck = e =>
     /\$\s*[\d,]+/.test(e.textContent) && (e.matches('s, del, .ux-textspans--STRIKETHROUGH')
-      || /line-through/.test(doc.defaultView?.getComputedStyle(e).textDecorationLine || '')));
+      || /line-through/.test(doc.defaultView?.getComputedStyle(e).textDecorationLine || ''));
+  const strike = [...primary.querySelectorAll('span, s, del')].filter(visible).some(struck);
   if (offer || strike) return { state: 'offer', id, title };
   // The collapsed SOLD summary can show an asking price. Full item markup is required above.
   // A quantity counter is weaker evidence: the pricing page must also match a
@@ -79,8 +80,21 @@ function readEbaySale(doc, id, href) {
   }
   const unitsSold = counts.length === 1 && Number.isSafeInteger(counts[0]) && counts[0] > 0 ? counts[0] : null;
   const prices = [...primary.querySelectorAll('.x-price-primary__price')].filter(visible).map(e => e.textContent.trim());
-  if (prices.length !== 1 || !/^US\s*\$\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{2})?$/.test(prices[0])) return unknown;
-  const price = Math.round(Number(prices[0].replace(/[^\d.]/g, '')) * 100);
+  if (prices.length !== 1) return unknown;
+  let amount = prices[0];
+  // eBay displays Canadian originals in CAD and the search card in USD.
+  // Read only eBay's own conversion beside this price. The pricing page
+  // still requires an exact item-price match before adding search postage.
+  if (/^(?:C|CA|CAD)\s*\$\s*(?:\d+|\d{1,3}(?:,\d{3})+)\.\d{2}$/.test(amount) && /[1-9]/.test(amount)) {
+    const conversions = [...section.querySelectorAll('.x-price-approx .x-price-approx__price')].filter(visible);
+    if (conversions.length !== 1) return unknown;
+    const conversion = conversions[0];
+    if (conversion.closest?.('s, del, .ux-textspans--STRIKETHROUGH, [aria-hidden="true"]')
+      || struck(conversion) || [...conversion.querySelectorAll('span, s, del')].filter(visible).some(struck)) return unknown;
+    amount = conversion.textContent.trim();
+  }
+  if (!/^US\s*\$\s*(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{2})?$/.test(amount)) return unknown;
+  const price = Math.round(Number(amount.replace(/[^\d.]/g, '')) * 100);
   const conditionNode = main.querySelector('.x-item-condition-text');
   const conditionText = visible(conditionNode) ? (conditionNode.innerText || conditionNode.textContent).trim().match(/^(Brand New|New \(Other\)|New|Pre-Owned|Used|Open box|(?:(?:Certified|Excellent|Very Good|Good|Acceptable)\s*-\s*)?Refurbished|Seller refurbished|Manufacturer refurbished|For parts or not working|Like New|Very Good|Good|Acceptable)(?=\s|:|$)/i)?.[1] : null;
   const locations = [...main.querySelectorAll('.ux-labels-values--shipping .ux-textspans, .ux-labels-values--location .ux-textspans')]

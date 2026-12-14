@@ -46,7 +46,7 @@ function parseEbaySearchCard(card) {
 function ebaySearchErrorPage(doc) {
   return !doc.querySelector('#srp-results-heading') && /\bsorry[.!: ]+something went wrong on our end\b.{0,200}please go back and try again\b/i.test((doc.body?.innerText || '').slice(0, 700).replace(/\s+/g, ' '));
 }
-function readEbaySearch(doc, href, query, page = 1, order = 'price') {
+function readEbaySearch(doc, href, query, page = 1, order = 'price', worldwide) {
   const unknown = { state: 'unknown', reason: 'The page did not match the requested eBay sold search, sorting or page number.', sales: [] };
   let u;
   try { u = new URL(href); } catch (_) { return unknown; }
@@ -60,6 +60,8 @@ function readEbaySearch(doc, href, query, page = 1, order = 'price') {
   const headingEl = doc.querySelector('#srp-results-heading');
   if (ebaySearchErrorPage(doc))
     return { ...unknown, serviceError: true, reason: 'eBay returned its temporary error page. Sold results unavailable.' };
+  if (worldwide === false && u.searchParams.getAll('LH_PrefLoc').join(',') !== '3')
+    return { ...unknown, reason: 'eBay did not keep the North America item location filter.' };
   // eBay can expose its result count as an accessibility-only heading.
   const heading = headingEl && !headingEl.closest('[aria-hidden="true"]')
     ? headingEl.textContent.replace(/\s+/g, ' ').trim() : '';
@@ -150,7 +152,7 @@ if (typeof chrome !== 'undefined') {
     let last = '', changedAt = started;
     const timer = setInterval(() => {
       const now = Date.now();
-      const value = readEbaySearch(document, location.href, message.query, message.page ?? 1, message.order ?? 'price'), signature = JSON.stringify(value);
+      const value = readEbaySearch(document, location.href, message.query, message.page ?? 1, message.order ?? 'price', message.worldwide), signature = JSON.stringify(value);
       if (signature !== last) { last = signature; changedAt = now; }
       const count = document.querySelector('#srp-results-heading')?.textContent.trim().match(/^([\d,]+)\+? results? for\b/i);
       const expected = count ? Math.min(120, Number(count[1].replace(/,/g, '')) - ((message.page ?? 1) - 1) * 120) : 0;
