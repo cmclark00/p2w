@@ -176,12 +176,15 @@ function floor_ai_price(array $raw, string $key): void {
 }
 
 function floor_ai_cover_words(string $text): string {
+  // Printed names may retain an acute accent missing from the US guide.
+  // Fold composed and decomposed spellings without losing letters or numbers.
+  $text = preg_replace('/[éÉ]|[Ee]\x{0301}/u', 'e', $text);
   return trim(preg_replace('/[^\p{L}\p{N}]+/u', ' ', strtolower($text)));
 }
 
 // Match "Spider-man", "Spider Man" and "Spiderman" only when a title actually
 // supplies the hyphenated compound. Keep other word boundaries and edition text.
-function floor_ai_same_cover_title(string $cover, string $wanted, string $catalog): bool {
+function floor_ai_same_cover_title(string $cover, string $wanted, string $catalog, string $platform): bool {
   preg_match_all('/\b\p{L}+(?:[-\x{2010}\x{2011}]\p{L}+)+\b/u', "$cover\n$wanted\n$catalog", $matches);
   $normalize = static function (string $title) use ($matches): string {
     $title = floor_ai_cover_words(preg_replace('/:\s*the\s+/iu', ': ', $title));
@@ -191,12 +194,91 @@ function floor_ai_same_cover_title(string $cover, string $wanted, string $catalo
     }
     return $title;
   };
-  return $normalize($cover) === $normalize($wanted);
+  // Compare literal words before dropping a subtitle article. A guide can
+  // print "Series The Finale" where the box prints "Series: The Finale".
+  // Fold an actual apostrophe before the possessive S only. Preserve
+  // standalone letters, other plurals and subtitle words. Spelling changes
+  // must have catalog support before the cover can confirm the game.
+  $possessive = static fn(string $s): string => preg_replace('/(?<=\p{L})[\'\x{2019}]s\b/iu', 's', $s);
+  $plainCover = $possessive($cover);
+  $plainWanted = $possessive($wanted);
+  $exact = static fn(string $a, string $b): bool => floor_ai_cover_words($a) === floor_ai_cover_words($b)
+    || $normalize($a) === $normalize($b);
+  if ($exact($cover, $wanted) && $exact($plainCover, $plainWanted)) return true;
+
+  // Some price guides omit a leading article or series introduction.
+  // Only reconcile when both the catalog and the packaging give the full
+  // title. Keep all sequel numbers, edition names and platform generations.
+  if (trim($platform) === '') return false;
+  $full = static fn(string $name): string => $normalize(preg_replace('/\s+&\s+/u', ' and ', $name));
+  $read = $full($plainCover);
+  $target = $full($plainWanted);
+  $listed = $full($possessive($catalog));
+  $corroborates = static function (string $name) use ($listed, $platform): bool {
+    return $name !== '' && ($listed === $name || (str_starts_with($listed, $name . ' ')
+      && floor_ai_cover_platform(substr($listed, strlen($name) + 1)) === floor_ai_cover_platform($platform)));
+  };
+  if ($read === $target) return $corroborates($read);
+  // A single league label may identify a season only when the full
+  // catalog agrees with the box or the requested game. The caller still
+  // requires the matching platform banner and consistent release context.
+  $season = floor_ai_cover_season($target);
+  if ($season !== '' && $season === floor_ai_cover_season($read))
+    return $corroborates($read) || $corroborates($target);
+  if (!preg_match('/\b\p{L}{3,}\b.*\b\p{L}{3,}\b/u', $target)) return false;
+  // A catalog can spell a final installment number differently from the
+  // box. Require the same complete stem and an independent catalog match.
+  // Single letters (notably X), years and extra edition words stay distinct.
+  if (preg_match('/^([\p{L} ]+) ([1-9][0-9]?)$/u', $target, $numbered)
+      || preg_match('/^([\p{L} ]+) ([1-9][0-9]?)$/u', $read, $numbered)) {
+    $roman = [2=>'ii', 3=>'iii', 4=>'iv', 6=>'vi', 7=>'vii', 8=>'viii', 9=>'ix',
+      11=>'xi', 12=>'xii', 13=>'xiii', 14=>'xiv', 15=>'xv', 16=>'xvi'];
+    $suffix = $roman[(int)$numbered[2]] ?? null;
+    if ($suffix && $numbered[1] . ' ' . $suffix === ($numbered[0] === $target ? $read : $target))
+      return $corroborates($read) || $corroborates($target);
+  }
+  if (!$corroborates($read)) {
+    // A colon on just one source may explain the article. Require every
+    // original word to agree, with only the selected platform allowed
+    // after the catalog title. Don't erase "the" elsewhere in a name.
+    $literal = $full(str_replace(':', ' ', $plainCover));
+    $catalogWords = $full(str_replace(':', ' ', $possessive($catalog)));
+    if (!$literal || ($literal === $read && $catalogWords === $listed)
+        || !str_starts_with($catalogWords . ' ', $literal . ' ')) return false;
+    $rest = trim(substr($catalogWords, strlen($literal)));
+    if ($rest !== '' && floor_ai_cover_platform($rest) !== floor_ai_cover_platform($platform)) return false;
+    if ($literal === $read) $read = $rest === '' ? $listed : substr($listed, 0, -strlen($rest) - 1);
+  }
+  return $read === $target || $read === 'the ' . $target
+    || (substr_count($target, ' ') >= 2 && $read === 'the legend of ' . $target);
+}
+
+// The same sports season may be printed as '06 or 2006. Retain the
+// entire series and require a bare year, never a date or an edition suffix.
+// Do not interpret ordinary sequels, 2K installments or a bare number as years.
+function floor_ai_cover_season(string $name): string {
+  if (!preg_match('/^([a-z]+(?: [a-z]+)*) ((?:19|20)?\d\d)$/D', $name, $parts)) return '';
+  [, $series, $year] = $parts;
+  if (!preg_match('/\b(?:nba|nfl|mlb|nhl|ncaa|pga|wwe|fifa|nascar|golf|soccer|football|baseball|basketball|hockey|madden|simulator)\b/', $series)
+      && !in_array($series, ['tiger woods','just dance'], true)) return '';
+  if (strlen($year) === 2) $year = ((int)$year >= 80 ? '19' : '20') . $year;
+  if ($series === 'madden') $series = 'madden nfl';
+  if ($series === 'tiger woods') $series = 'tiger woods pga tour';
+  return $series . ' ' . $year;
 }
 
 function floor_ai_cover_platform(string $text): string {
   $name = floor_ai_cover_words($text);
   // Normalize only whole banner aliases. Keep Switch/2, DS/3DS and Wii/U distinct.
+  // Older covers often spell out a system that the price guide abbreviates.
+  // Preserve named generations and region markers. Do not infer compatibility.
+  if (in_array($name, ['nes','nintendo nes','nintendo entertainment system'], true)) return 'nes';
+  if (in_array($name, ['snes','super nes','super nintendo','super nintendo entertainment system'], true)) return 'snes';
+  if (in_array($name, ['n64','nintendo 64','nintendo64'], true)) return 'nintendo 64';
+  if (in_array($name, ['gba','game boy advance','gameboy advance'], true)) return 'gameboy advance';
+  if (in_array($name, ['gbc','game boy color','gameboy color'], true)) return 'gameboy color';
+  if (in_array($name, ['game boy','gameboy'], true)) return 'gameboy';
+  if (in_array($name, ['genesis','saturn','dreamcast'], true)) return 'sega ' . $name;
   if (preg_match('/^(?:nintendo ?)?switch ?(2)?$/', $name, $m)) return isset($m[1]) ? 'switch 2' : 'switch';
   if (preg_match('/^(?:nintendo ?|n)?(3?ds)$/', $name, $m)) return $m[1];
   if (in_array($name, ['gamecube','game cube','nintendo gamecube','nintendo game cube','ngc','gcn'], true)) return 'gamecube';
@@ -230,13 +312,13 @@ function floor_ai_amazon_decision(array $row, array $fields, array $photos, arra
     if (($row['ps1Case'] ?? '') === 'long_box' && floor_ai_cover_platform($target['platform']) === 'playstation 1')
       $wantedGame = preg_replace('/\[long[ -]*(?:box|case)(?: edition)?\]/i', '', $wantedGame);
     $wanted = floor_ai_cover_words($wantedGame);
-    $sameTitle = floor_ai_same_cover_title($game, $wantedGame, $fields['title']);
+    $sameTitle = floor_ai_same_cover_title($game, $wantedGame, $fields['title'], $platform);
     $samePlatform = floor_ai_cover_platform($platform) === floor_ai_cover_platform($target['platform']);
     $evidence = $game === '' ? "Cover platform: {$platform}." : ($platform === '' ? "Cover title: {$game}."
       : "Cover reads “{$game}” and “{$platform}”.");
     // A changed number in the same title is consequential even if the catalog
     // title matches. Likewise, a clear PS generation cannot be interchangeable.
-    $differentNumber = $cover !== $wanted && preg_match('/\d/', $cover)
+    $differentNumber = !$sameTitle && $cover !== $wanted && preg_match('/\d/', $cover)
       && preg_replace('/\d+/', '#', $cover) === preg_replace('/\d+/', '#', $wanted);
     $differentPlayStation = !$samePlatform && preg_match('/^playstation [1-5]$/', floor_ai_cover_platform($platform))
       && preg_match('/^playstation [1-5]$/', floor_ai_cover_platform($target['platform']));
@@ -288,7 +370,7 @@ function floor_ai_amazon(array $raw, string $key): void {
     $format['required'][] = 'ps1Case';
     $request['instructions'] .= ' For PS1 identify the photographed retail packaging separately from the title. A visibly tall original PlayStation retail case with its full outline is long_box, including tall plastic jewel longboxes. The ordinary nearly square CD jewel case is jewel_case. A cropped artwork scan, loose disc, indeterminate perspective, unrelated image or conflicting pictured case formats is unclear. Use the physical case edges, not the image dimensions or the presence of PlayStation lettering. A matching game name or barcode cannot override a different case format.';
   }
-  floor_ai_cached(hash('sha256', 'amazon-identity-v4|' . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
+  floor_ai_cached(hash('sha256', 'amazon-identity-v8|' . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
     $response = floor_ai_request($request, $key);
     if (($response['status'] ?? '') === 'completed') foreach ($response['output'] ?? [] as $message) {
       foreach ($message['content'] ?? [] as $part) {

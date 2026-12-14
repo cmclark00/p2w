@@ -609,7 +609,14 @@ function amazon_candidate(array $item): array {
   foreach (['product_description', 'bullet_point', 'video_game_region'] as $field) {
     foreach ((array)($item['attributes'][$field] ?? []) as $a) {
       if (isset($a['marketplace_id']) && $a['marketplace_id'] !== AMZ_MARKETPLACE) continue;
-      if (is_string($a['value'] ?? null)) $regionDetails[] = cut_text(strip_tags($a['value']), 4000);
+      if (!is_string($a['value'] ?? null)) continue;
+      // Preserve separate facts in formatted descriptions. Removing a line
+      // break entirely can turn "Contents<br>Manual only" into one word.
+      // Inline emphasis must not split labels such as "Reg<b>ion</b>".
+      $detail = preg_replace('~</?(?:p|div|li|ul|ol|br|hr|h[1-6]|tr|section)(?:\s[^>]*)?/?>~i', "\n", $a['value']);
+      $detail = preg_replace('/(?:&nbsp;|&#160;|&#x0*a0;|\xC2\xA0)/i', ' ', strip_tags($detail));
+      $detail = trim(preg_replace('/[ \t]*[\r\n][ \t\r\n]*/', "\n", $detail));
+      if ($detail !== '') $regionDetails[] = cut_text($detail, 4000);
     }
   }
   $photos = [];
@@ -636,15 +643,60 @@ function amazon_candidate(array $item): array {
 function amazon_cache_file(array $keys, string $kind, array $query): string {
   $dir = data_path('cache');
   if (!is_dir($dir)) @mkdir($dir, 0700);
-  return $dir . '/amz-' . ($kind === 'offers' ? 'v6' : 'v5') . '-' . $kind . '-' . sha1(json_encode([$query, AMZ_MARKETPLACE, !empty($keys['sandbox']), $keys['refreshToken']])) . '.json';
+  return $dir . '/amz-' . ($kind === 'offers' ? 'v8' : 'v7') . '-' . $kind . '-' . sha1(json_encode([$query, AMZ_MARKETPLACE, !empty($keys['sandbox']), $keys['refreshToken']])) . '.json';
 }
 
-function amazon_cached(string $file): ?array {
-  clearstatcache(true, $file);
-  if (!is_file($file) || time() - filemtime($file) >= AMZ_CACHE_SECONDS) return null;
-  $value = json_decode((string)file_get_contents($file), true);
-  return is_array($value) ? $value : null;
+function amazon_identity_file(array $keys, string $asin): string {
+  return amazon_cache_file($keys, 'catalog-v3', ['/catalog/2022-04-01/items/' . $asin,
+    ['marketplaceIds'=>AMZ_MARKETPLACE, 'includedData'=>'summaries,attributes,identifiers,images']]);
 }
+
+function amazon_cached(string $file, ?int &$until = null): ?array {
+  clearstatcache(true, $file);
+  if (!is_file($file)) return null;
+  $until = filemtime($file) + AMZ_CACHE_SECONDS;
+  if (time() >= $until) return null;
+  // A concurrent LOCK_EX can deny a cache read on Windows.
+  $raw = @file_get_contents($file);
+  if ($raw === false) return null;
+  $value = json_decode($raw, true);
+  if (!is_array($value)) return null;
+  if (isset($value['_validUntil'])) {
+    $until = min($until, (int)$value['_validUntil']);
+    unset($value['_validUntil']);
+    if (time() >= $until) return null;
+  }
+  return $value;
+}
+// A warm search can still have the cover missing from a later ASIN
+// response. Share only Amazon's own images for an otherwise identical item.
+// Keep the earlier expiry and skip busy files rather than delaying a scan.
+function amazon_cached_catalog(array $keys, string $file, string $asin = ''): ?array {
+  $page = amazon_cached($file, $pageUntil);
+  if (($page['status'] ?? '') !== 'success' || $asin !== '') return $page;
+  $counts = array_count_values(array_column($page['candidates'] ?? [], 'asin'));
+  foreach ($page['candidates'] ?? [] as $row) {
+    if (($counts[$row['asin'] ?? ''] ?? 0) !== 1 || empty($row['photos']) || empty($row['title']) || !preg_match('/^[A-Z0-9]{10}$/D', $row['asin'] ?? '')) continue;
+    $identity = amazon_identity_file($keys, $row['asin']);
+    $item = amazon_cached($identity, $identityUntil);
+    if (($item['status'] ?? '') !== 'success' || ($item['candidates'] ?? []) !== [array_replace($row, ['photos'=>[]])]) continue;
+    $handle = @fopen($identity, 'r+b');
+    if (!$handle) continue;
+    try {
+      if (!flock($handle, LOCK_EX | LOCK_NB)) continue;
+      // Fresh writes use LOCK_EX on the same file. Check again under
+      // lock so a more recent edition, region or photo always wins.
+      if (json_decode((string)stream_get_contents($handle), true) !== $item) continue;
+      $item['candidates'][0]['photos'] = $row['photos'];
+      $item['_validUntil'] = min($identityUntil, $pageUntil);
+      $encoded = json_encode($item);
+      if (!$encoded || !rewind($handle)) continue;
+      if (fwrite($handle, $encoded) === strlen($encoded)) ftruncate($handle, strlen($encoded));
+    } finally { fclose($handle); }
+  }
+  return $page;
+}
+
 // Coalesce the same cold lookup across computers. Locks contain no credentials.
 function amazon_cache_lock(string $file) {
   $lock = fopen($file . '.lock', 'c+');
@@ -674,26 +726,44 @@ function amazon_catalog_items(array $keys, string $upc = '', string $q = '', str
     if ($pageToken !== '') $query['pageToken'] = $pageToken;
   }
   $cacheFile = amazon_cache_file($keys, 'catalog-v3', [$path, $query]);
-  if (($cached = amazon_cached($cacheFile)) !== null) return $cached;
+  if (($cached = amazon_cached_catalog($keys, $cacheFile, $asin)) !== null) return $cached;
   $lock = amazon_cache_lock($cacheFile);
   try {
-    if (($cached = amazon_cached($cacheFile)) !== null) return $cached;
+    if (($cached = amazon_cached_catalog($keys, $cacheFile, $asin)) !== null) return $cached;
     [$status, $body] = amazon_get($keys, $path, $query);
     if ($status !== 200) fail($status === 429 ? 429 : 502, amazon_error($status, $body));
     $data = json_decode($body, true);
-    $items = $asin !== '' ? [$data] : (array)($data['items'] ?? []);
+    // An error envelope or an incomplete page is not a successful empty
+    // search. Leave it uncached so the existing recovery pass can read it.
+    if ($asin === '' && (!is_array($data['items'] ?? null) || !empty($data['errors'])
+        || array_values($data['items']) !== $data['items']))
+      fail(502, 'Amazon catalog search returned an incomplete page.');
+    $items = $asin !== '' ? [$data] : $data['items'];
     $candidates = [];
     foreach (array_slice($items, 0, 20) as $item) {
-      if (is_array($item) && preg_match('/^[A-Z0-9]{10}$/', (string)($item['asin'] ?? ''))) $candidates[] = amazon_candidate($item);
+      if (is_array($item) && is_string($item['asin'] ?? null) && preg_match('/^[A-Z0-9]{10}$/D', $item['asin']))
+        $candidates[] = amazon_candidate($item);
+      elseif ($asin === '') fail(502, 'Amazon catalog returned a result without a valid ASIN.');
     }
+    // An individual read can belong to a batch. Reject only this ASIN.
+    if ($asin !== '' && (!empty($data['errors']) || ($candidates[0]['asin'] ?? '') !== $asin
+        || trim($candidates[0]['title'] ?? '') === ''))
+      return ['status'=>'incomplete','candidates'=>[],'more'=>false,'nextToken'=>''];
     $out = ['status' => 'success', 'candidates' => $candidates, 'more' => !empty($data['pagination']['nextToken']),
       'nextToken' => (string)($data['pagination']['nextToken'] ?? '')];
     @file_put_contents($cacheFile, json_encode($out, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES), LOCK_EX);
     // Search already returned Amazon's own title/platform attributes. Reuse that
     // identity in offer checks instead of fetching the same ASIN metadata again.
+    if ($asin !== '') return $out;
     foreach ($candidates as $candidate) {
-      $identityFile = amazon_cache_file($keys, 'catalog-v3', ['/catalog/2022-04-01/items/' . $candidate['asin'],
-        ['marketplaceIds' => AMZ_MARKETPLACE, 'includedData' => 'summaries,attributes,identifiers,images']]);
+      if (trim($candidate['title']) === '') continue;
+      $identityFile = amazon_identity_file($keys, $candidate['asin']);
+      // Another query may omit every photo of the same game. Keep the
+      // existing entry and original expiry only if all other evidence agrees.
+      if (!$candidate['photos']) {
+        $previous = amazon_cached($identityFile)['candidates'][0] ?? null;
+        if (!empty($previous['photos']) && array_replace($previous, ['photos'=>[]]) === $candidate) continue;
+      }
       @file_put_contents($identityFile, json_encode(['status' => 'success', 'candidates' => [$candidate], 'more' => false, 'nextToken' => '']), LOCK_EX);
     }
     return $out;
@@ -705,7 +775,7 @@ function amazon_catalog(string $upc, string $q, string $pageToken = ''): void {
   if (!$keys) fail(400, 'Amazon is not set up. A manager can add the keys in Settings.');
   $result = amazon_catalog_items($keys, $upc, $q, '', $pageToken);
   // Follow only warm keyword pages. One HTTP response can carry a run of
-  // cached pages without issuing any additional Amazon calls or taking locks.
+  // cached pages without any additional Amazon calls or waiting for locks.
   // Preserve page tokens so clients still apply the same pagination checks.
   if ($q !== '' && $upc === '' && ($_GET['cachedPages'] ?? '') === '1') {
     $page = $result;
@@ -718,12 +788,37 @@ function amazon_catalog(string $upc, string $q, string $pageToken = ''): void {
       $query = ['marketplaceIds'=>AMZ_MARKETPLACE, 'includedData'=>'summaries,attributes,identifiers,images',
         'pageSize'=>20, 'keywords'=>trim($q), 'keywordsLocale'=>'en_US', 'pageToken'=>$token];
       $file = amazon_cache_file($keys, 'catalog-v3', ['/catalog/2022-04-01/items', $query]);
-      $page = amazon_cached($file);
+      $page = amazon_cached_catalog($keys, $file);
       if (!$page || ($budget -= strlen(json_encode($page))) < 0) break;
       $result['cachedPages'][] = ['token'=>$token, 'page'=>$page];
     }
   }
   respond(200, $result);
+}
+
+// Apply identical identity and delivered-price checks to the original
+// endpoint and each batch member, before either can populate the shared cache.
+function amazon_offer_valid($payload, string $asin, string $condition): bool {
+  if (!is_array($payload['Offers'] ?? null) || array_values($payload['Offers']) !== $payload['Offers']) return false;
+  foreach ([$payload, $payload['Identifier'] ?? []] as $identity) {
+    if (!is_array($identity)) return false;
+    foreach (['ASIN','Asin'] as $field)
+      if (isset($identity[$field]) && $identity[$field] !== $asin) return false;
+    foreach (['MarketplaceId','marketplaceId'] as $field)
+      if (isset($identity[$field]) && $identity[$field] !== AMZ_MARKETPLACE) return false;
+    if (isset($identity['ItemCondition']) && (!is_string($identity['ItemCondition'])
+        || strcasecmp($identity['ItemCondition'], $condition) !== 0)) return false;
+  }
+  foreach ($payload['Offers'] as $offer) {
+    foreach (['ListingPrice', 'Shipping'] as $field) {
+      $money = $offer[$field] ?? null;
+      $amount = $money['Amount'] ?? null;
+      if (!is_numeric($amount) || !is_finite((float)$amount) || (float)$amount < 0
+          || ($field === 'ListingPrice' && (float)$amount <= 0)
+          || (isset($money['CurrencyCode']) && $money['CurrencyCode'] !== 'USD')) return false;
+    }
+  }
+  return true;
 }
 
 // Both transports use this same output shape; title/platform always come from
@@ -750,6 +845,25 @@ function amazon_offer_output(array $item, string $condition, array $payload): ar
     'count' => (int)($payload['Summary']['TotalOfferCount'] ?? count($offers)), 'lowest' => $offers[0]['price'] ?? null, 'offers' => $offers,
     'msrp' => $msrp, 'msrpSource' => $msrp !== null ? 'amazon-list-price' : null];
 }
+// Another search can update this ASIN while the offer and its original
+// search page are both warm. Compare both records without transferring a
+// price, overwriting the offer cache or fetching another Amazon page.
+function amazon_offer_evidence(array $keys, array $offer): array {
+  $asin = $offer['asin'] ?? '';
+  if (empty($offer['found']) || !preg_match('/^[A-Z0-9]{10}$/D', $asin)) return $offer;
+  $record = amazon_cached(amazon_identity_file($keys, $asin));
+  $item = $record['candidates'][0] ?? [];
+  if (($record['status'] ?? '') !== 'success' || ($item['asin'] ?? '') !== $asin || empty($item['title'])) return $offer;
+  $fields = array_flip(['asin','title','platforms','barcodes','regionDetails','publishers','publisherSource']);
+  $evidence = array_intersect_key($item, $fields);
+  foreach ($evidence as $field => $value) {
+    if (($offer[$field] ?? null) !== $value) {
+      $offer['catalogEvidence'] = $evidence;
+      break;
+    }
+  }
+  return $offer;
+}
 function amazon_offers(string $upc, string $cond, string $asin = ''): void {
   $keys = amazon_keys();
   if (!$keys) fail(400, 'Amazon is not set up. A manager can add the keys in Settings.');
@@ -757,24 +871,27 @@ function amazon_offers(string $upc, string $cond, string $asin = ''): void {
   if ($asin !== '' && !preg_match('/^[A-Z0-9]{10}$/', $asin)) fail(400, 'Pass a valid Amazon ASIN.');
   $condition = $cond === 'new' ? 'New' : 'Used';
   $cacheFile = amazon_cache_file($keys, 'offers', [$upc, $asin, $condition]);
-  if (($cached = amazon_cached($cacheFile)) !== null) respond(200, $cached);
+  if (($cached = amazon_cached($cacheFile)) !== null) respond(200, amazon_offer_evidence($keys, $cached));
   $lock = amazon_cache_lock($cacheFile);
   try {
     if (($out = amazon_cached($cacheFile)) === null) {
       $item = amazon_catalog_items($keys, $asin === '' ? $upc : '', '', $asin)['candidates'][0] ?? null;
+      if (($asin !== '' && ($item['asin'] ?? '') !== $asin) || ($item && trim($item['title'] ?? '') === ''))
+        fail(502, 'Amazon catalog identity was not confirmed.');
       $out = ['status' => 'success', 'found' => false, 'condition' => $condition];
       if ($item && !empty($item['asin'])) {
         [$status, $body] = amazon_get($keys, '/products/pricing/v0/items/' . rawurlencode($item['asin']) . '/offers',
           ['MarketplaceId' => AMZ_MARKETPLACE, 'ItemCondition' => $condition, 'CustomerType' => 'Consumer']);
         if ($status !== 200) fail($status === 429 ? 429 : 502, amazon_error($status, $body));
         $data = json_decode($body, true);
-        if (!is_array($data['payload']['Offers'] ?? null) || !empty($data['errors'])) fail(502, 'Amazon offer response was incomplete.');
+        if (!amazon_offer_valid($data['payload'] ?? null, $item['asin'], $condition) || !empty($data['errors']))
+          fail(502, 'Amazon offer response was incomplete or mismatched.');
         $out = amazon_offer_output($item, $condition, $data['payload']);
       }
       @file_put_contents($cacheFile, json_encode($out), LOCK_EX);
     }
   } finally { amazon_unlock($lock); }
-  respond(200, $out);
+  respond(200, amazon_offer_evidence($keys, $out));
 }
 
 // Return individual failures without turning them into "no offers". The browser
@@ -838,14 +955,7 @@ function amazon_offers_batch(array $requests): void {
         }
       }
       $payload = $data['payload'] ?? [];
-      $identity = $payload['Identifier'] ?? [];
-      $identityOk = (!isset($payload['ASIN']) || $payload['ASIN'] === $r['asin'])
-        && (!isset($identity['ASIN']) || $identity['ASIN'] === $r['asin'])
-        && (!isset($payload['ItemCondition']) || strcasecmp($payload['ItemCondition'], $r['condition']) === 0)
-        && (!isset($identity['ItemCondition']) || strcasecmp($identity['ItemCondition'], $r['condition']) === 0)
-        && (!isset($payload['marketplaceId']) || $payload['marketplaceId'] === AMZ_MARKETPLACE)
-        && (!isset($identity['MarketplaceId']) || $identity['MarketplaceId'] === AMZ_MARKETPLACE);
-      if ($status !== 200 || !is_array($payload['Offers'] ?? null) || !empty($data['errors']) || !$identityOk) {
+      if ($status !== 200 || !empty($data['errors']) || !amazon_offer_valid($payload, $r['asin'], $r['condition'])) {
         $out[$key] = ['error' => 'Amazon offer check failed or returned incomplete/mismatched evidence.', 'status' => $status === 200 ? 502 : $status];
         continue;
       }
@@ -854,6 +964,9 @@ function amazon_offers_batch(array $requests): void {
       $out[$key] = ['data' => $value];
     }
   } finally { foreach (array_reverse($locks) as $lock) amazon_unlock($lock); }
+  foreach ($out as $key => $row) {
+    if (isset($row['data'])) $out[$key]['data'] = amazon_offer_evidence($keys, $row['data']);
+  }
   respond(200, ['status' => 'success', 'results' => $out]);
 }
 

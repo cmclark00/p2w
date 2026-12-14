@@ -4442,7 +4442,8 @@ const floorSearch = { q: '', results: null, loading: false, error: null, seq: 0,
 // Bound reuse in long-running register tabs to the server's offer-cache
 // interval. A rescan after this point must ask the server again.
 const FLOOR_AMAZON_TTL = 6 * 60 * 60 * 1000;
-const floorAmazonCache = new Map(); // product identity + condition -> { pending, started }
+let floorAmazonSequence = 0;
+const floorAmazonCache = new Map(); // product identity + condition -> settled or pending lookup
 const floorAmazonProgress = new Map(); // successful request results retained only while a search is unfinished
 // The API has Used/New buckets; game subconditions distinguish Loose from CIB.
 const amazonCond = (condition) => (condition === 'new' ? 'new' : 'used');
@@ -4935,7 +4936,7 @@ async function loadFloorAmazon() {
   if (win.expired) return;
   const condition = cur.condition, loadId = (cur.amazonLoadId || 0) + 1;
   cur.amazonLoadId = loadId;
-  cur.amazonCaseKnown = !!cur.product.hasLongBoxEdition;
+  cur.amazonCatalogAtStart = floorAmazonCatalogEvidence(cur.product, condition);
   const completed = {};
   cur.amazon = { loading: true, completed }; renderFloorPricer();
   const cancelled = () => floorCur !== cur || cur.condition !== condition || cur.amazonLoadId !== loadId || floorQuickPricing(cur);
@@ -4961,18 +4962,24 @@ async function loadFloorAmazon() {
   if (floorCur === cur) renderFloorPricer();
 }
 
-// Sibling discovery and Amazon run independently. If the selected offer
-// was valid only before a second PS1 case format was known, the cached
-// winner can no longer stand in for the remaining offers. Recompare once.
+// Sibling discovery and Amazon run independently. A later catalog result
+// can distinguish a competing game or case format from an earlier winner.
+// Recompare only if that evidence actually disqualifies the selected offer.
+function floorAmazonCatalogEvidence(product, condition) {
+  return {
+    hasLongBoxEdition:condition !== 'loose' && !!product.hasLongBoxEdition,
+    otherCatalogTitles:[...new Set(product.otherCatalogTitles || [])].sort(),
+    discContents:product.discContents || null
+  };
+}
 function refreshFloorAmazonCase(cur) {
-  if (cur !== floorCur || !amazonSet || cur.amazonCaseKnown !== false || !cur.product.hasLongBoxEdition
-    || cur.condition === 'loose' || !floorPs1Game(cur.product) || cur.amazon?.loading
+  if (cur !== floorCur || !amazonSet || !cur.amazonCatalogAtStart || cur.amazon?.loading
     || cur.marketWindow?.expired || cur.marketWindow?.finished || floorQuickPricing(cur)) return;
-  const before = { ...cur.product, hasLongBoxEdition:false };
-  const needsCase = (amazon, condition) => amazon?.found
+  const before = { ...cur.product, ...cur.amazonCatalogAtStart };
+  const lostMatch = (amazon, condition) => amazon?.found
     && !floorAmazonMismatch({ product:before, condition, amazon })
     && floorAmazonMismatch({ product:cur.product, condition, amazon });
-  if (needsCase(cur.amazon, cur.condition) || needsCase(cur.amazon?.cibComparison, 'cib')) void loadFloorAmazon();
+  if (lostMatch(cur.amazon, cur.condition) || lostMatch(cur.amazon?.cibComparison, 'cib')) void loadFloorAmazon();
 }
 
 // Live lookups get one recovery pass. Successful catalog pages/offer members
@@ -4987,15 +4994,21 @@ async function fetchFloorAmazonRetry(product, condition, {
   // completed decisions for this scan, including explicit mismatches. A real
   // inconclusive review is not a transport failure and must stay inconclusive.
   const reviewed = new Map();
-  const resume = async (route, params) => {
+  const resume = async (route, params, hasCover) => {
     if (route !== 'floor/ai-amazon') return request(route, params);
     const key = JSON.stringify([params.game, params.platform, params.asin]);
-    if (reviewed.has(key)) return reviewed.get(key);
+    const prior = reviewed.get(key);
+    // One retry can recover a catalog page containing the first photos.
+    // Keep image decisions and explicit conflicts. Only a text-only pass
+    // with genuinely new evidence can benefit from a second assessment.
+    if (prior && !(hasCover && prior.hasCover === false
+      && prior.verdict.source !== 'image' && prior.verdict.decision !== 'mismatch')) return prior.verdict;
     const verdict = await request(route, params);
-    if (['match', 'mismatch', 'unclear'].includes(verdict?.decision)) reviewed.set(key, verdict);
+    if (['match', 'mismatch', 'unclear'].includes(verdict?.decision)) reviewed.set(key, { verdict, hasCover });
     return verdict;
   };
-  const attempt = () => fetchFloorAmazon(product, condition, resume, onComplete).catch(err => ({ error: err.message }));
+  const sequence = ++floorAmazonSequence;
+  const attempt = () => fetchFloorAmazon(product, condition, resume, onComplete, sequence).catch(err => ({ error: err.message }));
   const first = await attempt();
   if (cancelled() || !failed(first)) return first;
   onRetry();
@@ -5073,11 +5086,11 @@ function createAmazonBatchRequest(send = (route, options) => api(route, options)
   };
 }
 const floorAmazonRequest = createAmazonBatchRequest();
-async function fetchFloorAmazon(product, condition, request = floorAmazonRequest, onComplete) {
+async function fetchFloorAmazon(product, condition, request = floorAmazonRequest, onComplete, sequence = ++floorAmazonSequence) {
   const memo = new Map();
-  const shared = (route, params) => {
+  const shared = (route, params, hasCover) => {
     const key = JSON.stringify([route, params]);
-    if (!memo.has(key)) memo.set(key, Promise.resolve().then(() => request(route, params)));
+    if (!memo.has(key)) memo.set(key, Promise.resolve().then(() => request(route, params, hasCover)));
     return memo.get(key);
   };
   const base = floorStandardGame(product);
@@ -5085,7 +5098,7 @@ async function fetchFloorAmazon(product, condition, request = floorAmazonRequest
   // The server serializes and paces uncached Amazon calls across all devices.
   const compareCib = floorNeedsCibFloor({ product, condition });
   const read = async (part, item, grade) => {
-    const result = await fetchFloorAmazonSingle(item, grade, shared).catch(err => ({ error: err.message }));
+    const result = await fetchFloorAmazonSingle(item, grade, shared, sequence).catch(err => ({ error: err.message }));
     if (!result.error && !result.incomplete && !result.identityUnavailable) onComplete?.(part, result);
     else if (!result.error && result.found && result.amazonIdentity?.decision === 'match'
       && !floorAmazonMismatch({ product:item, condition:grade, amazon:result })) {
@@ -5110,24 +5123,68 @@ async function fetchFloorAmazon(product, condition, request = floorAmazonRequest
   if (!base) { if (own.error && !compareCib) throw Error(own.error); return own; }
   return { ...own, standard, matchNotes: [...(own.matchNotes || []), ...(standard.error ? [`Standard-game Amazon check unavailable: ${standard.error}`] : [])] };
 }
-async function fetchFloorAmazonSingle(product, condition, request) {
+// Two barcodes or product IDs can independently find the same ASIN.
+// Only a completed search can invalidate an older answer. An unfinished
+// search can lose its saved responses, never displace completed evidence.
+function reconcileFloorAmazonCache(key, entry, evidence, progress, complete) {
+  if (floorAmazonCache.get(key) !== entry) return;
+  if (floorAmazonProgress.get(key) !== progress) {
+    floorAmazonCache.delete(key);
+    return;
+  }
+  if (complete) floorAmazonProgress.delete(key);
+  else floorAmazonCache.delete(key);
+  if (!evidence.size) return;
+  const target = complete ? floorAmazonCache : floorAmazonProgress;
+  (complete ? entry : progress).evidence = evidence;
+  const differs = other => {
+    if (!other.evidence || other.scope !== entry.scope) return false;
+    for (const [id, value] of evidence)
+      if (other.evidence.has(id) && other.evidence.get(id) !== value) return true;
+    return false;
+  };
+  // Keep the original lookup order across automatic retries. A resumed
+  // search may be reusing older catalog pages and offers.
+  for (const [otherKey, other] of floorAmazonCache) {
+    if (other === entry || !differs(other)) continue;
+    if (other.sequence > entry.sequence) {
+      target.delete(key);
+      return;
+    }
+    if (complete) floorAmazonCache.delete(otherKey);
+  }
+  // Two interrupted lookups can each have a successful but contradictory
+  // response for one item. Drop only the older partial evidence. Never
+  // let an incomplete lookup evict a completed reference.
+  for (const [otherKey, other] of floorAmazonProgress) {
+    if (other === progress || !differs(other)) continue;
+    if (other.sequence < entry.sequence) floorAmazonProgress.delete(otherKey);
+    else if (!complete && other.sequence > entry.sequence) floorAmazonProgress.delete(key);
+  }
+}
+async function fetchFloorAmazonSingle(product, condition, request, sequence = ++floorAmazonSequence) {
   const upcs = floorCatalogBarcodes(product), cond = amazonCond(condition);
   const reviewAmazon = floorAiSet && !floorToyFamily(product) && !floorIsHardware(product);
   const key = JSON.stringify([product.id, product['product-name'], product['console-name'], upcs, condition, reviewAmazon,
-    condition !== 'loose' && !!product.hasLongBoxEdition]);
+    floorAmazonCatalogEvidence(product, condition)]);
   const cached = floorAmazonCache.get(key);
   if (cached && Date.now() - cached.started >= FLOOR_AMAZON_TTL) floorAmazonCache.delete(key);
   if (!floorAmazonCache.has(key)) {
+    const scope = JSON.stringify([product['product-name'], product['console-name'], condition, reviewAmazon]);
+    const evidence = new Map();
     let progress = floorAmazonProgress.get(key);
     if (!progress || Date.now() - progress.started > 3600000) {
-      progress = { started: Date.now(), responses: new Map() };
+      progress = { started: Date.now(), responses: new Map(), rejections: new Map(), scope, sequence };
       floorAmazonProgress.set(key, progress);
     }
     const pending = (async () => {
       const rejected = [], seen = new Set(), verified = [], deferredRenewed = new Map(), regularCandidates = new Map(), offerChecks = [];
       let searched = false, searchError = null, renewedChecked = false;
       const referenceErrors = {};
-      const identityReviews = new Map();
+      const identityReviews = new Map(), untitled = new Map();
+      const observations = new Map(), conflicts = new Map(), catalogCovers = new Map();
+      let finishCatalog;
+      const catalogReady = new Promise(resolve => { finishCatalog = resolve; });
       let identityUnavailable = false, apiLimit = null;
       // An empty platform field or "No Operating System" can go to image
       // review. A named conflicting console still fails the catalog check.
@@ -5136,7 +5193,54 @@ async function fetchFloorAmazonSingle(product, condition, request) {
           return floorAmazonCandidateMismatch({ ...item, platforms:[] }, product, targetCondition, false);
         return floorAmazonCandidateMismatch(item, product, targetCondition, fallback);
       }
+      // Offer requests overlap later catalog pages. A new contradiction
+      // must invalidate every reference from that ASIN, including offers
+      // that already passed image review. Sparse fields alone prove nothing.
+      const identityFields = item => JSON.stringify([item.title, item.platforms, item.regionDetails, item.publishers, item.barcodes]);
+      function observe(item, barcode = false) {
+        const asin = item?.asin;
+        if (!/^[A-Z0-9]{10}$/.test(asin) || conflicts.has(asin)) return;
+        // A second page may add a cover to an otherwise identical record.
+        // Never pass client images to the review endpoint. It obtains them
+        // independently from the same US ASIN.
+        if (Array.isArray(item.photos) && String(item.title || '').trim() && !catalogCovers.get(asin))
+          catalogCovers.set(asin, item.photos.length > 0);
+        const first = observations.get(asin);
+        if (!first) { observations.set(asin, { item, barcode }); return; }
+        const prior = first.item;
+        if (prior === item || identityFields(prior) === identityFields(item)) return;
+        const named = x => !!String(x.title || '').trim();
+        if (!named(prior) && !named(item)) return;
+        const title = named(prior) ? prior.title : item.title;
+        const renewed = AMAZON_RENEWED_RE.test(title);
+        const issue = x => {
+          const evidence = { ...x, title:named(x) ? x.title : title,
+            renewedFallback:renewed, newReference:cond === 'used' && !renewed };
+          const mismatch = previewIssue(evidence, condition, false);
+          // An uncertain subtitle cannot overrule a verified barcode. Still
+          // test that record's platform, description and manufacturer.
+          return first.barcode && barcode && mismatch && mismatch.includes('unconfirmed title') && FLOOR_AI_AMBIGUOUS.has(mismatch)
+            ? previewIssue({ ...evidence, title }, condition, false) : mismatch;
+        };
+        const reason = named(item) && AMAZON_RENEWED_RE.test(item.title) !== renewed
+          ? 'Conflicting regular and Renewed catalog entries' : issue(prior) || issue(item);
+        if (reason) conflicts.set(asin, reason);
+        if (!named(prior)) observations.set(asin,{ item, barcode });
+      }
+      function observeOffer(data, asin) {
+        if (!data.found || data.asin !== asin) return;
+        observe(data);
+        // A cached offer can predate an independent US catalog lookup.
+        // New evidence may veto the old offer, never qualify it by itself.
+        if (data.catalogEvidence?.asin === asin) observe(data.catalogEvidence);
+      }
       async function reviewedOffer(offer, targetCondition, fallback) {
+        if (offer.catalogEvidence?.asin === offer.asin && conflicts.has(offer.asin)) {
+          const reason = conflicts.get(offer.asin);
+          if (!rejected.some(row => row.asin === offer.asin && row.reason === reason))
+            rejected.push({ asin:offer.asin, title:offer.title, reason });
+          return null;
+        }
         if (!reviewAmazon) {
           const reason = floorAmazonMismatch({ product, condition:targetCondition, amazon:offer });
           if (!reason) return offer;
@@ -5146,12 +5250,20 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         }
         // A product can supply Used, New, MSRP and publisher evidence. Check its
         // identity once, before any of those references can win.
+        // A sparse barcode record can win the race with a keyword page
+        // that has the cover. Offer reads still overlap catalog discovery.
+        // Only delay an identity call when the photos are explicitly empty.
+        if (catalogCovers.get(offer.asin) === false) await catalogReady;
         if (!identityReviews.has(offer.asin)) {
-          identityReviews.set(offer.asin, request('floor/ai-amazon', {
+          // Reopening a cancelled search reuses its catalog and offer data.
+          // Retain an explicit identity conflict with that same progress.
+          // A missing or inconclusive review must still be able to recover.
+          identityReviews.set(offer.asin, progress.rejections.get(offer.asin) || request('floor/ai-amazon', {
             game: product['product-name'], platform: product['console-name'], asin: offer.asin,
-          }).catch(err => ({ decision: 'unavailable', apiLimit:floorAiBudgetError(err) })));
+          }, catalogCovers.get(offer.asin)).catch(err => ({ decision: 'unavailable', apiLimit:floorAiBudgetError(err) })));
         }
         const response = await identityReviews.get(offer.asin);
+        if (response?.decision === 'mismatch') progress.rejections.set(offer.asin, response);
         if (response?.apiLimit) apiLimit = response.apiLimit;
         const review = ['match', 'mismatch', 'unclear'].includes(response?.decision) ? response : { decision: 'unavailable' };
         if (review.decision === 'unavailable') identityUnavailable = true;
@@ -5161,7 +5273,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
           : review.evidence || (review.decision === 'unavailable' ? 'Amazon identity check unavailable' : 'Amazon game or edition unconfirmed');
         if (reason) {
           if (!rejected.some(row => row.asin === offer.asin && row.aiIdentity))
-            rejected.push({ asin:offer.asin, title:offer.title, aiIdentity:true, reason:`AI · ${review.source || 'catalog'}: ${reason}` });
+            rejected.push({ asin:offer.asin, title:offer.title, aiIdentity:true, aiDecision:review.decision, reason:`AI · ${review.source || 'catalog'}: ${reason}` });
           return null;
         }
         return checked;
@@ -5189,6 +5301,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
             : await resumeRequest('amazon/catalog', { ...params, ...(pageToken ? { pageToken } : {}) });
           // Identity decisions stay in catalog order (barcodes before title queries).
           // Offer I/O runs alongside subsequent catalog pages on its independent queue.
+          for (const c of data.candidates || []) observe(c, !!params.upc);
           const work = check(renewed ? { ...data, candidates: [...deferredRenewed.values(), ...(data.candidates || [])] } : data, !params.upc, renewed);
           work.catch(() => {}); // Collected below; never an unhandled rejection while pages load.
           offerChecks.push(work);
@@ -5207,13 +5320,28 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         const candidates = (catalog.candidates || []).filter((c) => /^[A-Z0-9]{10}$/.test(c.asin) && !seen.has(c.asin));
         const matching = candidates.filter((c) => {
           if (seen.has(c.asin)) return false;
+          // Barcode and keyword pages can return different amounts of
+          // evidence. A missing title is not an identity decision.
+          if (!String(c.title || '').trim()) {
+            if (!untitled.has(c.asin)) untitled.set(c.asin, []);
+            untitled.get(c.asin).push(c);
+            return false;
+          }
           if (!renewedFallback && AMAZON_RENEWED_RE.test(c.title)) {
             deferredRenewed.set(c.asin, c);
             return false;
           }
           if (renewedFallback && !AMAZON_RENEWED_RE.test(c.title)) return false;
           seen.add(c.asin);
-          const reason = previewIssue({ ...c, renewedFallback, newReference: cond === 'used' && !renewedFallback }, condition, fallback);
+          const flags = { renewedFallback, newReference: cond === 'used' && !renewedFallback };
+          let reason = previewIssue({ ...c, ...flags }, condition, fallback);
+          // Earlier fields may disqualify this ASIN, never establish a
+          // match. The complete record has to pass independently above.
+          for (const partial of untitled.get(c.asin) || []) {
+            if (reason) break;
+            reason = previewIssue({ ...partial, ...flags, title:c.title }, condition, false);
+          }
+          untitled.delete(c.asin);
           if (reason) rejected.push({ asin: c.asin, title: c.title, reason });
           if (!reason && !renewedFallback) regularCandidates.set(c.asin, { ...c, matchMethod: fallback ? 'title/platform search' : 'barcode' });
           return !reason;
@@ -5223,6 +5351,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
           // A renewed ASIN may carry New offers; that is still a renewed item,
           // never evidence for the original game's sealed condition.
             const data = await resumeRequest('amazon/offers', { asin: c.asin, cond: offerCond });
+            observeOffer(data, c.asin);
             const offer = { ...data, renewedFallback,
               displayOnly: false,
               newReference: cond === 'used' && !renewedFallback && offerCond === 'new' };
@@ -5244,6 +5373,14 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         if (failure) throw failure.reason;
       }
       const priced = () => {
+        // Apply late conflicts before deciding whether fallback searches
+        // are needed and before assembling prices, publishers and MSRP.
+        for (let i = verified.length - 1; i >= 0 && conflicts.size; i--) {
+          const { asin, title } = verified[i], reason = conflicts.get(asin);
+          if (!reason) continue;
+          verified.splice(i, 1);
+          if (!rejected.some(r => r.asin === asin && r.reason === reason)) rejected.push({ asin, title, reason });
+        }
         // Choose a grade across ALL verified ASINs before comparing prices.
         // A cheap Good offer on one listing cannot displace Very Good elsewhere.
         for (const renewed of [false, true]) {
@@ -5292,7 +5429,10 @@ async function fetchFloorAmazonSingle(product, condition, request) {
           searched = !!titlePages.length;
           for (let i = 0; i < titlePages.length; i += 2)
             await Promise.all(titlePages.slice(i, i + 2).map(readPage));
-        } finally { await Promise.allSettled(prefetch); }
+        } finally {
+          await Promise.allSettled(prefetch);
+          finishCatalog();
+        }
         if (firstFailure) throw firstFailure;
         await finishOffers();
         if (reviewAmazon && floorPs1Game(product) && condition !== 'loose' && !priced().length) {
@@ -5319,6 +5459,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         await Promise.all([...regularCandidates.values()].map(async item => {
           try {
             const used = await resumeRequest('amazon/offers', { asin: item.asin, cond: 'used' });
+            observeOffer(used, item.asin);
             if (used.asin === item.asin && used.found && !previewIssue(used, 'cib', item.matchMethod !== 'barcode')) {
               const checked = await reviewedOffer(used, 'cib', item.matchMethod !== 'barcode');
               if (checked) verified.push({ ...checked, offerCondition: 'used', displayOnly: true, matchMethod: item.matchMethod });
@@ -5333,6 +5474,7 @@ async function fetchFloorAmazonSingle(product, condition, request) {
           });
         }
       }
+      for (const asin of untitled.keys()) rejected.push({ asin, title:'', reason:'Missing listing title; match needs review' });
       const choices = priced().sort((a, b) => floorAmazonLowest({ product, condition, amazon: a }) - floorAmazonLowest({ product, condition, amazon: b })
         || Number(!!a.newReference) - Number(!!b.newReference) || a.asin.localeCompare(b.asin));
       // Pre-owned compares Used/New; New prefers New, then explicitly labeled Like New.
@@ -5359,7 +5501,13 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         : 'CIB Used offers: lowest Very Good or Like New (Mint); if neither is available across matching listings, fall back to Good, then Acceptable');
       if (searchError) matchNotes.push(`Amazon search incomplete: ${searchError} Offers found so far are reference-only until the search finishes`);
       if (!choices.length && !searchError) matchNotes.push('No eligible offer for this condition; no Amazon price used.');
-      if (rejected.length) matchNotes.push(`Rejected ${rejected.length} Amazon catalog match${rejected.length === 1 ? '' : 'es'} for title, platform or variant mismatch`);
+      if (rejected.length) {
+        const reasons = [...new Set(rejected.filter(row => !row.aiIdentity).map(row => row.reason))];
+        for (const reason of reasons.slice(0, 4)) {
+          const count = new Set(rejected.filter(row => row.reason === reason).map(row => row.asin)).size;
+          matchNotes.push(`${reason} (${count} listing${count === 1 ? '' : 's'})`);
+        }
+      }
       if (searched) matchNotes.push(selected ? `Amazon listing verified by ${selected.matchMethod}; ${searchError ? 'search not finished' : 'compared barcode and title/platform searches'}` : searchError ? 'No verified Amazon match found yet; search not finished' : 'No verified Amazon listing found in the title/platform search; review manually');
       const listingCount = new Set(choices.map((a) => a.asin)).size;
       if (listingCount > 1) matchNotes.push(`Compared ${listingCount} verified Amazon listings; compared the lowest matching offers by condition${searchError ? ' found so far' : ''}`);
@@ -5373,22 +5521,38 @@ async function fetchFloorAmazonSingle(product, condition, request) {
         const value = a => floorAmazonLowest({ product, condition: kind === 'new' || a.newLikeNewFallback ? 'new' : condition === 'new' ? 'cib' : condition, amazon: { ...a, displayOnly: false } });
         references[kind] = matches.filter(a => value(a) > 0).sort((a,b) => value(a) - value(b) || a.asin.localeCompare(b.asin))[0] || matches[0] || null;
       }
-      if (searchError && !selected) throw Error(searchError);
       const msrpCandidates = verified.filter(a => !a.renewedFallback && !AMAZON_RENEWED_RE.test(a.title || '')
         && a.msrpSource === 'amazon-list-price' && Number.isSafeInteger(a.msrp) && a.msrp > 500)
         .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, amazonIdentity: a.amazonIdentity, msrp: a.msrp, msrpSource: a.msrpSource, url: a.url }));
       const publisherCandidates = verified.filter(a => !a.renewedFallback && !AMAZON_RENEWED_RE.test(a.title || ''))
         .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, amazonIdentity: a.amazonIdentity, publishers: a.publishers, publisherSource: a.publisherSource }));
-      return { ...(selected || { found: false }), rejected, matchNotes, searched, references, referenceErrors, renewedChecked, identityUnavailable, ...(apiLimit ? {apiLimit} : {}),
+      // Compare only conclusive observations. An omitted ASIN, missing
+      // metadata or an unclear image is not evidence of a changed offer.
+      const accepted = new Set(verified.map(a => a.asin));
+      for (const row of rejected) {
+        if (!row.asin || !row.title || accepted.has(row.asin)) continue;
+        const seenItem = observations.get(row.asin)?.item;
+        const wrongSystem = Array.isArray(seenItem?.platforms)
+          && seenItem.platforms.some(label => FLOOR_PLATFORMS.some(re => re.test(floorAmazonPlatformLabel(label))))
+          && !floorAmazonPlatformConfirmed({ ...seenItem, title:'' }, product);
+        if (row.aiIdentity ? row.aiDecision !== 'mismatch'
+          : !wrongSystem && /unconfirmed|does not confirm|missing listing title/i.test(row.reason)) continue;
+        evidence.set(row.asin, false);
+      }
+      for (const a of verified) {
+        evidence.set(a.asin, true);
+        const amounts = (a.offers || []).map(o => [floorAmazonSub(o), Number(o.price)]).sort();
+        evidence.set(a.asin + '/' + a.offerCondition,
+          JSON.stringify([!!a.renewedFallback, amounts, amounts.length ? null : a.lowest, a.msrp]));
+      }
+      if (searchError && !selected) throw Error(searchError);
+      return { ...(selected || { found: false }), catalogCount:observations.size, rejected, matchNotes, searched, references, referenceErrors, renewedChecked, identityUnavailable, ...(apiLimit ? {apiLimit} : {}),
         msrpCandidates, publisherCandidates, ...(searchError ? { incomplete: true, searchError } : {}) };
     })();
-    const entry = { pending, started: Date.now() };
+    const entry = { pending, started: Date.now(), scope, sequence:progress.sequence };
     floorAmazonCache.set(key, entry);
-    const discard = () => { if (floorAmazonCache.get(key) === entry) floorAmazonCache.delete(key); };
-    pending.then(result => {
-      if (result.incomplete || result.identityUnavailable) discard();
-      else if (floorAmazonProgress.get(key) === progress) floorAmazonProgress.delete(key);
-    }, discard);
+    const finish = complete => reconcileFloorAmazonCache(key, entry, evidence, progress, complete);
+    pending.then(result => finish(!result.incomplete && !result.identityUnavailable), () => finish(false));
   }
   return floorAmazonCache.get(key).pending;
 }
@@ -9961,6 +10125,40 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
     ? cur.amazon.title?.replace(/^ea\s+sports[™®]?\s+(?=madden nfl\b)/i, '') : cur.amazon.title;
   const baseTitle = floorAmazonPrintBonus(cur.amazon, cur.product) ? title.replace(AMAZON_EXCLUSIVE, ' ') : title;
   let matchingTitle = edition ? `${baseTitle} [${edition}]` : baseTitle;
+  // A platform word in an exact title ("Wii Party U") can point to
+  // another generation. Require the selected platform independently
+  // from the catalog or cover. Extra seller wording still stands.
+  const stem = norm(floorVariantName(cur.product));
+  const embeddedSystem = !edition && FLOOR_PLATFORMS.some(re => re.test(stem));
+  const suffix = !edition && stem && norm(baseTitle).startsWith(stem + ' ')
+    // PlayStation Hits identifies the print, not another console. The
+    // unmodified listing still has to match the selected edition.
+    ? norm(baseTitle).slice(stem.length + 1).replace(/\bplaystation hits\b/g,' ').trim() : '';
+  // Count independent platform labels outside the title. An otherwise
+  // matching cover cannot resolve a mixed product selector.
+  if (suffix && !floorIsHardware(cur.product) && !floorToyFamily(cur.product)) {
+    const labels = suffix.split(/\b(?:compatible with|works (?:on|with)|playable on|plays on|runs on)\b/)[0];
+    const systems = FLOOR_PLATFORMS.filter(re => re.test(labels));
+    // Preserve dual-generation products, explicit upgrades and known
+    // backward-compatible reissues. They still face the usual checks.
+    if (systems.length > 1 && !systems.every(re => re.test('xbox one xbox series x'))
+      && !/\b(?:upgrade|backwards? compatible|cross gen)\b/.test(labels)
+      && !floorXboxReissuePlatformMatch(cur.amazon, cur.product)) return 'Multiple Amazon platforms in listing title';
+  }
+  // Only a shared system name can explain the apparent conflict (Wii
+  // inside a Wii U title). Another console's name stays a hard conflict,
+  // even when an image and a catalog field both suggest the wrong product.
+  const namedSystem = embeddedSystem && FLOOR_PLATFORMS.find(re => re.test(stem))?.exec(stem)?.[0];
+  if (namedSystem && norm(baseTitle) === stem
+    && floorGamePlatform(cur.product).startsWith(namedSystem + ' ')
+    && !floorAmazonPlatformConfirmed({ title:baseTitle }, cur.product)
+    && (floorAmazonNeutralPlatform(cur.amazon) || cur.amazon.platforms.every(label =>
+      floorAmazonPlatformConfirmed({ platforms:[label] }, cur.product)))
+    // A neutral catalog preview may proceed to the cover check. A final
+    // decision still requires independent platform evidence.
+    && ((catalogPreview && !identity && !cur.amazon.platforms?.length)
+      || floorAmazonPlatformConfirmed({ ...cur.amazon, title:'' }, cur.product)))
+    matchingTitle += ' - ' + cur.product['console-name'];
   if (floorPs1Game(cur.product)) {
     const wantsLong = FLOOR_LONG_BOX.test(cur.product['product-name']);
     const pictured = cur.amazon.amazonIdentity?.ps1Case;
@@ -9976,12 +10174,13 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
   }
   const mismatch = floorListingMismatch(matchingTitle, cur.product, `${regionEvidence} ${floorAmazonRegionTitle(cur.amazon)}`);
   if (mismatch) return mismatch;
-  if (cur.amazon.platforms?.length && !floorAmazonPlatformConfirmed({ ...cur.amazon, title:'' }, cur.product)) {
-    // Treat an explicit "No Operating System" like a missing field only
-    // when the identity check quotes the whole title with one clear system.
+  if ((cur.amazon.platforms?.length || identity?.source === 'title')
+    && !floorAmazonPlatformConfirmed({ ...cur.amazon, title:'' }, cur.product)) {
+    // A title-only review with no catalog system must quote the whole
+    // title and its system, whether the field was neutral or omitted.
     // Never let this fallback replace a conflicting named platform or image.
     const proof = identity?.source === 'title' && identity.evidence;
-    const label = norm(proof).replace(/\bplaystation([1-5])\b/g, 'playstation $1');
+    const label = floorAmazonPlatformLabel(suffix && FLOOR_PLATFORMS.some(re => re.test(suffix)) ? suffix : proof);
     if (!floorAmazonNeutralPlatform(cur.amazon) || !proof || norm(proof) !== norm(cur.amazon.title)
       || FLOOR_PLATFORMS.filter(re => re.test(label)).length !== 1
       || !floorAmazonPlatformConfirmed({ title:proof }, cur.product)) return 'Different or unconfirmed Amazon catalog platform';
@@ -11156,7 +11355,9 @@ function floorAmazonReferencesHtml(cur, b, compact = false, standardFallback = f
     const failure = a?.error || a?.referenceErrors?.[kind];
     const status = a?.loading ? 'Checking…' : failure ? `Unavailable: ${failure}`
       : a?.incomplete ? `Search incomplete${a.searchError ? ': ' + a.searchError : ''}` : price > 0 ? selected ? b.from === 'amazon' ? 'Sets baseline' : 'Selected Amazon reference' : 'Reference only'
-      : !a ? 'Not checked' : a.identityUnavailable ? 'Identity check unavailable' : 'No matching offers';
+      : !a ? 'Not checked' : a.identityUnavailable ? 'Identity check unavailable'
+      : !a.found && a.catalogCount === 0 ? 'No catalog results'
+      : !a.found && a.rejected?.length ? 'No verified listing' : 'No matching offers';
     const statusLabel = renewedReferenceOnly ? 'Reference only · above 2× PriceCharting + $2' : kind === 'new' && price > 0 && !a?.incomplete && floorAmazonNewOnlyReference(cur) ? 'Reference only · no eligible Used offer' : price > 0 && conditionFallback ? `${status} · ${conditionFallback}` : status;
     const url = ref?.url || floorLinks(cur.product, kind === 'new' ? 'new' : 'cib').amazon;
     const link = `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(statusLabel)} · ${ref?.url ? 'Open matching listing' : 'Search Amazon'}">${compact ? standardFallback ? 'Standard Amazon ' : 'Amazon ' : ''}${label} ${compact ? `<strong class="amazon-market-price">${a?.loading ? 'Checking…' : money(price)}</strong>${selected ? ' · selected' : a?.incomplete ? ' · partial' : a?.error || a?.referenceErrors?.[kind] ? ' · unavailable' : ''}${price > 0 && conditionFallback ? ' · fallback' : ''}` : ''} ↗</a>`;
@@ -11182,7 +11383,11 @@ function floorAmazonHtml(cur, b) {
   if (!a.found) {
     if (a.identityUnavailable) return `<div class="eyebrow floor-amz-head">${label}</div>${floorAmazonReferencesHtml(cur, b)}${matchNote}`;
     const edition = floorStandardGame(cur.product) || NINTENDO_SELECTS_EDITION.test(norm(cur.product['product-name']));
-    return `<div class="eyebrow floor-amz-head">${label}</div>${floorAmazonReferencesHtml(cur, b)}<p class="muted">No verified Amazon match${edition ? ' for this edition' : ''}. Check the title, platform and edition before using another listing.</p>${matchNote}`;
+    const summary = a.catalogCount === 0 ? 'Amazon returned no catalog results.'
+      : a.rejected?.some(row => row.aiDecision === 'unclear') ? 'Amazon returned listings, but the identity check was inconclusive.'
+      : a.rejected?.length ? 'Amazon returned listings. See match details for exclusions.'
+      : 'No eligible offer was available.';
+    return `<div class="eyebrow floor-amz-head">${label}</div>${floorAmazonReferencesHtml(cur, b)}<p class="muted">No verified Amazon match${edition ? ' for this edition' : ''}. ${summary}</p>${matchNote}`;
   }
   const offers = a.offers || [];
   const eligible = floorAmazonEligibleOffers(cur);

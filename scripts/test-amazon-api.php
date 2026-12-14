@@ -63,6 +63,15 @@ try {
         ['value'=>'PAL version','marketplace_id'=>'OTHER']];
     $regionItem['attributes']['country_of_origin'] = [['value'=>'Japan']];
     $regionCandidate = amazon_candidate($regionItem);
+    $formatted = $regionItem;
+    $formatted['attributes']['product_description'][0]['value'] = '<div>Retail release</div><p>Reg<b>ion</b>:&nbsp;Japan</p>';
+    $formatted['attributes']['bullet_point'] = [
+        ['value'=>'<ul><li>Condition</li><li>Platform: Sega Saturn</li></ul>'],
+        ['value'=>'Contents<BR />Manual&#160;only'],
+        ['value'=>'<p>   </p>']];
+    $details = amazon_candidate($formatted)['regionDetails'];
+    check($details === ["Retail release\nRegion: Japan","Condition\nPlatform: Sega Saturn","Contents\nManual only"],
+        'Keep Amazon description facts separate for review, without splitting inline formatting');
     check($regionCandidate['photos'] === ['https://m.media-amazon.com/images/I/cover.jpg','https://m.media-amazon.com/images/I/back.jpg'], 'Keep two distinct full-size US catalog images');
     check($regionCandidate['regionDetails'] === ['Japanese Format (NTSC-J)'], 'Preserve US catalog description without other marketplace or manufacturing-country contamination');
     check(amazon_offer_output($regionCandidate, 'New', [])['regionDetails'] === $regionCandidate['regionDetails'], 'Offers retain region evidence for revalidation');
@@ -167,6 +176,72 @@ try {
     $fresh = array_map(fn($r) => ['asin' => str_replace('B0000000', 'B0000001', $r['asin']), 'cond' => 'new'], $requests);
     $fallback = response(fn() => amazon_offers_batch($fresh))->payload['results'];
     check(count(array_filter($fallback, fn($r) => isset($r['data']))) === 6, 'Unsupported batch permission retains individual offer checks');
+    // A second search for exactly the same ASIN must not erase its original
+    // cover. A changed title or platform invalidates the old picture.
+    foreach (['B000000091'=>'PS4', 'B000000092'=>'Xbox 360'] as $identity=>$platform) {
+        $bare = array_merge($item, ['asin'=>$identity]);
+        $bare['attributes']['platform'][0]['value'] = $platform;
+        $rich = $bare + ['images'=>[['marketplaceId'=>AMZ_MARKETPLACE,'images'=>[
+            ['variant'=>'MAIN','width'=>800,'link'=>'https://m.media-amazon.com/images/I/example.jpg']]]]];
+        $fake = fn()=>[200,json_encode(['items'=>[$rich]])];
+        amazon_catalog_items(amazon_keys(),'','rich '.$identity);
+        $fake = fn()=>[200,json_encode(['items'=>[$bare]])];
+        amazon_catalog_items(amazon_keys(),'','no images '.$identity);
+        $fake = fn()=>[200,json_encode(['items'=>[['asin'=>$identity]]])];
+        amazon_catalog_items(amazon_keys(),'','no title '.$identity);
+        $retained = amazon_catalog_items(amazon_keys(),'','',$identity)['candidates'][0];
+        check(count($retained['photos'])===1 && $retained['platforms']===[$platform], 'Same identity keeps cover when a sparse page arrives');
+        $bare['summaries'][1]['itemName'] .= ' Deluxe Edition';
+        $fake = fn()=>[200,json_encode(['items'=>[$bare]])];
+        amazon_catalog_items(amazon_keys(),'','changed '.$identity);
+        amazon_catalog_items(amazon_keys(),'','rich '.$identity);
+        $changed = amazon_catalog_items(amazon_keys(),'','',$identity)['candidates'][0];
+        check(!$changed['photos'] && str_contains($changed['title'],'Deluxe Edition'), 'Do not lend a photo to a different edition');
+        $standard = $rich;
+        unset($standard['images']);
+        $fake = fn()=>[200,json_encode(['items'=>[$standard]])];
+        amazon_catalog_items(amazon_keys(),'','back to standard '.$identity);
+        check(!amazon_catalog_items(amazon_keys(),'','',$identity)['candidates'][0]['photos'], 'Sparse ASIN confirmed');
+        $fake = fn()=>throw new Exception('No network access needed to reuse a cached cover');
+        amazon_catalog_items(amazon_keys(),'','rich '.$identity);
+        check(amazon_catalog_items(amazon_keys(),'','',$identity)['candidates'][0]===$retained, 'Restore cover only when the complete identity matches again');
+    }
+    foreach (['invalid', '{"errors":[{}]}', '{"items":[{}]}', '{"items":"none"}'] as $broken) {
+        $query = 'temporary '.md5($broken);
+        $fake = fn()=>[200,$broken];
+        check(response(fn()=>amazon_catalog_items(amazon_keys(),'',$query))->status===502, 'Incomplete search is retryable');
+        $fake = fn()=>[200,json_encode(['items'=>[$item]])];
+        check(count(amazon_catalog_items(amazon_keys(),'',$query)['candidates'])===1, 'Failed search was not cached as empty');
+    }
+    $fake = fn()=>[200,'{"items":[]}'];
+    check(amazon_catalog_items(amazon_keys(),'','genuine empty')['candidates']===[], 'Keep genuine empty pages');
+    $validRow = ['ListingPrice'=>['Amount'=>19.99,'CurrencyCode'=>'USD'],'Shipping'=>['Amount'=>0,'CurrencyCode'=>'USD']];
+    $payload = ['ASIN'=>'B000000091','ItemCondition'=>'Used','Offers'=>[$validRow]];
+    foreach ([
+        ['ASIN'=>'B000000092'], ['ItemCondition'=>'New'], ['MarketplaceId'=>'other'],
+        ['Identifier'=>['ASIN'=>'B000000092']], ['Identifier'=>['ItemCondition'=>'New']],
+        ['Offers'=>[['Shipping'=>['Amount'=>4]]]], ['Offers'=>[['ListingPrice'=>['Amount'=>19.99]]]],
+        ['Offers'=>[['Shipping'=>['Amount'=>-3]]+$validRow]], ['Offers'=>[['Shipping'=>['Amount'=>'unknown']]+$validRow]],
+        ['Offers'=>[['ListingPrice'=>['Amount'=>30,'CurrencyCode'=>'EUR']]+$validRow]]
+    ] as $bad) {
+        $fake = fn()=>[200,json_encode(['payload'=>$bad+$payload])];
+        check(response(fn()=>amazon_offers('','used','B000000091'))->status===502,'Invalid single response is never cached or used');
+    }
+    $fake = fn()=>[200,json_encode(['payload'=>$payload])];
+    check(response(fn()=>amazon_offers('','used','B000000091'))->payload['lowest']===1999, 'Explicit free shipping remains valid');
+    $fake = fn($path,$query)=>[200,json_encode(['payload'=>['Offers'=>[str_contains($path,'B000000091')
+        ? ['ListingPrice'=>['Amount'=>30]] : ['Shipping'=>['Amount'=>5]]+$validRow]]])];
+    $mixed = response(fn()=>amazon_offers_batch([['asin'=>'B000000091','cond'=>'new'],['asin'=>'B000000092','cond'=>'new']]))->payload['results'];
+    check(isset($mixed['B000000091:new']['error']) && $mixed['B000000092:new']['data']['lowest']===2499, 'One bad shipping member does not erase its peer');
+    $bare['summaries'][1]['itemName'] .= ' Deluxe Edition';
+    $fake = fn()=>[200,json_encode(['items'=>[$bare]])];
+    amazon_catalog_items(amazon_keys(),'','new edition for warm check');
+    $fake = fn()=>throw new Exception('A warm check must not request a second price');
+    $solo=response(fn()=>amazon_offers('','new','B000000092'))->payload;
+    $again=response(fn()=>amazon_offers_batch([['asin'=>'B000000092','cond'=>'new']]))->payload['results']['B000000092:new']['data'];
+    check($solo===$again && $solo['lowest']===2499 && !str_contains($solo['title'],'Deluxe Edition'), 'Keep the original price attached to its original identity');
+    check($solo['catalogEvidence']['asin']==='B000000092' && str_contains($solo['catalogEvidence']['title'],'Deluxe Edition'), 'Expose the separate conflicting identity on cached reads');
+    check(!isset($solo['catalogEvidence']['photos']), 'No image transfer from the secondary observation');
     echo "Amazon API offline checks and batch identity, cache, partial failure and fallback checks passed.\n";
 } finally {
     foreach (glob($folder . '/cache/*') ?: [] as $file) unlink($file);
