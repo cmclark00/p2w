@@ -5165,8 +5165,9 @@ function reconcileFloorAmazonCache(key, entry, evidence, progress, complete) {
 }
 async function fetchFloorAmazonSingle(product, condition, request, sequence = ++floorAmazonSequence) {
   const upcs = floorCatalogBarcodes(product), cond = amazonCond(condition);
+  const asinHint = floorCatalogAsin(product);
   const reviewAmazon = floorAiSet && !floorToyFamily(product) && !floorIsHardware(product);
-  const key = JSON.stringify([product.id, product['product-name'], product['console-name'], upcs, condition, reviewAmazon,
+  const key = JSON.stringify([product.id, product['product-name'], product['console-name'], upcs, asinHint, condition, reviewAmazon,
     floorAmazonCatalogEvidence(product, condition)]);
   const cached = floorAmazonCache.get(key);
   if (cached && Date.now() - cached.started >= FLOOR_AMAZON_TTL) floorAmazonCache.delete(key);
@@ -5300,10 +5301,15 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
         for (let page = 0; page < 50; page++) {
           const data = page === 0 && firstPage ? await firstPage
             : await resumeRequest('amazon/catalog', { ...params, ...(pageToken ? { pageToken } : {}) });
+          // Never let a stale catalog link introduce an unrelated product.
+          if (params.asin && (data.candidates?.length !== 1 || data.candidates[0]?.asin !== params.asin || data.more)) {
+            referenceErrors.asin = 'The PriceCharting Amazon link did not return the expected product. Other searches continued.';
+            return;
+          }
           // Identity decisions stay in catalog order (barcodes before title queries).
           // Offer I/O runs alongside subsequent catalog pages on its independent queue.
           for (const c of data.candidates || []) observe(c, !!params.upc);
-          const work = check(renewed ? { ...data, candidates: [...deferredRenewed.values(), ...(data.candidates || [])] } : data, !params.upc, renewed);
+          const work = check(renewed ? { ...data, candidates: [...deferredRenewed.values(), ...(data.candidates || [])] } : data, !params.upc, renewed, !!params.asin);
           work.catch(() => {}); // Collected below; never an unhandled rejection while pages load.
           offerChecks.push(work);
           if (!data.more) return;
@@ -5317,7 +5323,8 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
         }
         throw Error('Amazon search exceeds 50 pages; narrow the title or review remaining listings manually.');
       }
-      async function check(catalog, fallback, renewedFallback = false) {
+      async function check(catalog, fallback, renewedFallback = false, direct = false) {
+        const matchMethod = direct ? 'PriceCharting ASIN' : fallback ? 'title/platform search' : 'barcode';
         const candidates = (catalog.candidates || []).filter((c) => /^[A-Z0-9]{10}$/.test(c.asin) && !seen.has(c.asin));
         const matching = candidates.filter((c) => {
           if (seen.has(c.asin)) return false;
@@ -5344,7 +5351,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
           }
           untitled.delete(c.asin);
           if (reason) rejected.push({ asin: c.asin, title: c.title, reason });
-          if (!reason && !renewedFallback) regularCandidates.set(c.asin, { ...c, matchMethod: fallback ? 'title/platform search' : 'barcode' });
+          if (!reason && !renewedFallback) regularCandidates.set(c.asin, { ...c, matchMethod });
           return !reason;
         });
         const tasks = matching.flatMap(c => (renewedFallback || cond === 'used' ? ['used', 'new'] : [cond]).map(offerCond => ({ c, offerCond })));
@@ -5362,7 +5369,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
             if (reason) { rejected.push({ asin: c.asin, title: offer.title, reason }); return; }
             if (offer.found) {
               const checked = await reviewedOffer(offer, condition, fallback);
-              if (checked) verified.push({ ...checked, offerCondition: offerCond, matchMethod: fallback ? 'title/platform search' : 'barcode' });
+              if (checked) verified.push({ ...checked, offerCondition: offerCond, matchMethod });
             }
         }));
         const failure = results.find(r => r.status === 'rejected');
@@ -5399,7 +5406,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
         // Fetch independent first pages two at a time, but apply matching in
         // the original barcode/title order. All queries and page tokens still
         // get checked; server-wide pacing/cooldowns remain authoritative.
-        const firstPages = [...upcs.map(upc => ({ upc })), ...queries.map(q => ({ q }))].map(params => {
+        const firstPages = [...upcs.map(upc => ({ upc })), ...(asinHint ? [{ asin:asinHint }] : []), ...queries.map(q => ({ q }))].map(params => {
           let resolve, reject;
           const promise = new Promise((yes, no) => { resolve = yes; reject = no; });
           promise.catch(() => {});
@@ -5427,6 +5434,11 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
         try {
           const titlePages = firstPages.filter(page => page.params.q);
           for (const page of firstPages.filter(page => page.params.upc)) await readPage(page);
+          // A stale or unavailable optional link must not disable the normal searches.
+          for (const page of firstPages.filter(page => page.params.asin)) {
+            try { await catalog(page.params, false, page.promise); }
+            catch (_) { referenceErrors.asin = 'PriceCharting Amazon link unavailable. Used barcode and title searches.'; }
+          }
           searched = !!titlePages.length;
           for (let i = 0; i < titlePages.length; i += 2)
             await Promise.all(titlePages.slice(i, i + 2).map(readPage));
@@ -5486,6 +5498,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
         if (floorRenewedReferenceOnly(renewed) || floorAmazonLowest(renewed) >= floorAmazonLowest({ ...renewed, amazon: regular })) selected = regular;
       }
       const matchNotes = [];
+      if (referenceErrors.asin) matchNotes.push(referenceErrors.asin);
       for (const row of rejected.filter(row => row.aiIdentity)) matchNotes.push(`Excluded ${row.title} (${row.asin}): ${row.reason}`);
       if (verified.some(item => floorAmazonPrintBonus(item, product)))
         matchNotes.push('Amazon Exclusive printed bonus identified in the catalog. Compared the regular game and kept the original listing title.');
@@ -5509,7 +5522,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
           matchNotes.push(`${reason} (${count} listing${count === 1 ? '' : 's'})`);
         }
       }
-      if (searched) matchNotes.push(selected ? `Amazon listing verified by ${selected.matchMethod}; ${searchError ? 'search not finished' : 'compared barcode and title/platform searches'}` : searchError ? 'No verified Amazon match found yet; search not finished' : 'No verified Amazon listing found in the title/platform search; review manually');
+      if (searched) matchNotes.push(selected ? `Amazon listing verified by ${selected.matchMethod}; ${searchError ? 'search not finished' : 'compared barcode and title/platform searches'}` : searchError ? 'No verified Amazon match found yet; search not finished' : 'No verified Amazon listing found in the completed searches');
       const listingCount = new Set(choices.map((a) => a.asin)).size;
       if (listingCount > 1) matchNotes.push(`Compared ${listingCount} verified Amazon listings; compared the lowest matching offers by condition${searchError ? ' found so far' : ''}`);
       if (selected?.renewedFallback && !searchError) matchNotes.push(regular
@@ -5645,6 +5658,7 @@ async function fetchFloorGameSales(product, request) {
     if (own) {
       gamestopUrl = data.gamestopUrl || null;
       product.catalogBarcodes = data.barcodes || [];
+      product.catalogAsin = data.asin;
       product.discContents = data.discContents || null;
     }
     if (baseOwn) standardUrl = data.gamestopUrl || null;
@@ -5729,6 +5743,13 @@ async function fetchFloorProductSales(product, request = pcReadRequest) {
   return { sales, salesNotes, salesSources: sources, salesError, gamestopUrl };
 }
 
+// An exact catalog ID is a discovery hint only. Keep every normal identity check.
+function floorCatalogAsin(product) {
+  for (const value of [product?.asin, product?.catalogAsin]) {
+    if (typeof value === 'string' && /^[A-Z0-9]{10}$/.test(value.trim())) return value.trim();
+  }
+  return '';
+}
 function floorCatalogBarcodes(product) {
   return [...new Set([product?.upc, product?.ean, ...(product?.catalogBarcodes || [])]
     .flatMap(value => String(value || '').split(/[,\s]+/)).filter(value => /^\d{8,14}$/.test(value)))];
@@ -5752,9 +5773,12 @@ async function loadFloorSales(product) {
   const primary = request('pc/sales', { id }).then(data => {
     if (floorCur !== cur) return;
     const previousCodes = floorCatalogBarcodes(product).join(',');
+    const previousAsin = floorCatalogAsin(product);
+    product.catalogAsin = data.asin;
     product.catalogBarcodes = data.barcodes || [];
     product.discContents = data.discContents || null;
-    if (amazonSet && !cur.fullLoading && previousCodes !== floorCatalogBarcodes(product).join(',')) loadFloorAmazon();
+    if (amazonSet && !cur.fullLoading && (previousCodes !== floorCatalogBarcodes(product).join(',')
+      || previousAsin !== floorCatalogAsin(product))) loadFloorAmazon();
     cur.sales = data.sales;
     cur.gamestopUrl = data.gamestopUrl || null;
     loadFloorGameStopStock(cur);
@@ -10133,7 +10157,11 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
   const edition = FLOOR_AMAZON_VERIFIED_EDITIONS[cur.amazon.asin];
   const title = /^madden nfl \d+\b/i.test(cur.product?.['product-name'] || '')
     ? cur.amazon.title?.replace(/^ea\s+sports[™®]?\s+(?=madden nfl\b)/i, '') : cur.amazon.title;
-  const baseTitle = floorAmazonPrintBonus(cur.amazon, cur.product) ? title.replace(AMAZON_EXCLUSIVE, ' ') : title;
+  // NSW is a retailer suffix. It cannot establish the platform on its own.
+  const retailTitle = floorGamePlatform(cur.product) === 'nintendo switch'
+    && floorAmazonPlatformConfirmed({ ...cur.amazon, title:'' }, cur.product)
+    ? title?.replace(/\s+\(NSW\)\s*$/i, '') : title;
+  const baseTitle = floorAmazonPrintBonus(cur.amazon, cur.product) ? retailTitle.replace(AMAZON_EXCLUSIVE, ' ') : retailTitle;
   let matchingTitle = edition ? `${baseTitle} [${edition}]` : baseTitle;
   // A platform word in an exact title ("Wii Party U") can point to
   // another generation. Require the selected platform independently

@@ -30,7 +30,7 @@
  *   GET  floor-sessions (id)     saved floor-pricing sessions: list, or one session with its items
  *   PUT  floor-sessions          save (create or update) a named session; 409 if someone saved it since baseUpdated
  *   DELETE floor-sessions (id)   delete a saved session
- *   GET  amazon/catalog (upc|q)   Amazon catalog candidates for identity verification
+ *   GET  amazon/catalog (upc|q|asin)   Amazon catalog candidates for identity verification
  *   GET  amazon/offers (asin|upc, cond) Amazon's lowest offers for a verified catalog item
  *   POST amazon/offers-batch     up to 20 independent ASIN/condition offer checks
  *   PUT  amazon / GET amazon/test  manager: save / check the Amazon SP-API keys
@@ -409,6 +409,20 @@ function pc_catalog_barcodes(string $html): array {
   return array_values(array_unique($codes));
 }
 
+// PriceCharting sometimes supplies the ASIN only in the product details.
+// Read the labelled cell, never a related product or an ad.
+function pc_catalog_asin(string $html): ?string {
+  if (!preg_match('#<[^>]+id=["\']full_details["\'][^>]*>(.*?)</table>#si', $html, $section)) return null;
+  preg_match_all('#<tr\b[^>]*>(.*?)</tr>#si', $section[1], $rows);
+  $asins = [];
+  foreach ($rows[1] as $row) {
+    if (!preg_match('#<td\b[^>]*>\s*ASIN(?:\s*\(Amazon\))?:\s*</td>\s*<td\b[^>]*>(.*?)</td>#si', $row, $m)) continue;
+    $value = trim(strip_tags($m[1]));
+    if (preg_match('/^[A-Z0-9]{10}$/D', $value)) $asins[] = $value;
+  }
+  return count(array_unique($asins)) === 1 ? $asins[0] : null;
+}
+
 // Only the selected product's own details table can establish a factory
 // pack-in. Never use seller text, cross-links or the sales page's ads.
 function pc_disc_contents(string $html, string $id): ?array {
@@ -439,7 +453,7 @@ function pc_sales(string $id): void {
   if (!preg_match('/^\d{1,10}$/', $id)) fail(400, 'Pass a PriceCharting product id.');
   $cacheDir = data_path('cache');
   if (!is_dir($cacheDir)) @mkdir($cacheDir, 0700);
-  $cacheFile = $cacheDir . '/sales-v3-' . $id . '.json';
+  $cacheFile = $cacheDir . '/sales-v4-' . $id . '.json';
   if (is_file($cacheFile) && time() - filemtime($cacheFile) < SALES_CACHE_SECONDS) respond_raw(200, (string)file_get_contents($cacheFile));
 
   // Same one-at-a-time gap as the API calls, so a busy pricing session can't hammer their site.
@@ -456,7 +470,7 @@ function pc_sales(string $id): void {
   if ($status === 0) fail(502, 'Could not reach PriceCharting: ' . $error);
   if ($status !== 200) fail(502, "PriceCharting returned HTTP $status.");
 
-  $out = ['status' => 'success', 'sales' => [], 'barcodes' => pc_catalog_barcodes($html), 'gamestopUrl' => pc_gamestop_url($html)];
+  $out = ['status' => 'success', 'sales' => [], 'barcodes' => pc_catalog_barcodes($html), 'asin' => pc_catalog_asin($html), 'gamestopUrl' => pc_gamestop_url($html)];
   $out['discContents'] = pc_disc_contents($html, $id);
   $hasSalesTable = false;
   foreach (['loose' => 'used', 'cib' => 'cib', 'new' => 'new'] as $cond => $cls) {
@@ -770,10 +784,12 @@ function amazon_catalog_items(array $keys, string $upc = '', string $q = '', str
   } finally { amazon_unlock($lock); }
 }
 
-function amazon_catalog(string $upc, string $q, string $pageToken = ''): void {
+function amazon_catalog(string $upc, string $q, string $pageToken = '', string $asin = ''): void {
+  if ($asin !== '' && ($upc !== '' || $q !== '' || $pageToken !== '' || !preg_match('/^[A-Z0-9]{10}$/D', $asin)))
+    fail(400, 'Pass a single Amazon product ID.');
   $keys = amazon_keys();
   if (!$keys) fail(400, 'Amazon is not set up. A manager can add the keys in Settings.');
-  $result = amazon_catalog_items($keys, $upc, $q, '', $pageToken);
+  $result = amazon_catalog_items($keys, $upc, $q, $asin, $pageToken);
   // Follow only warm keyword pages. One HTTP response can carry a run of
   // cached pages without any additional Amazon calls or waiting for locks.
   // Preserve page tokens so clients still apply the same pagination checks.
@@ -1403,7 +1419,7 @@ switch ("$method $route") {
 
   case 'GET amazon/catalog':
     require_role('staff');
-    amazon_catalog((string)($_GET['upc'] ?? ''), (string)($_GET['q'] ?? ''), (string)($_GET['pageToken'] ?? ''));
+    amazon_catalog((string)($_GET['upc'] ?? ''), (string)($_GET['q'] ?? ''), (string)($_GET['pageToken'] ?? ''), (string)($_GET['asin'] ?? ''));
 
   case 'POST amazon/offers-batch':
     require_role('staff');

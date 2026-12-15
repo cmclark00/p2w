@@ -23,6 +23,64 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('PriceCharting ASIN recovers missing Switch and PlayStation listings with independent offer and image checks', async () => {
+    for (const [game,platform,title,asin] of [
+      ['Dragon Quest I & II HD-2D Remake','Nintendo Switch','DRAGON QUEST I & II HD-2D Remake (NSW)','B0F2NZ8LKV'],
+      ['Elden Ring','Playstation 5','Elden Ring - PlayStation 5','B000000229']
+    ]) {
+      const p={...product,'product-name':game,'console-name':platform,upc:'662248928180'};
+      const item={...candidate(asin,title,[platform]),barcodes:[p.upc]};
+      const calls=[];
+      const e=engine(async (route,params)=>{
+        calls.push([route,params]);
+        if(route==='amazon/catalog')return {candidates:params.asin===asin?[item]:[]};
+        if(route==='floor/ai-amazon')return {decision:'match',source:'image',coverPlatform:platform};
+        return offer(item,params.cond==='used'?3155:3321);
+      });
+      e.run('floorAiSet=true');
+      assert.equal((await e.fetch(p,'cib')).found,false);
+      calls.length=0;
+      const result=await e.fetch({...p,...(game==='Elden Ring'?{catalogAsin:asin}:{asin})},'cib');
+      assert.equal(result.asin,asin,JSON.stringify(result).slice(0,320));
+      assert.equal(result.matchMethod,'PriceCharting ASIN');
+      assert.equal(result.offers[0].price,3155);
+      assert.equal(calls.filter(([r])=>r==='floor/ai-amazon').length,1);
+      assert.ok(calls.some(([,p])=>p.q) && calls.some(([,p])=>p.upc));
+    }
+  });
+  await test('A PriceCharting hint cannot bypass platform, edition, import or identity review and may be absent or stale', async () => {
+    const p={...product,'product-name':'Dragon Quest I & II HD-2D Remake','console-name':'Nintendo Switch',asin:'B0F2NZ8LKV'};
+    const name=p['product-name'];
+    for(const [title,system,decision] of [[name+' (NSW)','Nintendo Switch 2','match'],[name+' (NSW)','Nintendo Switch','mismatch'],
+      [name+' PAL (NSW)','Nintendo Switch','match'],[name+' Collector’s Edition (NSW)','Nintendo Switch','match']]) {
+      const c=candidate(p.asin,title,[system]);
+      const e=engine(async (r,args)=>r==='amazon/catalog'?{candidates:args.asin?[c]:[]}:r==='floor/ai-amazon'
+        ?{decision,source:'image',coverPlatform:'Nintendo Switch'}:offer(c,3155));
+      e.run('floorAiSet=true');
+      assert.equal((await e.fetch(p,'cib')).found,false,title+' '+system+' '+decision);
+    }
+    for(const mode of ['absent','malformed','stale','unrelated','duplicate']) {
+      const valid=candidate('B000000228',name,['Nintendo Switch']);
+      let requests=0, offers=0;
+      const e=engine(async (route,args)=>{
+        if(route==='amazon/catalog'){
+          if(args.asin){
+            requests++;
+            if(mode==='stale')throw Error('missing');
+            return {candidates:[mode==='duplicate'?valid:candidate('B000000277',name,['Nintendo Switch'])]};
+          }
+          return {candidates:args.q?[valid]:[]};
+        }
+        offers++;
+        return offer(valid,3500);
+      });
+      const x=await e.fetch({...p,asin:mode==='absent'?undefined:mode==='malformed'?'bad/asin':mode==='duplicate'?valid.asin:p.asin},'cib');
+      assert.equal(x.asin,valid.asin,mode);
+      assert.equal(requests,['absent','malformed'].includes(mode)?0:1);
+      assert.equal(offers,2);
+      assert.ok(!x.incomplete,mode);
+    }
+  });
   await test('Resuming a cancelled catalog scan keeps supported conflicts and rechecks unclear evidence', async () => {
     for (const decision of ['mismatch','unclear']) {
       const item={...candidate('B000000981'),photos:[]};

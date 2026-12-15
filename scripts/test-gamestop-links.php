@@ -6,6 +6,10 @@ $start = strpos($source, 'function pc_gamestop_url(');
 $end = strpos($source, '// Floor pricing:', $start);
 eval(substr($source, $start, $end - $start));
 function check(bool $ok, string $why): void { if (!$ok) throw new RuntimeException($why); }
+$asinRow='<tr><td>ASIN (Amazon):</td><td><a href="#">B0F2NZ8LKV</a></td></tr>';
+check(pc_catalog_asin('<div id="full_details"><table>'.$asinRow.'</table></div>')==='B0F2NZ8LKV','Read the selected Amazon ID');
+check(pc_catalog_asin('<table>'.$asinRow.'</table>')===null,'Ignore ads and siblings');
+check(pc_catalog_asin('<table id="full_details">'.$asinRow.str_replace('B0F2NZ8LKV','B000000222',$asinRow).'</table>')===null,'Ignore conflicting IDs');
 function row(string $url): string { return '<tr data-source-name="GameStop"><td><a data-affiliate="GameStop" href="' . htmlspecialchars($url, ENT_QUOTES) . '">See it</a></td></tr>'; }
 $product = 'https://www.gamestop.com/video-games/products/-/930799.html';
 $affiliate = 'https://click.linksynergy.com/deeplink?id=example&mid=24348&murl=' . rawurlencode($product);

@@ -37,8 +37,12 @@ try {
         ['marketplaceId' => AMZ_MARKETPLACE, 'itemName' => 'Final Fight - Super Nintendo', 'manufacturer'=>'Capcom']],
         'attributes' => ['platform' => [['value' => 'Super Nintendo', 'marketplace_id' => AMZ_MARKETPLACE], ['value' => 'Other platform', 'marketplace_id' => 'OTHER']]]];
     $fake = fn($path, $query) => [200, json_encode(['items' => [$item, array_merge($item, ['asin' => 'B000000002'])], 'pagination' => ['nextToken' => 'more']])];
+    check(response(fn()=>amazon_catalog('','','','bad/id'))->status===400,'Reject malformed ASIN');
+    check(response(fn()=>amazon_catalog('','title','','B000000001'))->status===400,'Reject mixed search types');
     $catalog = amazon_catalog_items(amazon_keys(), '123456789012');
     check(count($catalog['candidates']) === 2, 'Keep all UPC candidates');
+    $direct = response(fn()=>amazon_catalog('','','','B000000001'))->payload;
+    check(count($direct['candidates'])===1 && $direct['candidates'][0]['asin']==='B000000001','Exact catalog lookup from PriceCharting');
     check($catalog['candidates'][0]['title'] === 'Final Fight - Super Nintendo', 'Use US summary');
     check($catalog['candidates'][0]['platforms'] === ['Super Nintendo'], 'Keep US structured platform');
     $barcodeItem = $item;
