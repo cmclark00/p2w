@@ -41,6 +41,8 @@ function cut_text(string $s, int $n): string { return substr($s, 0, $n); }
 function http_get(string $url, bool $follow, int $timeout): array {
   if ($url === 'https://www.ebay.com/itm/318756451646' && !$follow)
     return [200, '<link rel="canonical" href="' . $url . '"><div id="PicturePanel"><div class="ux-image-carousel-item"><img data-zoom-src="' . $GLOBALS['photo'] . '"></div></div><main id="mainContent"></main>'];
+  if ($url === 'https://www.ebay.com/itm/377170786596' && !$follow)
+    return [200, '<link rel="canonical" href="' . $url . '"><div class="x-vi-evo-cvip-container--condensed"><div class="x-item-condensed-card__image"><img src="' . $GLOBALS['photo'] . '"></div></div><img src="https://i.ebayimg.com/images/g/Related/s-l500.jpg">'];
   if ($url === 'https://www.ebay.com/itm/111111111111' && !$follow) return [404,''];
   if ($url === 'https://itm.ebaydesc.com/itmdesc/111111111111' && !$follow)
     return [200, '<div id="ds_div">' . ($GLOBALS['fixtureDescription'] ?? 'Includes original PS3 Gran Turismo 6 Anniversary Edition disc and case.') . '</div>'];
@@ -98,6 +100,15 @@ try {
       || end($sent)['input'][0]['content'][1] !== ['type'=>'input_image','image_url'=>$photo,'detail'=>'high'])
     throw new RuntimeException('Retry did not recover the original photo for a fresh detailed review');
   if (floor_ai_original_gallery('318756451646') !== [$photo]) throw new RuntimeException('Separate picture panel missed');
+  $titleInput = array_replace($input, ['titlePhoto'=>true, 'photos'=>[], 'statusText'=>'', 'item'=>'377170786596']);
+  $count = count($sent);
+  $missing = review_fixture(array_replace($titleInput, ['item'=>'111111111111']));
+  if ($missing['photosRead'] || $missing['photo'] !== 'unclear' || count($sent) !== $count)
+    throw new RuntimeException('Empty title gallery sent for paid review');
+  $gallery = review_fixture($titleInput);
+  if (!$gallery['photosRead'] || $gallery['saleConfirmed'] || !str_contains(end($sent)['instructions'], 'printed subtitle')
+    || floor_ai_original_gallery('377170786596',true) !== [$photo] || floor_ai_original_gallery('377170786596'))
+    throw new RuntimeException('Archived original card was not isolated for title photos');
   $textInput = array_replace($input, ['game'=>'Gran Turismo 6 Anniversary Edition','platform'=>'Playstation 3',
     'title'=>'Gran Turismo 6 Anniversary Edition PS3 Racing Game','price'=>5988,'item'=>'111111111111',
     'state'=>'sold','checkDescription'=>true,'retryPhoto'=>true]);

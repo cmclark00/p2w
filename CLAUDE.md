@@ -602,7 +602,12 @@ The site's **only server-side code**. Everything else is static.
     edition, platform, region, packaging and bundle checks reject mismatches.
     Existing outlier limits apply: above 3× the condition average plus $2, or
     an isolated high sale among at least four comparables (1.5× the next sale
-    or $5 above it, whichever is greater, plus $2). For Loose, automatically
+    or $5 above it, whichever is greater, plus $2). With AI enabled, the
+    highest unresolved title that could raise the price gets an original
+    photo check with one retry. A confirmed title still needs independent
+    helper verification of the exact sold amount to clear the isolated
+    gap in quick pricing. The 3× plus $2 ceiling always applies.
+    For Loose, automatically
     check the original seller descriptions of higher ambiguous candidates, two
     at a time, for explicit packaging evidence. On a live scan, also check the
     original item with the connected helper and exclude ended or hidden-price listings. Inconclusive descriptions stay

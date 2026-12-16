@@ -999,9 +999,11 @@ Stay on the scanned game while <strong>Researching</strong> is displayed. When t
 price appears and <strong>Add to list</strong> becomes available, use that number and scan
 the next game. <strong>AI checked listing titles</strong> means GPT-6.2 Sol reviewed leading
 listings. It also rechecks high-priced sales excluded for
-ambiguous title or edition wording. A clear title match puts the sale back
-through the usual condition, verification and price checks. Review notes quote
-the title evidence when a recovered sale drives the price. The store rules
+ambiguous title or edition wording. If the highest potential match is still
+unclear, the tool checks the original listing photos and retries once if
+needed. Look for <strong>Title confirmed by photos</strong> beside the sale. Unclear
+matches stay excluded. A confirmed title still goes through the usual
+condition, verification and price checks. The store rules
 choose the price and apply premiums and rounding. If the AI check times out,
 the tool uses the store rules with the available evidence and flags the result
 for review. A confirmed GameStop or MSRP rule can supply the price directly.</p>
@@ -1030,8 +1032,10 @@ item prices agree. Hidden offers and ended listings stay excluded.</p>
    show a <strong>Quick price</strong> from the <strong>highest matching PriceCharting sale</strong> for
    that condition, with normal rounding and deductions. The tool reads one
    PriceCharting page and checks titles, editions, platforms, regions, packaging,
-   bundles and unusually high prices locally, without opening individual listings.
-   Sales remain unverified. The full sales list stays visible with skipped rows
+   bundles and unusually high prices. Individual listings may be opened for
+   title photos or loose condition checks. An isolated high sale recovered
+   by photos also needs the helper to verify the exact sold price. The full
+   sales list stays visible with skipped rows
    showing their reasons and the selected sale highlighted; click a title
    to inspect it or <strong>Show all</strong> to see more than the first eight rows.
    If no sale passes these checks, it clearly labels the average as a fallback.

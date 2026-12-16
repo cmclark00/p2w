@@ -899,9 +899,11 @@ Stay on the scanned game while **Researching** is displayed. When the shelf
 price appears and **Add to list** becomes available, use that number and scan
 the next game. **AI checked listing titles** means GPT-6.2 Sol reviewed leading
 listings. It also rechecks high-priced sales excluded for
-ambiguous title or edition wording. A clear title match puts the sale back
-through the usual condition, verification and price checks. Review notes quote
-the title evidence when a recovered sale drives the price. The store rules
+ambiguous title or edition wording. If the highest potential match is still
+unclear, the tool checks the original listing photos and retries once if
+needed. Look for **Title confirmed by photos** beside the sale. Unclear
+matches stay excluded. A confirmed title still goes through the usual
+condition, verification and price checks. The store rules
 choose the price and apply premiums and rounding. If the AI check times out,
 the tool uses the store rules with the available evidence and flags the result
 for review. A confirmed GameStop or MSRP rule can supply the price directly.
@@ -932,8 +934,10 @@ item prices agree. Hidden offers and ended listings stay excluded.
    show a **Quick price** from the **highest matching PriceCharting sale** for
    that condition, with normal rounding and deductions. The tool reads one
    PriceCharting page and checks titles, editions, platforms, regions, packaging,
-   bundles and unusually high prices locally, without opening individual listings.
-   Sales remain unverified. The full sales list stays visible with skipped rows
+   bundles and unusually high prices. Individual listings may be opened for
+   title photos or loose condition checks. An isolated high sale recovered
+   by photos also needs the helper to verify the exact sold price. The full
+   sales list stays visible with skipped rows
    showing their reasons and the selected sale highlighted; click a title
    to inspect it or **Show all** to see more than the first eight rows.
    If no sale passes these checks, it clearly labels the average as a fallback.

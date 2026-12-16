@@ -6085,6 +6085,75 @@ async function testAiListingReview() {
     assert.equal(run('floorResult(aiItem).r.price'), 7000, 'a failed title check releases the rule-based price');
     delete item.directEbay;
 
+    // An extended title can be printed on the original cover. Verify only
+    // the highest recoverable leader, keeping console bundles out.
+    const brain = { 'product-name':'Brain Age', 'console-name':'Nintendo DS', id:'3998',
+      'cib-price':644, 'new-price':1000 };
+    const ambiguous = {title:'Brain Age Train Your Brain in Minutes a Day Nintendo DS 2006 New Factory Sealed',
+      url:'https://www.ebay.com/itm/377170786596',price:2999};
+    const makeScan = () => ({product:brain,condition:'new',quickPricingEnabled:true,quickSales:{sales:{new:[
+      {title:'2007 Nintendo DS Lite Crimson/Black Factory Sealed Brain Age Flash Focus Bundle',price:49900,url:'https://www.ebay.com/itm/100000000001'},
+      ambiguous,
+      {title:'SEALED Brain Age (Nintendo DS, 2005) 3DS BRAND NEW',price:1801},
+      {title:'Nintendo DS Brain Age Game New Sealed',price:1499},
+      {title:'Brain Age 1 (Nintendo DS, 2006) Brand New Sealed',price:1499},
+    ],cib:[]}}});
+    const imageCalls = [];
+    const confirmed = {photo:'consistent',photosRead:true,observation:'ESRB E, Nintendo DS, Brain Age, Train Your Brain in Minutes a Day!'};
+    let reply = confirmed;
+    context.photoApi = async (route,{body}) => {
+      if (route === 'floor/ai-price') return {excluded:[]};
+      imageCalls.push([route,body.item,body.retryPhoto,body.titlePhoto]);
+      return typeof reply === 'function' ? reply(body) : reply;
+    };
+    run('api = photoApi');
+    const checkPhotos = async (scan = makeScan()) => {
+      imageCalls.length = 0;
+      context.testPhoto = scan;
+      await run('runFloorAi(testPhoto)');
+      return run('floorQuickSales(testPhoto)');
+    };
+    const original = {id:'377170786596',state:'sold',title:ambiguous.title,price:2999,conditionText:'Brand New',photos:['example']};
+    context.window.P2WEbayHelper = {checkTargeted:async () => original};
+    const checked = await checkPhotos();
+    assert.deepEqual(imageCalls,[['floor/ai-sale',original.id,false,true]]);
+    assert.ok(checked[0].odd && checked[1].titlePhoto.confirmed && checked[1].confirmedHigh);
+    assert.equal(run('floorResult(testPhoto).r.price'),3000);
+    assert.match(run('floorQuickSalesHtml(testPhoto, floorResult(testPhoto).b)'),/Title confirmed by photos/);
+    await run('runFloorAi(testPhoto)');
+    assert.equal(imageCalls.length,1,'redraw does not review the same item again');
+    context.window.P2WEbayHelper = {checkTargeted:async () => ({...original,state:'ended'})};
+    assert.equal((await checkPhotos())[1].odd,true);
+    assert.equal(imageCalls.length,0,'ended originals cannot be recovered by a photo');
+    delete context.window.P2WEbayHelper;
+    const noProof = await checkPhotos();
+    assert.ok(noProof[1].titlePhoto.confirmed && noProof[1].outlier,'photo alone cannot verify isolated price');
+    assert.equal(run('floorResult(testPhoto).r.price'),2000);
+    reply = body => body.retryPhoto ? confirmed : {photo:'unclear',photosRead:false};
+    const ordinary = makeScan();
+    ordinary.quickSales.sales.new.pop();
+    assert.equal((await checkPhotos(ordinary))[1].odd,false);
+    assert.deepEqual(imageCalls.map(row => row[2]),[false,true]);
+    assert.equal(run('floorResult(testPhoto).r.price'),3000);
+    for (const [response, attempts] of [[{...confirmed,photo:'mismatch'},1],[{...confirmed,photosRead:false},2],
+      [{...confirmed,observation:' '},2],[{...confirmed,descriptionConflict:'Game missing'},1]]) {
+      reply = response;
+      assert.equal((await checkPhotos())[1].odd,true);
+      assert.equal(imageCalls.length,attempts);
+    }
+    reply = confirmed;
+    const full = {product:{'product-name':'Spyro: Year of the Dragon','console-name':'Playstation','cib-price':2500},
+      condition:'cib', quickPricingEnabled:true, sales:{cib:[
+        {title:'Spyro 3: Year of the Dragon PS1 Complete',price:3500,url:'https://www.ebay.com/itm/100000000002'},
+        {title:'Spyro: Year of the Dragon PS1 Complete',price:2500}]}};
+    context.testPhoto = full;
+    await run('runFloorAi(testPhoto)');
+    assert.ok(run('floorSales(testPhoto)[0].titlePhoto.confirmed'));
+    assert.equal(run('floorSales(testPhoto)[0].verification?.state'),undefined,'a title match never marks the sale sold');
+    full.ebayChecks = {results:{'100000000002':{state:'ended',confirmedUnsold:true}}};
+    assert.ok(run('floorSales(testPhoto)[0].odd'));
+    console.log('PASS original title photos, retry, sale confirmation and separate price checks');
+
     const boxed = [
       {title:"NINTENDO DS Sesame Street Cookie's Counting Carnival Video Game Original Box",price:1299},
       {title:"Sesame Street: Cookie's Counting Carnival & Elmos A-To-Zoo Adv (With Stylus) DS",price:1159},
