@@ -5861,6 +5861,39 @@ test('amiibo preserves configured premiums but uses its own rounding and no manu
   assert.ok(invoke('floorMath', r.b, r.r).includes('toys-to-life $5 step'));
 });
 
+test('Mark stash flag follows the selected PriceCharting value while researching and on staff lists', () => {
+  const p = { ...item, id: '123', 'product-name': 'Lunar 2 Eternal Blue Complete', 'console-name': 'Playstation',
+    'loose-price': 9999, 'cib-price': '10001', 'new-price': 30000 };
+  const warning = /Stash separately for Mark/;
+  const render = (product, condition, typed, loading = false) => {
+    context.stashCard = cur(product, { condition, typed, fullLoading: loading, sales: { [condition]: [] } });
+    run('floorCur = stashCard; renderFloorPricer()');
+    return element('#floorPricer').innerHTML;
+  };
+  const oldItems = run('floor.items'), oldDirty = run('floor.dirty'), oldCur = run('floorCur');
+  try {
+    assert.match(render(p, 'cib', null, true).split('floor-price-context')[0], warning);
+    assert.doesNotMatch(render(p, 'loose', 15000), warning);
+    assert.doesNotMatch(render({ ...p, 'cib-price': 10000 }, 'cib', 15000), warning);
+    assert.doesNotMatch(render({ ...p, 'cib-price': null }, 'cib', 15000), warning);
+    assert.match(render({ ...p, 'product-name': 'Halo Reach', 'console-name': 'Xbox 360' }, 'new', 9000), warning);
+    assert.match(render(p, 'cib', 8500), warning);
+    run('floor.items = []; addFloorItem()');
+    assert.equal(run('floor.items[0].price'), 9000, 'ordinary $85 to $90 rounding still applies');
+    run('floor.items = JSON.parse(JSON.stringify(floor.items)); renderFloorList()');
+    assert.match(element('#floorBody').innerHTML, warning);
+    context.window.print = () => {};
+    run('printFloorList()');
+    assert.match(element('#printArea').innerHTML, warning);
+    run('printFloorLabels()');
+    assert.doesNotMatch(element('#printArea').innerHTML, warning);
+  } finally {
+    context.stashPrevious = { oldItems, oldDirty, oldCur };
+    run('floor.items = stashPrevious.oldItems; floor.dirty = stashPrevious.oldDirty; floorCur = stashPrevious.oldCur');
+    delete context.window.print;
+  }
+});
+
 test('figure group controls show the actual rule and carry the chosen group into the saved item', () => {
   const product = { ...item, id: '123', 'product-name': 'Bash', 'console-name': 'Skylanders', 'loose-price': 320 };
   context.toyControlCur = cur(product, { condition: 'loose', sales: { loose: [{ title: 'Bash', price: 900 }] } });

@@ -3896,6 +3896,13 @@ function floorSaleLocation(sale) {
   // remain reviewable instead of assuming that high postage means overseas.
   return sale.locationSource === 'ebay-located-in' ? 'outside-north-america' : 'unknown';
 }
+// Routing uses the selected condition's raw guide, independent of the shelf-price review.
+const FLOOR_STASH_OVER = 10000;
+const floorGuideCents = (product, condition) => Number(product[PC_FIELDS.market[condition]]) || null;
+function floorStashHtml(cents) {
+  return cents > FLOOR_STASH_OVER
+    ? '<div class="floor-stash"><span aria-hidden="true">!</span> Stash separately for Mark</div>' : '';
+}
 const FLOOR_REVIEW = 10000;        // shelf price this high or more (cents): ask staff to double-check (owner request)
 const FLOOR_EXPENSIVE_GAME = 50000; // sold or lowest verified Amazon above $502 (a $2 buffer), with a valid sale: Amazon is reference-only for games
 const FLOOR_MIN = 1000; // only shitbox games go on the shelf at $5
@@ -11242,6 +11249,7 @@ function renderFloorPricer() {
   else if (!sales.length) salesHtml = `<p class="muted">No recent ${esc(GAME_CONDITIONS[cur.condition])} sales in the checked sources.</p>`;
   else salesHtml = floorSalesHtml(cur, sales, b);
 
+  const pcMarket = floorGuideCents(p, condition);
   const showTyped = (!!b.need && !b.ownerReview) || cur.typed != null;
   const reviewNotes = [...new Set(b.checks)];
   const excluded = quick ? 0 : sales.filter((s) => s.mismatch && !s.unrelatedSuggestion).length + (cur.amazon?.rejected?.length || 0);
@@ -11276,11 +11284,12 @@ function renderFloorPricer() {
     </div>
     <div class="floor-market-quick" aria-label="Market references">
       <a href="${esc(cur.gamestopUrl || links.gamestop)}" target="_blank" rel="noopener noreferrer" title="${cur.gamestopUrl ? 'Open the GameStop listing linked by PriceCharting' : 'Product link unavailable — search this game on GameStop'} (new tab)">GameStop pre-owned <strong class="gamestop-market-price">${Number(p['gamestop-price']) > 0 ? money(Number(p['gamestop-price'])) : cur.fullLoading ? 'Checking…' : '—'}</strong> ${floorGameStopStock(cur)} ↗</a>
-      ${links.pc ? `<a href="${esc(links.pc)}" target="_blank" rel="noopener noreferrer" title="Open this product on PriceCharting (new tab)">` : '<span>'}PriceCharting ${esc(GAME_CONDITIONS[cur.condition])} <strong class="pricecharting-market-price">${money(Number(p[PC_FIELDS.market[cur.condition]]) || null)}</strong>${links.pc ? ' ↗</a>' : '</span>'}
+      ${links.pc ? `<a href="${esc(links.pc)}" target="_blank" rel="noopener noreferrer" title="Open this product on PriceCharting (new tab)">` : '<span>'}PriceCharting ${esc(GAME_CONDITIONS[cur.condition])} <strong class="pricecharting-market-price">${money(pcMarket)}</strong>${links.pc ? ' ↗</a>' : '</span>'}
       ${quick ? `<span class="muted">Marketplace research skipped · under ${money(FLOOR_QUICK_CUTOFF)}</span>` : floorAmazonReferencesHtml(cur, b, true)}
       ${b.msrp ? `<a href="${esc(b.msrpUrl)}" target="_blank" rel="noopener noreferrer">MSRP <strong>${money(b.msrp)}</strong> · minus $5 ↗</a>` : ''}
       <a href="${esc(links.ebay)}" target="_blank" rel="noopener noreferrer" title="Open eBay sold listings filtered for the selected condition (new tab)">eBay sold ↗</a>
     </div>
+    ${floorStashHtml(pcMarket)}
     </div>
     <div class="floor-price-context">
         ${deadGameNotice(p['product-name'], p['console-name'])}
@@ -11488,7 +11497,7 @@ function addFloorItem() {
   if (b.from === 'typed') recordFloorDecision(cur, b, r, [], false, true);
   floor.items.unshift({
     id: uid(), pcId: String(p.id), name: p['product-name'], platform: p['console-name'] || '', condition: cur.condition,
-    manualMissing, toyGroup: cur.toyGroup || 'auto', ...floorBasisInfo(b), price: r.price, edited: false,
+    pcMarket: floorGuideCents(p, cur.condition), manualMissing, toyGroup: cur.toyGroup || 'auto', ...floorBasisInfo(b), price: r.price, edited: false,
   });
   floor.dirty = true;
   saveFloorLocal();
@@ -11635,7 +11644,7 @@ function recheckHtml(it) {
 function renderFloorList() {
   const items = floor.items;
   $('#floorBody').innerHTML = items.map((it) => `<tr data-id="${esc(it.id)}">
-      <td class="item"><div class="item-name">${pcLink(it.pcId, it.name)}</div>${deadGameNotice(it.name, it.platform)}</td>
+      <td class="item"><div class="item-name">${pcLink(it.pcId, it.name)}</div>${floorStashHtml(it.pcMarket)}${deadGameNotice(it.name, it.platform)}</td>
       <td>${esc(it.platform)}</td>
       <td>${esc(GAME_CONDITIONS[it.condition] || it.condition)}${it.manualMissing ? '<div class="sub">Manual missing</div>' : ''}</td>
       <td class="muted">${it.basis != null ? `${esc(FROM_LABELS[it.from] || '')} ${money(it.basis)}` : '—'}${it.saleDate ? `<div class="sub">${esc(it.saleDate)}</div>` : ''}${floorReviewHtml(it)}</td>
@@ -11673,6 +11682,8 @@ async function recheckFloorPrices() {
     try {
       const product = floorWithCatalogEvidence(await PC.byId(it.pcId));
       const condition = floorCondition(product, it.condition);
+      const pcMarket = floorGuideCents(product, condition);
+      if (pcMarket && condition === it.condition) it.pcMarket = pcMarket;
       // A saved full check stays full even if AI is available and the guide
       // drops. A New item can have a separately quick CIB comparison.
       const cur = { product, condition, quickPricingEnabled: true,
@@ -11692,7 +11703,7 @@ async function recheckFloorPrices() {
       await runFloorTitleChecks(cur);
       if (floorQuickPricing(cur)) await checkFloorQuickLoose(cur, () => !floorRecheck.stop && floorEpoch === epoch);
       const { b, r } = floorResult(cur);
-      it.recheck = r ? { price: r.price, condition, ...floorBasisInfo(b), at: new Date().toISOString() } : { error: b.need || 'no sales to go by' };
+      it.recheck = r ? { price: r.price, condition, pcMarket, ...floorBasisInfo(b), at: new Date().toISOString() } : { error: b.need || 'no sales to go by' };
     } catch (err) {
       it.recheck = { error: err.message };
     }
@@ -11713,6 +11724,7 @@ function useRecheck(it) {
   if (!recheckChanged(it)) return false;
   const { price, basis, from, saleDate, reviewNotes = [] } = it.recheck;
   if (it.recheck.condition) {
+    if (it.condition !== it.recheck.condition) it.pcMarket = it.recheck.pcMarket ?? null;
     it.condition = it.recheck.condition;
     if (it.condition !== 'cib') it.manualMissing = false;
   }
@@ -11809,7 +11821,7 @@ async function copyFloorList() {
 function printFloorList() {
   if (!deadShelfReady(floor.items)) return;
   if (!floor.items.length) { toast('Nothing to print yet.'); return; }
-  const rows = floor.items.map((it) => `<tr><td>${esc(it.name)}${it.manualMissing ? '<div class="sub">Manual missing</div>' : ''}</td><td>${esc(it.platform)}</td>
+  const rows = floor.items.map((it) => `<tr><td>${esc(it.name)}${floorStashHtml(it.pcMarket)}${it.manualMissing ? '<div class="sub">Manual missing</div>' : ''}</td><td>${esc(it.platform)}</td>
     <td>${esc(GAME_CONDITIONS[it.condition] || it.condition)}</td><td class="num">${money(it.price)}</td></tr>`).join('');
   const meta = ['Floor pricing', floor.name, floor.staff, fmtTime(new Date().toISOString())].filter(Boolean);
   $('#printArea').innerHTML = `<h1>${esc(settings.shopName)}</h1><p class="print-meta">${meta.map(esc).join(' · ')}</p>

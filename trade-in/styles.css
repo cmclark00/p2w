@@ -537,6 +537,24 @@ table.log-items th, table.log-items td { padding: 6px 8px; }
 .floor-scan { margin-bottom: 16px; }
 #floorScan { flex: 1 1 260px; font-size: 1.1rem; padding: 12px 14px; }
 .floor-pricer { border-left: 4px solid var(--gold); }
+.floor-stash {
+  display: flex; align-items: center; justify-content: center; gap: 0.55em;
+  background: #ffda47; color: #17140a; border: 2px solid currentColor;
+  padding: 0.45em 0.75em; border-radius: 6px; margin-top: 6px;
+  font-weight: 800; line-height: 1.2; text-transform: uppercase; letter-spacing: 0.035em;
+}
+.floor-stash > span {
+  flex: none; display: grid; place-items: center; width: 1.3em; height: 1.3em;
+  border-radius: 50%; color: #ffda47; background: #17140a;
+}
+.floor-pinned-header > .floor-stash {
+  grid-column: 1 / -1; font-size: clamp(1rem, 1.6vw, 1.35rem);
+}
+.floor-list .floor-stash { width: fit-content; font-size: 0.85rem; }
+@media print {
+  .floor-stash { color: black; background: white; font-size: 9pt; }
+  .floor-stash > span { display: none; }
+}
 .floor-price-identity { min-width: 0; overflow-wrap: anywhere; }
 .floor-price-identity .item-name { font-size: 1.15rem; }
 .floor-price-identity .item-name a { color: inherit; }

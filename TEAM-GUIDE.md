@@ -886,6 +886,10 @@ and explain why in the reason.
 **Floor Pricing tab:** prices games for the shelf using the Game Pricing
 Guide (the Google Sheet tab).
 
+When the yellow **Stash separately for Mark** banner appears, set the item
+aside for Mark to check. It appears when the selected condition's PriceCharting
+market value is over $100, even if the shelf price is lower.
+
 Managers can switch **Use AI pricing** on or off under **Settings → AI floor pricing**.
 Turning it off keeps the saved key. For first-time setup, open **OpenAI project key**,
 save the key, then turn the switch on.
