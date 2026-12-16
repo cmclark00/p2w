@@ -6085,6 +6085,33 @@ async function testAiListingReview() {
     assert.equal(run('floorResult(aiItem).r.price'), 7000, 'a failed title check releases the rule-based price');
     delete item.directEbay;
 
+    const boxed = [
+      {title:"NINTENDO DS Sesame Street Cookie's Counting Carnival Video Game Original Box",price:1299},
+      {title:"Sesame Street: Cookie's Counting Carnival & Elmos A-To-Zoo Adv (With Stylus) DS",price:1159},
+      {title:"Sesame Street: Cookie's Counting Carnival - The Videogame (Nintendo DS, 2010)",price:1000},
+    ];
+    context.boxItem = {product:{id:'30339','product-name':"Sesame Street: Cookie's Counting Carnival",
+      'console-name':'Nintendo DS','cib-price':676},condition:'cib',quickPricingEnabled:true,quickSales:{sales:{cib:boxed}}};
+    context.boxReview = async (_, {body}) => {
+      const index = body.listings.findIndex(row => row.title === boxed[0].title);
+      assert.ok(index >= 0);
+      return {excluded:[{index,reason:'Accessory or packaging only',quote:'Original Box'}]};
+    };
+    run('api = boxReview');
+    await run('runFloorAi(boxItem)');
+    assert.ok(run('Object.values(boxItem.aiReviews).some(s => s.checked.size && !s.failed)'));
+    assert.equal(run('floorQuickBasis(boxItem).basis'),1299);
+    assert.equal(run('floorResult(boxItem).r.price'),1500);
+    assert.match(run('floorQuickSales(boxItem)[1].exclusion'),/Multiple-game/);
+    const included = (title, quote='Original Box', condition='cib') =>
+      invoke('floorAiIncludedPackaging',condition,{source:'Sale',title},'Accessory or packaging only',quote);
+    assert.ok(included('Halo 3 Xbox 360 Disc With Original Case','Original Case'));
+    for (const suffix of [' Only',' Empty',' No Cartridge',' Game Not Included',' Missing Disc',' Replacement'])
+      assert.equal(included(boxed[0].title + suffix),false,suffix);
+    assert.equal(included('Halo 3 Xbox 360 Original Box'),false);
+    assert.equal(included(boxed[0].title,'Original Box','loose'),false);
+    assert.equal(included(boxed[0].title,'Original Box','new'),false);
+
     const lego = { 'product-name':'LEGO Lord Of The Rings', 'console-name':'Nintendo DS', id:'33241',
       'cib-price':995, 'new-price':1275 };
     const sealed = [

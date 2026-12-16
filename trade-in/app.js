@@ -10694,6 +10694,17 @@ function floorAiCatalogYearOnly(product, listing, reason, quote) {
   }
   return false;
 }
+// "Original box" describes the packaging of many complete games. The AI
+// quote alone cannot exclude a boxed game when the title also names media.
+// Do not use this to establish loose or sealed condition, or restore a sale.
+function floorAiIncludedPackaging(condition, listing, reason, quote) {
+  if (condition !== 'cib' || listing.source !== 'Sale' || reason !== 'Accessory or packaging only'
+    || !/^(?:(?:video )?game )?(?:(?:in|with|w) )?original (?:box|case|packaging)$/.test(norm(quote))) return false;
+  const title = norm(listing.title);
+  if (/\b(?:only|empty|no|not|missing|without|w o|replacement|repro(?:duction)?|display|artwork|cover art|protector|shell)\b/.test(title)) return false;
+  return /\b(?:game|dis[ck]|cartridge|cart|umd) (?:(?:with|in|and|w|includes) )?(?:the )?original (?:box|case|packaging)\b/.test(title)
+    || /\b(?:cib|complete in box|(?:game|dis[ck]|cartridge|cart|umd) included)\b/.test(title);
+}
 function floorAiTitleMatch(cur, sale, quick, reason) {
   if (!cur.aiReviews || !FLOOR_AI_AMBIGUOUS.has(reason) || !floorAiGame(cur)) return null;
   const match = cur.aiReviews[floorAiScope(cur, quick)]?.restored?.[floorAiListingKey(sale)];
@@ -10781,7 +10792,8 @@ function runFloorAi(cur, owner = cur) {
     for (const { index, reason, quote } of answer.excluded) {
       if (Number.isInteger(index) && listings[index] && !listings[index].reconsider && typeof quote === 'string' && quote.trim()
         && listings[index].title.includes(quote) && typeof reason === 'string'
-        && !floorAiCatalogYearOnly(cur.product, listings[index], reason, quote))
+        && !floorAiCatalogYearOnly(cur.product, listings[index], reason, quote)
+        && !floorAiIncludedPackaging(evidence.condition, listings[index], reason, quote))
         state.excluded[fresh[index].key] = `AI · ${reason} (${quote})`;
     }
     for (const { index, quote } of answer.restored || []) {
