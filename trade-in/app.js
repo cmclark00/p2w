@@ -4441,7 +4441,11 @@ const floor = Object.assign({ id: null, name: '', staff: '', items: [], dirty: f
 const saveFloorLocal = () => store.set('p2w-floor', floor);
 // The game being priced right now: { product, condition, manualMissing, sales, salesError, pick, typed }.
 let floorCur = null;
+function cancelFloorTitlePhotos(cur) {
+  for (const state of Object.values(cur?.aiReviews || {})) state.photoController?.abort();
+}
 function releaseFloorCard() {
+  cancelFloorTitlePhotos(floorCur);
   floorCur?.quickLooseController?.abort();
   floorCur?.marketWindow?.ebayController?.abort();
   floorCur = null;
@@ -10754,7 +10758,9 @@ async function floorCheckTitlePhoto(cur, state, sale, active) {
   const helper = globalThis.window?.P2WEbayHelper;
   let original;
   if (helper?.checkTargeted) {
-    try { original = await helper.checkTargeted(sale.url, AbortSignal.timeout(7000)); }
+    // The helper already bounds navigation and expansion of archived
+    // listings. Cutting it off before the reader finishes loses the gallery.
+    try { original = await helper.checkTargeted(sale.url, state.photoController?.signal); }
     catch (_) { /* The server can still read the original gallery. */ }
   }
   if (!active()) return;
@@ -10769,7 +10775,9 @@ async function floorCheckTitlePhoto(cur, state, sale, active) {
   let label = 'Title photo check unavailable';
   for (const retryPhoto of [false, true]) {
     if (!active()) break;
-    const signal = AbortSignal.timeout(12000);
+    const timeout = AbortSignal.timeout(16000);
+    const signal = state.photoController && typeof AbortSignal.any === 'function'
+      ? AbortSignal.any([state.photoController.signal, timeout]) : timeout;
     cur.marketWindow?.activity?.();
     try {
       const review = await api('floor/ai-sale', { method:'POST', body:{ ...body, retryPhoto }, signal });
@@ -10882,8 +10890,10 @@ function runFloorAi(cur, owner = cur) {
       const key = floorAiListingKey(photoLeader);
       if (!state.restored[key]) {
         state.checkingPhoto = true;
+        const controller = state.photoController = typeof AbortController === 'function' ? new AbortController() : null;
         if (interactive) renderFloorPricer();
-        const result = await floorCheckTitlePhoto(cur, state, photoLeader, active);
+        const result = await floorCheckTitlePhoto(cur, state, photoLeader, () => active() && !controller?.signal.aborted);
+        if (controller?.signal.aborted) return;
         if (result && active()) {
           state.photos ||= {};
           state.photos[key] = { ...result, reason:contenders.get(key), price:photoLeader.price, date:photoLeader.date };
@@ -10894,6 +10904,7 @@ function runFloorAi(cur, owner = cur) {
     fresh.forEach(item => state.checked.add(item.key));
     if (photoLeader) state.checked.add(floorAiListingKey(photoLeader));
   }).finally(() => {
+    state.photoController = null;
     state.checkingPhoto = false;
     state.pending = false;
     if (reviews[scope] === state && floorCur === owner && owner.aiReviews === reviews
@@ -11632,6 +11643,7 @@ function onFloorPricerClick(e) {
   if (cond) {
     const amazonChanged = cond !== floorCur.condition;
     if (amazonChanged) {
+      cancelFloorTitlePhotos(floorCur);
       floorCur.quickLooseController?.abort();
       floorCur.marketWindow?.ebayController?.abort();
       floorCur.marketWindow = null;
@@ -11657,6 +11669,7 @@ function onFloorPricerClick(e) {
   }
   const act = e.target.closest('[data-floor-act]')?.dataset.floorAct;
   if (act === 'research') {
+    cancelFloorTitlePhotos(floorCur);
     floorCur.quickLooseController?.abort();
     floorCur.researchRequested = true;
     startFloorResearch();

@@ -6125,6 +6125,20 @@ async function testAiListingReview() {
     context.window.P2WEbayHelper = {checkTargeted:async () => ({...original,state:'ended'})};
     assert.equal((await checkPhotos())[1].odd,true);
     assert.equal(imageCalls.length,0,'ended originals cannot be recovered by a photo');
+    context.AbortController = AbortController;
+    let pendingRead;
+    context.window.P2WEbayHelper = {checkTargeted:(_, signal) => new Promise(resolve => {
+      pendingRead = signal;
+      signal.addEventListener('abort',() => resolve(original), {once:true});
+    })};
+    const cancelled = checkPhotos();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pendingRead.aborted,false);
+    run('cancelFloorTitlePhotos(testPhoto)');
+    assert.ok(pendingRead.aborted);
+    assert.equal((await cancelled)[1].odd,true);
+    assert.equal(imageCalls.length,0,'abandoned reads do not start paid photo checks');
+    delete context.AbortController;
     delete context.window.P2WEbayHelper;
     const noProof = await checkPhotos();
     assert.ok(noProof[1].titlePhoto.confirmed && noProof[1].outlier,'photo alone cannot verify isolated price');
