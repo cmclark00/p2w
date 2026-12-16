@@ -10680,6 +10680,20 @@ function floorAiIdentityQuote(quote, product) {
   return words.length > 0 && (words.join(' ') === floorTitleWords(product['product-name']).join(' ')
     || words.some(w => !FLOOR_TITLE_DETAILS.test(w) && !/^\d+$/.test(w)));
 }
+// A matching platform and a seller-entered year alone do not establish
+// another edition. Only disregard this one AI objection to an otherwise
+// eligible sale. Preserve annual titles, real edition evidence and all other checks.
+function floorAiCatalogYearOnly(product, listing, reason, quote) {
+  if (listing.source !== 'Sale' || reason !== 'Different edition'
+    || /\b(?:19\d\d|20\d\d|\d{2}|2k\d{1,2})\b/i.test(product['product-name'])) return false;
+  const systems = [floorGamePlatform(product), norm(floorEbaySystem(product))];
+  for (const [label, platform, year] of listing.title.matchAll(/\(([^(),]+),\s*((?:19|20)\d{2})\s*\)/g)) {
+    if (!quote.includes(year) || !label.includes(quote.trim())) continue;
+    const system = norm(platform).replace(/^(?:sony|microsoft) /, '');
+    if (systems.includes(system)) return true;
+  }
+  return false;
+}
 function floorAiTitleMatch(cur, sale, quick, reason) {
   if (!cur.aiReviews || !FLOOR_AI_AMBIGUOUS.has(reason) || !floorAiGame(cur)) return null;
   const match = cur.aiReviews[floorAiScope(cur, quick)]?.restored?.[floorAiListingKey(sale)];
@@ -10766,7 +10780,8 @@ function runFloorAi(cur, owner = cur) {
     if (typeof answer.model === 'string') state.model = answer.model;
     for (const { index, reason, quote } of answer.excluded) {
       if (Number.isInteger(index) && listings[index] && !listings[index].reconsider && typeof quote === 'string' && quote.trim()
-        && listings[index].title.includes(quote) && typeof reason === 'string')
+        && listings[index].title.includes(quote) && typeof reason === 'string'
+        && !floorAiCatalogYearOnly(cur.product, listings[index], reason, quote))
         state.excluded[fresh[index].key] = `AI · ${reason} (${quote})`;
     }
     for (const { index, quote } of answer.restored || []) {

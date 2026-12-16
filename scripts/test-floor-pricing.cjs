@@ -6085,6 +6085,35 @@ async function testAiListingReview() {
     assert.equal(run('floorResult(aiItem).r.price'), 7000, 'a failed title check releases the rule-based price');
     delete item.directEbay;
 
+    const lego = { 'product-name':'LEGO Lord Of The Rings', 'console-name':'Nintendo DS', id:'33241',
+      'cib-price':995, 'new-price':1275 };
+    const sealed = [
+      {title:'LEGO The Lord of the Rings (Nintendo DS, 2012) New Factory Sealed WB Games OOP',price:2994},
+      {title:'Lego The Lord Of the Rings (Nintendo DS, 2009) Brand New Sealed',price:2499},
+      {title:'LEGO Lord of the Rings NDS (Brand New Factory Sealed US Version)',price:1849},
+      {title:'LEGO Lord Of The Rings Nintendo DS Game NEW Sealed WB Games E Everyone',price:1800},
+      {title:'LEGO Lord Of The Rings Nintendo DS Factory Sealed',price:1650},
+    ];
+    context.yearItem = {product:lego,condition:'new',quickPricingEnabled:true,quickSales:{sales:{new:sealed,cib:[]}}};
+    context.yearReview = async (_, {body}) => {
+      const index = body.listings.findIndex(row => row.title === sealed[1].title);
+      assert.ok(index >= 0);
+      return {excluded:[{index,reason:'Different edition',quote:'(Nintendo DS, 2009)'}]};
+    };
+    run('api = yearReview');
+    await run('runFloorAi(yearItem)');
+    assert.ok(run('Object.values(yearItem.aiReviews).some(s => s.checked.size && !s.failed)'));
+    assert.deepEqual(Array.from(run('floorQuickSales(yearItem)').filter(s=>!s.odd && !s.outlier),s=>s.price).slice(0,2),[2994,2499]);
+    assert.equal(run('floorResult(yearItem).r.price'),3000);
+    const ignored = (product, title, quote, reason='Different edition') =>
+      invoke('floorAiCatalogYearOnly',product,{source:'Sale',title},reason,quote);
+    const other = {'product-name':"Uncharted Drake's Fortune",'console-name':'Playstation 3'};
+    assert.equal(ignored(other,'Uncharted (Sony PlayStation 3, 2008) Sealed','2008'),true);
+    assert.equal(ignored(lego,'LEGO (Nintendo 3DS, 2009)','(Nintendo 3DS, 2009)'),false);
+    assert.equal(ignored(lego,'LEGO (Nintendo DS, 2009) Deluxe Edition','Deluxe Edition'),false);
+    assert.equal(ignored(lego,sealed[1].title,'(Nintendo DS, 2009)','Different region'),false);
+    assert.equal(ignored({...lego,'product-name':'FIFA 2012'},'FIFA (Nintendo DS, 2009)','2009'),false);
+
     for (const [platform, system, name, numbered] of [
       ['Playstation', 'PS1', 'Spyro: Year of the Dragon', 'Spyro 3: Year of the Dragon'],
       ['Nintendo DS', 'Nintendo DS', 'Phoenix Wright Ace Attorney Trials and Tribulations', 'Phoenix Wright Ace Attorney III: Trials and Tribulations'],
