@@ -165,6 +165,26 @@ try {
     if ($actual['decision'] !== $expected || ($expected === 'match' && (!str_contains($actual['evidence'],'MADDEN NFL 27')
         || !str_contains($actual['evidence'],'PS5') || $actual['source'] !== 'image'))) throw new RuntimeException('Cover verification regression ' . $i);
   }
+  // A condition tag may follow the catalog title even when the printed title
+  // needs independent corroboration (for example, "&" versus "and").
+  foreach ([
+    ['Yoshi Touch and Go','Yoshi Touch & Go','Nintendo DS','Nintendo DS',' (Renewed)','match'],
+    ['Ratchet and Clank','Ratchet & Clank','Playstation 4','PS4',' - PS4 (Refurbished)','match'],
+    ['Yoshi Touch and Go','Yoshi Touch & Go','Nintendo DS','Nintendo 3DS',' (Renewed)','unclear'],
+    ['Yoshi Touch and Go','Yoshi Touch & Go','Nintendo DS','Nintendo DS',' 2 (Renewed)','unclear'],
+    ['Yoshi Touch and Go','Yoshi Touch & Go','Nintendo DS','Nintendo DS',' (Renewed) PAL','unclear'],
+    ['Ratchet and Clank','Ratchet & Clank','Playstation 4','PS4',' Deluxe (Refurbished)','unclear'],
+  ] as [$wanted,$read,$system,$banner,$suffix,$expected]) {
+    $row = array_replace($cover, ['coverGame'=>$read,'coverPlatform'=>$banner]);
+    $fields = ['title'=>$wanted . $suffix];
+    $target = ['game'=>$wanted,'platform'=>$system];
+    $result = floor_ai_amazon_decision($row, $fields, $amazonPhotos, $target);
+    if ($result['decision'] !== $expected) throw new RuntimeException("Condition tag changed cover check for $wanted$suffix / $banner");
+    $row['decision'] = 'mismatch';
+    $row['evidence'] = 'Australian G rating on cover';
+    if (floor_ai_amazon_decision($row, $fields, $amazonPhotos, $target)['decision'] !== 'mismatch')
+      throw new RuntimeException('Condition tag overrode a foreign cover');
+  }
   foreach ([
     ['Spiderman: Edge of Time','SPIDER-MAN: EDGE OF TIME','Spider-man: The Edge of Time - Nintendo Wii','Nintendo Wii','match'],
     ['Spiderman: Edge of Time','Spider Man: The Edge of Time','Spider-man: The Edge of Time - Nintendo Wii','Wii','match'],
