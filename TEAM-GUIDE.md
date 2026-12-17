@@ -919,7 +919,10 @@ match details for this note. Premium editions and bundles stay separate.
 
 With Market Helper **1.1.14 or newer**, a full eBay check also compares up to
 three original listing photos with the item being priced. A clearly different
-game, edition or bundle appears among the exclusions with a photo note. Stock
+game, edition or bundle appears among the exclusions with a photo note.
+A named premium set is priced separately from the game inside. The photo
+check compares the outer box and contents too, even if the inner case matches.
+Stock
 art and incomplete views are inconclusive. For unfamiliar sale wording, the
 tool can use an explicit eBay status banner when the sold search and original
 item prices agree. Hidden offers and ended listings stay excluded.

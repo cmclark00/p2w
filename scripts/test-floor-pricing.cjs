@@ -3485,6 +3485,34 @@ test('matching variants and ordinary packaging remain eligible while unconfirmed
   assert.ok(invoke('floorListingMismatch', 'Example Game PS4', { ...item, 'product-name': 'Example Game [Special Edition]' }));
 });
 
+test('named sets cannot price a standalone game even with the same edition and a verified sale', () => {
+  const name = 'Xenoblade Chronicles: Definitive Edition';
+  const game = { ...item, 'product-name':name, 'console-name':'Nintendo Switch', 'cib-price':3949 };
+  const set = { ...game, 'product-name':name + ' [Works Set]' };
+  const special = { title:name + ' Definitive Works Set Complete NSW', date:'2026-10-29', price:11683 };
+  const ordinary = { title:name + ' -Nintendo Switch', date:'2026-10-08', price:6442 };
+  for (const reviewed of [false,true]) {
+    assert.equal(invoke('floorSaleListingMismatch',special,game,special.title,reviewed),'Different special edition set');
+    assert.equal(invoke('floorSaleListingMismatch',special,set,special.title,reviewed),null);
+    assert.equal(invoke('floorSaleListingMismatch',ordinary,set,ordinary.title,reviewed),'Selected edition set unconfirmed');
+    assert.equal(invoke('floorSaleListingMismatch',ordinary,game,ordinary.title,reviewed),null);
+    assert.equal(invoke('floorListingMismatch','Example Game PS4 Special Box Set Complete',item,'',reviewed),'Different special edition set');
+    assert.equal(invoke('floorListingMismatch','Example Game Premium Set PS4',item,'',reviewed),'Different special edition set');
+  }
+  assert.equal(invoke('floorListingMismatch',name + ' Definitive Works Set + Artbook Nintendo Switch',set),null);
+  assert.equal(invoke('floorListingMismatch','Example Game PS4 Tested Works Complete',item),null);
+  const sales = { cib:[special, ordinary] };
+  const current = cur(game,{ sales, quickSales:{sales} });
+  current.ebayChecks = {results:{[invoke('floorSaleKey',special)]:{state:'sold'}, [invoke('floorSaleKey',ordinary)]:{state:'sold'}}};
+  for (const preview of [false,true]) {
+    const rows = invoke('floorSales',current,preview);
+    assert.equal(invoke('floorSaleGroup',rows.find(s => s.price === 11683)),'variant');
+    assert.equal(rows.find(s => !s.odd && !s.mismatch).price,6442);
+    assert.equal(invoke('floorQuickSales',current,preview).find(s => s.price === 11683).exclusion,'Different special edition set');
+  }
+  assert.equal(invoke('floorResult',current).b.basis,6442);
+});
+
 test('matching special editions keep plausible pack-ins without accepting other editions or seller bundles', () => {
   const product = { ...item, 'product-name': "Example Game [Collector's Edition]" };
   for (const contents of ['with bonus poster', '+ collectible poster + mini art book',

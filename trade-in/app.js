@@ -7811,7 +7811,8 @@ function floorEditionContentsTitle(title, product) {
   // Deluxe and Ultimate are often just part of the base game's title.
   // A bare adjective does not establish factory extras like a steelbook.
   if (floorToyFamily(product) || floorIsHardware(product)
-    || !/\b(?:collector'?s|limited|special|(?:deluxe|ultimate) edition|premium|legendary|anniversary|signature|launch|day one|bonus content)\b|\[[^\]]*\b(?:edition|collection|deluxe|ultimate)\b[^\]]*\]/i.test(name)) return title;
+    || !FLOOR_GAME_SET_LABELS.some(label => label.test(name))
+      && !/\b(?:collector'?s|limited|special|(?:deluxe|ultimate) edition|premium|legendary|anniversary|signature|launch|day one|bonus content)\b|\[[^\]]*\b(?:edition|collection|deluxe|ultimate)\b[^\]]*\]/i.test(name)) return title;
   const item = String.raw`(?:posters?|maps?|art[ -]?books?|art[ -]?cards?|post[ -]?cards?|lithographs?|sound[ -]?tracks?(?:\s+(?:cds?|discs?))?|music cds?|steel[ -]?books?(?:\s+cases?)?|figurines?|figures?|statues?|pins?|patches|key[ -]?chains?|bonus discs?)\b`;
   const modifier = String.raw`(?:(?:original|official|included|pack[ -]?in|factory|bonus|exclusive|collectible|limited|mini|fold[ -]?out)\s+)*`;
   let contentsTitle = String(title || '').replace(new RegExp(`(?:\\bwith\\b|\\bw/|\\+|\\bplus\\b|\\binclud(?:es?|ing)\\b|\\band\\b|&)\\s*(?:(?:the|a|an)\\s+)?${modifier}${item}(?!\\s+(?:(?:cds?|discs?|cases?)\\s+)?(?:only|edition|of|from|for)\\b)`, 'gi'), ' ');
@@ -9741,6 +9742,17 @@ function floorReviewedEditionTitle(title, name) {
   if (!/\ble\b/i.test(name)) proof = proof.replace(/\ble\b/gi, 'Limited Edition');
   return proof;
 }
+// A premium set can repeat every word of the standalone game title.
+// Compare the packaging label before stripping metadata or accepting an
+// identity review. Neither "complete set" nor "tested & works" is a label.
+const FLOOR_GAME_SET_LABELS = [
+  /\bworks[ -]+set\b(?![ -]+of\b)/i,
+  /\bspecial[ -]+(?:box[ -]*)?set\b/i,
+  /\blimited[ -]+(?:box[ -]*)?set\b/i,
+  /\bpremium[ -]+(?:box[ -]*)?set\b/i,
+  /\bdeluxe[ -]+(?:box[ -]*)?set\b/i,
+  /\bcollector(?:['’]?s)?[ -]+(?:box[ -]*)?set\b/i,
+];
 function floorComputeListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
   if (!String(title || '').trim()) return 'Missing listing title; match needs review';
   if (!floorToyFamily(product) && !floorIsHardware(product) && !/\bhack(?:ed)?\b/i.test(product?.['product-name'] || '')) {
@@ -9749,6 +9761,11 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
     if (/\b(?:rom[ -]?)?hack(?:ed)?\b/i.test(withoutGenre)) return 'Modified or ROM hack game';
   }
   if (!floorToyFamily(product) && !floorIsHardware(product)) {
+    const selectedName = product?.['product-name'] || '';
+    for (const label of FLOOR_GAME_SET_LABELS) {
+      if (label.test(title) && !label.test(selectedName)) return 'Different special edition set';
+      if (label.test(selectedName) && !label.test(title)) return 'Selected edition set unconfirmed';
+    }
     if (floorIncludedConsole(title,product)) return 'Console/hardware bundle, not the game';
     if (product.discContents || /\b(?:single|two|2)[ -]dis[ck]s?\b/i.test(product['product-name'])) {
       const disc = floorCatalogDiscTitle(title, product);

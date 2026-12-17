@@ -70,7 +70,8 @@ $input = ['game'=>'Twisted Metal 4','platform'=>'Playstation','condition'=>'cib'
 try {
   $usageFile = data_path('floor-ai-usage.json');
   file_put_contents($usageFile, json_encode(['date'=>gmdate('Y-m-d'), 'calls'=>500]));
-  $answer = ['statusQuote'=>'Sold on October 19.','photo'=>'consistent','observation'=>'Twisted Metal 4 PS1 disc'];
+  $answer = ['statusQuote'=>'Sold on October 19.','photo'=>'consistent','observation'=>'Twisted Metal 4 PS1 disc',
+    'editionCheck'=>'matches','editionEvidence'=>'Original PS1 retail disc label'];
   $decision = review_fixture($input);
   if (!$decision['saleConfirmed'] || $decision['photo'] !== 'consistent'
       || $sent[0]['input'][0]['content'][1] !== ['type'=>'input_image','image_url'=>$photo,'detail'=>'auto'])
@@ -82,6 +83,21 @@ try {
   if (!flock($busyStripe, LOCK_EX | LOCK_NB)) throw new RuntimeException('Finished review still holds its lock');
   try { review_fixture($input); } finally { fclose($busyStripe); }
   if (count($sent) !== 1 || floor_ai_usage()['calls'] !== 501) throw new RuntimeException('Request 501 blocked or cache hit counted');
+  $savedAnswer = $answer;
+  $setInput = array_replace($input, ['game'=>'Example Game', 'title'=>'Example Game CIB PS1']);
+  $answer['observation'] = 'Inner game case matches';
+  $answer['editionCheck'] = 'different';
+  $answer['editionEvidence'] = 'Outer box reads Premium Set and contains an art book';
+  $setReview = review_fixture($setInput);
+  if (!$setReview['saleConfirmed'] || $setReview['photo'] !== 'mismatch'
+      || $setReview['observation'] !== $answer['editionEvidence']
+      || !in_array('editionCheck', end($sent)['text']['format']['schema']['required'], true))
+    throw new RuntimeException('Matching inner game overrode the different pictured set');
+  $answer['editionCheck'] = 'unclear';
+  $answer['editionEvidence'] = 'Outer box label obscured';
+  if (review_fixture($setInput + ['titlePhoto'=>true])['photo'] !== 'unclear')
+    throw new RuntimeException('Unclear packaging approved a title rescue');
+  $answer = $savedAnswer;
   $answer['descriptionConflict'] = 'Two controllers included.';
   $decision = review_fixture($input + ['checkDescription'=>true]);
   if (!$decision['descriptionRead'] || $decision['descriptionConflict'] !== $answer['descriptionConflict']

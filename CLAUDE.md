@@ -992,6 +992,10 @@ The site's **only server-side code**. Everything else is static.
     Game-count wording such as "Game Set of 2"/"set of two games" is a bundle,
     as are separated base/sequel titles such as "Doom & Doom Eternal" in either
     order. Shared franchise words do not make those a single-game match.
+    Compare named game sets before title review or pack-in normalization.
+    A Works Set or premium box set cannot price its standalone game. In the
+    original-photo review, conflicting outer packaging overrides an otherwise
+    matching inner game. Unclear packaging follows the existing retry policy.
     For a selected special edition, `floorEditionContentsTitle()` also permits
     plausible original contents named after with/includes/+/and: bonus posters,
     art books/cards, soundtracks, steelbook cases, figures/statues, pins, patches,
