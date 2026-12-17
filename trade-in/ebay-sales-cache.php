@@ -1,7 +1,7 @@
 <?php
 // Staff-only cache of normalized search cards. Original item checks still run in the browser.
 const EBAY_SALES_FRESH_SECONDS = 300;
-const EBAY_SALES_FULL_SECONDS = 86400;
+// Completed snapshots use newest-first revalidation and bounded capacity, without a time limit.
 const EBAY_SALES_MAX_ROWS = 1000;
 const EBAY_SALES_MAX_BYTES = 1250000;
 const EBAY_SALES_MAX_ENTRIES = 500;
@@ -45,8 +45,8 @@ function ebay_sales_cache_read(string $file, int $now): ?array {
   $json = @file_get_contents($file, false, null, 0, EBAY_SALES_MAX_BYTES + 1);
   if ($json === false || strlen($json) > EBAY_SALES_MAX_BYTES) return null;
   $entry = json_decode($json, true);
-  $ttl = isset($entry['pages']) ? EBAY_SALES_FRESH_SECONDS : EBAY_SALES_FULL_SECONDS;
-  return is_array($entry) && ($entry['fullAt'] ?? 0) > $now - $ttl ? $entry : null;
+  if (!is_array($entry) || empty($entry['fullAt'])) return null;
+  return !isset($entry['pages']) || $entry['fullAt'] > $now - EBAY_SALES_FRESH_SECONDS ? $entry : null;
 }
 
 function ebay_sales_cache_rows(array $rows): array {
@@ -155,7 +155,7 @@ function ebay_sales_cache_write(string $file, array $input, int $now, bool $prog
       foreach ($files as $path) {
         if ($path === $file) continue;
         $mtime = (int)@filemtime($path);
-        if ($mtime < $now - ($progress ? EBAY_SALES_FRESH_SECONDS : EBAY_SALES_FULL_SECONDS)) @unlink($path);
+        if ($progress && $mtime < $now - EBAY_SALES_FRESH_SECONDS) @unlink($path);
         else $times[$path] = $mtime;
       }
       asort($times);

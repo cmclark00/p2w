@@ -6322,7 +6322,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     const query = floorEbaySearchQuery(product);
     // Keep worldwide pages and pagination offsets separate from North America.
     const cacheQuery = floorAllowsOverseasSellers(cur.product) ? query : query + ' [NA]';
-    const params = { id: String(product.id), query:cacheQuery, condition, store:'site' };
+    const params = { id: String(product.id), query:cacheQuery, condition };
     const scanKey = product === cur.product ? ownKey : keyFor(product);
     // Keep coverage that depended on an alternate query local to this card.
     const supplemental = product === cur.product && state.shortSearch?.sales?.length ? state.shortSearch : null;

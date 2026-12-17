@@ -44,9 +44,9 @@ try {
   expect_status(200, fn() => ebay_sales_cache_write($file, $update, $later));
   expect_status(409, fn() => ebay_sales_cache_write($file, $update, $later));
   $updated = ebay_sales_cache_read($file, $later);
-  check($updated['fullAt'] === $now && $updated['checkedAt'] === $later, 'Recent checks preserve the ranked search expiry');
+  check($updated['fullAt'] === $now && $updated['checkedAt'] === $later, 'Recent checks preserve the ranked search timestamp');
   check(count($updated['sales']) === 2, 'New evidence is available to the next register');
-  check(ebay_sales_cache_read($file, $now + EBAY_SALES_FULL_SECONDS) === null, 'Periodic ranked refresh becomes due');
+  check(ebay_sales_cache_read($file, $now + 7 * 86400) === $updated, 'Completed evidence remains available for recent checks');
   $progressFile = ebay_sales_cache_file($key, true);
   $prefix = array_replace($full, ['coverageId' => null, 'pages' => 5,
     'issues' => [['code' => 'unreadable', 'page' => 2]], 'retriedPages' => [2]]);

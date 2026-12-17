@@ -1292,16 +1292,15 @@ The site's **only server-side code**. Everything else is static.
     are included in the manual ZIP. Tests: test-ebay-search.cjs; parser fields verified
     against live s-card markup and The Order 1886 $40 sale on Oct. 26, 2026.
   - **Shared direct eBay sales cache (helper 1.1.12):** the staff-only
-    GET/POST ebay/sales-cache route authenticates staff. Current clients use
-    store=site to keep snapshots on the same private host as checkpoints,
-    avoiding a second network dependency. Legacy requests still go
-    over HTTPS to the separate cache service. It reads the endpoint and token from
+    GET/POST ebay/sales-cache route authenticates staff. Current clients send sales
+    snapshots over HTTPS to the external cache service. Only older store=site
+    clients use the site snapshot store. Checkpoints remain on GoDaddy. It reads the endpoint and token from
     the GoDaddy private file `ebay-cache-upstream.json` (`url` points to the tunnel's
     `/cache` endpoint, `token` is the service's private bearer token). Missing or
     unreachable configuration falls back to the existing ranked search.
     The cache service stores normalized cards under its own private data
     directory in ebay-sales-v1/, keyed by product ID, query and condition.
-    Price-ranked searches seed a five-minute shared cache. Completed evidence
+    Price-ranked searches seed shared snapshots with a five-minute recheck interval. Completed evidence
     goes to original-item verification while the shared snapshot is saving.
     Slow snapshot reads overlap the independent pagination-checkpoint lookup.
     When skipped cards
@@ -1317,9 +1316,9 @@ The site's **only server-side code**. Everything else is static.
     A warm scan still runs the pricing filters and targeted original-item checks.
     A stale scan can read up to five newest-first pages through a two-day
     overlap, then replace that date range by item ID. Wrong order, duplicate
-    pages, partial reads of a previously clean search, missing or weakened ranked
-    coverage, and entries whose last ranked search was 24 hours ago fall back
-    to the ranked search.
+    pages, partial reads of a previously clean search, or missing or weakened ranked
+    coverage trigger a ranked search. Completed snapshots have no fixed expiry.
+    Update the Ubuntu release copy of ebay-sales-cache.php separately from the site.
     Run full search bypasses the shared cache on demand. The PHP server stores
     only listing fields, caps entries and rows, and checks revisions under a
     lock so concurrent registers cannot overwrite newer results. The helper

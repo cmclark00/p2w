@@ -1336,8 +1336,7 @@ switch ("$method $route") {
   case 'POST ebay/sales-cache':
     require_role('staff');
     require_once __DIR__ . '/ebay-sales-cache.php';
-    // Keep current snapshots beside the staff-only checkpoints. Older clients
-    // retain the upstream store and its independent revision history.
+    // Keep older store=site clients on their own revision history.
     if (($_GET['store'] ?? '') === 'site') ebay_sales_cache_request($method, $_GET);
     require_once __DIR__ . '/ebay-cache-upstream.php';
     ebay_sales_cache_upstream($method, $_GET);

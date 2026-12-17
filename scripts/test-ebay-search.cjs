@@ -855,7 +855,7 @@ async function checkScarfaceShortSearch() {
       targetedAvailable:async()=>true,checkTargeted:async url=>url.includes(match.id) ? {...match,state:'sold'} : null};
     await invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,helper,cache,null);
     assert.deepEqual(requests,[[1,false,false]],'North America discovery stays broad regardless of seller grade');
-    assert.ok(keys.length && keys.every(k=>k.store==='site' && k.query.endsWith(' [NA]')));
+    assert.ok(keys.length && keys.every(k=>!('store' in k) && k.query.endsWith(' [NA]')));
     const legacy={product:game,condition:'cib',sales:{cib:[]}};
     const beforeLegacy=keys.length;
     await invoke(ctx,'runFloorEbaySearch',legacy,()=>{},()=>false,{...helper,northAmerica:false},cache);
