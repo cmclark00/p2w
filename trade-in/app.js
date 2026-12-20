@@ -8050,6 +8050,11 @@ function floorRetailTitle(title, product) {
 // Normalize known release names while retaining other games, extra items,
 // condition words and conflicting edition qualifiers for the filters.
 function floorKnownGameTitle(title, product) {
+  // Expand the series abbreviation on both sides, retaining the installment.
+  // "Gen" elsewhere can describe hardware or an entirely different game.
+  if (/^sd gundam g gen(?:eration)?\b/i.test(product?.['product-name'] || ''))
+    title = String(title || '').replace(/\bSD Gundam G Gen\b\.?/gi, 'SD Gundam G Generation')
+      .replace(/\b(SD Gundam G Generation) Crossrays\b/gi, '$1 Cross Rays');
   // Possessive punctuation and "Ed." are spelling differences, not editions.
   title = String(title || '').replace(/\bcollector(?:['’]?s)?\s+(?:edition|ed\.?)(?=\s|[\]).,:-]|$)/gi, "Collector's Edition");
   // A shortened named edition still distinguishes it from the base game.
@@ -8835,6 +8840,13 @@ function floorGameMediaMismatch(title, product) {
 function floorSaleListingMismatch(sale, product, title = sale.title, reviewedIdentity = false) {
   const missingMedia = floorGameMediaMismatch(title, product);
   if (missingMedia) return missingMedia;
+  // Original photos reviewed 2026-12-20: Switch cartridge, case and English
+  // subtitles. Supply only the missing platform for this unchanged listing.
+  // The sold-search card alone cannot establish the transaction price.
+  if (String(product?.id) === '11456835' && floorAsianEnglishRecord(product)
+    && floorSaleKey(sale) === '205773466959' && (!sale.id || String(sale.id) === '205773466959')
+    && norm(sale.title) === 'sd gundam g gen genesis' && norm(title) === norm(sale.title))
+    title += ' Nintendo Switch';
   // A generic title recovered from the long-box catalog entry is ambiguous
   // even if eBay subsequently confirms that the transaction took place.
   if (floorPs1Game(product) && FLOOR_LONG_BOX.test(sale.sourcePcName) && !FLOOR_LONG_BOX.test(product['product-name']))
@@ -9913,6 +9925,15 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
     return 'Physical PlayStation generation unconfirmed';
   const knownName = floorKnownGameTitle(product?.['product-name'], product);
   if (knownName !== product?.['product-name']) product = { ...product, 'product-name': knownName };
+  // Sharing a series is not a title match, even after an identity review.
+  const installment = /^sd gundam g generation (genesis|cross rays|cross drive)\b/i.exec(knownName);
+  if (installment && /\bsd gundam g generation\b/i.test(title)) {
+    const selected = installment[1].toLowerCase();
+    const listed = norm(title).match(/\b(?:genesis|cross rays|cross drive)\b/g) || [];
+    if (listed.length && !listed.includes(selected)) return 'Different game in the SD Gundam G Generation series';
+    if (listed.some(game => game !== selected)) return 'Multiple-game title list — review';
+    if (!listed.length) return 'SD Gundam game title unconfirmed';
+  }
   const toyMismatch = floorToyListingMismatch(title, product);
   if (toyMismatch) return toyMismatch;
   const name = product?.['product-name'] || '';

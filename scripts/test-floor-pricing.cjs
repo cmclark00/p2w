@@ -4062,6 +4062,50 @@ test('Xbox model wording is not a sequel or bundle, across titles and pricing so
   assert.ok(invoke('floorListingMismatch','Final Fantasy IX Xbox Series X',{...farm,'product-name':'Final Fantasy X'}),'different Roman numeral remains a different game');
 });
 
+test('G Generation short titles retain platform, installment and independent sold-price checks', () => {
+  const product = {id:'11456835','product-name':'SD Gundam G Generation Genesis','console-name':'Nintendo Switch','cib-price':4480};
+  const title = 'SD Gundam G Gen Genesis';
+  const soldCard = (id,title,price,shipping) => ({id,title,price,shipping,date:invoke('floorSaleAgeWindow').today,
+    state:'sold',conditionText:'Pre-Owned',sellerCountry:'United States',locationSource:'ebay-located-in',url:'https://www.ebay.com/itm/'+id});
+  const top = soldCard('205773466959',title,5999,0);
+  const next = {...soldCard('377617028808','SD Gundam G Generation Genesis (English/Korean Subtitles) Nintendo Switch',4500,1040),conditionText:'New (Other)'};
+  const scan = cur(product,{sales:{cib:[]},directEbay:{result:{state:'ready',sales:[top,next]}},ebayChecks:{results:{}}});
+  const [candidate,other] = invoke('floorSales',scan);
+  assert.equal(candidate.title,title);
+  assert.equal(candidate.odd,false);
+  assert.equal(candidate.verification.state,'search');
+  assert.equal(candidate.unrelatedSuggestion,false);
+  const checks = scan.ebayChecks.results;
+  checks[next.id] = invoke('floorEbayResult',other,product,next,'cib');
+  const check = change => invoke('floorEbayResult',candidate,product,{...top,...change},'cib');
+  const out = check({state:'unknown',statusText:'This item is out of stock.'});
+  assert.equal(out.state,'unknown');
+  checks[top.id] = {...out,skipped:true};
+  assert.equal(invoke('floorSaleGroup',invoke('floorSales',scan)[0]),'verification');
+  assert.equal(invoke('floorResult',scan).r.price,5500,'an unreadable original does not raise the price');
+  assert.equal(check({state:'offer'}).state,'offer');
+  assert.equal(check({price:5499}).state,'price');
+  assert.equal(check({title:title+' PS4'}).state,'mismatch');
+  checks[top.id] = check({state:'sold'});
+  assert.equal(invoke('floorResult',scan).r.price,6000,'only with a confirmed sold price');
+  assert.ok(invoke('floorSaleListingMismatch',soldCard('205773466960',title,5999,0),product),'another item needs platform evidence');
+  assert.equal(invoke('floorListingMismatch',title+' Nintendo Switch CIB',product),null);
+  const rays = {...product,id:'other','product-name':'SD Gundam G Generation Cross Rays'};
+  for (const alias of ['SD Gundam G Gen Cross Rays Switch','SD Gundam G Generation Crossrays Switch']) {
+    assert.equal(invoke('floorListingMismatch',alias,rays),null);
+    assert.ok(invoke('floorListingMismatch',alias,product,'',true));
+  }
+  for (const otherTitle of ['SD Gundam G Generation Crossrays Platinum Edition Switch Game (2019)',
+    'SD Gundam G Generation Cross Rays Platinum Edition Nintendo Switch English CIB',
+    'SD Gundam G Generation Cross Rays Platinum Edition - Nintendo Switch - CIB',
+    '#018 - SD Gundam G Generation PLatinum Nintendo Switch',
+    'SD Gundam G Generation Cross Rays (Nintendo Switch, 2019) JPN Tested Working',
+    'Bandai Namco SD Gundam G Generation Cross Rays - Nintendo Switch - NTSC-Japan',
+    'Bandai Namco SD Gundam G Generation Cross Rays Platinum (Switch) ADV16 NTSC-J',
+    'SD Gundam G Generation Cross Drive Nintendo DS (Japan) JPN',title+' Switch + Cross Rays',title+' Switch Japanese Version'])
+    assert.ok(invoke('floorSaleListingMismatch',{...top,title:otherTitle},product,otherTitle,true),otherTitle);
+});
+
 test('Gundam Genesis Switch keeps both verified English sales through search, original checks and pricing', () => {
   const name = 'SD Gundam G Generation Genesis';
   const product = {id:'11456835', 'product-name':name, 'console-name':'Nintendo Switch', 'cib-price':4480};
