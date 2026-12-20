@@ -5349,16 +5349,75 @@ test('missing references require a typed price and failed sales are visibly flag
   const fallback = invoke('floorResult', cur({ ...item, 'cib-price': 1500 }, { sales: null, salesError: 'Service unavailable' }));
   assert.equal(fallback.b.from, 'pricecharting'); assert.ok(fallback.b.checks.some((s) => s.includes('fallback')));
 });
-test('lowest Amazon offer can win and unusually high minimums are flagged instead of discarded', () => {
-  for (const price of [3500, 6000]) {
-    const r = invoke('floorResult', cur({ ...item, 'cib-price': 9900 }, { amazon: { found: true, lowest: price, offers: [{ price }] } }));
-    assert.equal(r.b.from, 'amazon'); assert.equal(r.r.price, price);
-    assert.ok(r.b.checks.some((s) => s.includes('Amazon')));
+test('Pioneers of Olive Town keeps the $75 Amazon fallback visible and checks the delivered $26.22 sale', () => {
+  const name = 'Story of Seasons: Pioneers of Olive Town';
+  const product = { ...item, id:'1847441', 'product-name':name, 'console-name':'Nintendo Switch',
+    'cib-price':1799, 'gamestop-price':1999, 'release-date':'2021-03-23' };
+  const sale = { id:'407266317577', title:name + ' - Nintendo Switch, New (Open Box) Mint', price:1999, shipping:623,
+    conditionText:'New (Other)', date:invoke('floorSaleAgeWindow').today, state:'sold', sellerCountry:'United States',
+    locationSource:'ebay-located-in', url:'https://www.ebay.com/itm/407266317577' };
+  const scan = cur(product, { sales:{cib:[]}, directEbay:{result:{state:'ready',sales:[sale]}}, ebayChecks:{results:{}},
+    gamestopStock:{state:'in',title:name+' - Nintendo Switch'},
+    amazon:{found:true,title:name+' - Nintendo Switch',asin:'B08PMRRN7K',offers:[{price:7500,sub:'acceptable'}]} });
+  assert.equal(invoke('floorEbayCandidates',scan,1)[0].key, sale.id);
+  scan.ebayChecks.results[sale.id] = invoke('floorEbayResult',invoke('floorSales',scan)[0],product,sale,'cib');
+  const { b, r } = invoke('floorResult',scan);
+  assert.equal(b.sale.verification.state,'sold');
+  assert.equal(b.from,'sale'); assert.equal(b.referenceMin,2622); assert.equal(r.price,2500);
+  assert.ok(b.checks.some(s => /Amazon outlier.*75\.00.*reference only.*26\.22/.test(s)));
+  const previous = run('amazonSet');
+  let html;
+  try { run('amazonSet = true'); html = invoke('floorAmazonHtml',scan,b); }
+  finally { run('amazonSet = ' + previous); }
+  assert.match(html,/\$75\.00/); assert.match(html,/Reference only · above 2× eBay/);
+  assert.doesNotMatch(html,/class="picked"|Sets baseline|Selected Amazon reference|lowest matching offer used|lowest eligible/);
+  const history = invoke('floorHistoryDecision',scan,b,r,invoke('floorSales',scan),false);
+  assert.equal(history.amazon,7500); assert.match(history.amazonStatus,/outlier, reference only/);
+  assert.doesNotMatch(invoke('floorAmazonReferencesHtml',scan,b,true),/· selected/);
+  assert.equal(invoke('floorResult',{...scan,typed:4000}).r.price,4000);
+});
+test('Amazon uses the higher eligible comparison with a strict $2 buffer across game systems and conditions', () => {
+  for (const consoleName of ['Playstation 2','Playstation 4']) for (const condition of ['loose','cib','new']) {
+    const product = {...item, 'console-name':consoleName, 'gamestop-price':2500};
+    const scan = cur(product,{condition,sales:{[condition]:[{title:'Example Game',price:1999}]},
+      amazon:{found:true,offers:[{price:condition === 'new' ? 4198 : 5200}]}});
+    const atLimit = invoke('floorOwnBasis',scan);
+    assert.equal(atLimit.from,'amazon'); assert.equal(atLimit.basis,scan.amazon.offers[0].price);
+    scan.amazon.offers[0].price++;
+    const above = invoke('floorOwnBasis',scan);
+    assert.equal(above.from,condition === 'new' ? 'sale' : 'gamestop');
+    assert.equal(above.referenceMin,condition === 'new' ? 1999 : 2500);
   }
 });
-test('older systems use the same maximum rule without an Amazon midpoint adjustment', () => {
-  const r = invoke('floorResult', cur({ ...item, 'console-name': 'Playstation 2', 'cib-price': 9900 }, { amazon: { found: true, lowest: 6000, offers: [{ price: 6000 }] } }));
-  assert.equal(r.b.from, 'amazon'); assert.equal(r.b.basis, 6000); assert.equal(r.r.price, 6000);
+test('Amazon outliers ignore wrong editions and unavailable stock, preserving fallback without comparisons', () => {
+  const product = {...item,'product-name':'Kingdom Hearts','console-name':'Playstation 2','gamestop-price':2000,'cib-price':3000};
+  const scan = cur(product,{sales:{cib:[{title:'Kingdom Hearts II PS2 complete',price:5000}]},
+    amazon:{found:true,offers:[{price:6000}]}});
+  assert.equal(invoke('floorResult',scan).b.from,'gamestop');
+  scan.gamestopStock = {state:'out',title:'Kingdom Hearts PS2'};
+  assert.equal(invoke('floorResult',scan).b.from,'amazon');
+  scan.sales.cib.push({title:'Kingdom Hearts PS2 complete',price:2000});
+  scan.amazon.renewedFallback = true;
+  const b = invoke('floorResult',scan).b;
+  assert.equal(b.renewedReferenceOnly,false); assert.equal(b.renewedReference,false);
+  assert.equal(b.from,'sale'); assert.equal(b.amazonOutlier,true);
+});
+test('an unchecked sale that keeps an extreme Amazon offer eligible must be checked', () => {
+  const scan = cur(item,{sales:{cib:[4000,2000].map((price,i)=>({price,title:'Example Game complete',
+    url:'https://www.ebay.com/itm/'+(111111111111+i)}))},amazon:{found:true,offers:[{price:7500}]}});
+  assert.equal(invoke('floorResult',scan).b.from,'amazon');
+  const candidate = invoke('floorEbayCandidates',scan,1)[0];
+  assert.equal(candidate.sale.price,4000);
+  scan.ebayChecks = {results:{[candidate.key]:{state:'ended'}}};
+  assert.equal(invoke('floorResult',scan).b.basis,2000);
+  assert.equal(invoke('floorEbayCandidates',scan,1)[0].sale.price,2000);
+});
+test('game premiums still apply to the sale after excluding an Amazon outlier', () => {
+  const product = {...item,'product-name':'Pokemon Shield','console-name':'Nintendo Switch'};
+  const scan = cur(product,{sales:{cib:[{title:'Pokemon Shield complete',price:5000}]},
+    amazon:{found:true,offers:[{price:10201}]}});
+  const result = invoke('floorResult',scan);
+  assert.equal(result.b.from,'sale'); assert.equal(result.premium.pct,10); assert.equal(result.r.price,5500);
 });
 
 test('Kingdom Hearts uses its higher eligible sale over Renewed and retains eBay verification', () => {

@@ -4036,7 +4036,7 @@ function floorToyPrice(basis, { family, group, premium }) {
   return { full: beforeShelfRound, ded: 0, price: floorToyRound(beforeShelfRound, family), beforeShelfRound,
     min, premium, premiumBasis, toy: family, rareMinimum: group === 'rare' };
 }
-// Flag an unusually high lowest Amazon offer for review, without silently dropping a required minimum.
+// Game offers above this multiple of the best eligible sale or GameStop plus $2 are display-only.
 const FLOOR_AMAZON_OUTLIER = 2;
 const FLOOR_PRICE_CUTOFF_BUFFER = 200; // $2 grace above general price-only exclusion thresholds
 // A single isolated high sale needs at least three lower comparables before we exclude it automatically.
@@ -6924,6 +6924,7 @@ function floorEbayDriver(cur, basis = floorUnverifiedBasis(cur)) {
   let standard = basis.from === 'standard';
   let b = standard ? basis.standardReference : basis;
   let target = standard ? b.cur : cur;
+  if (b?.amazonNeedsSaleCheck) return { target, holder: standard ? cur.standardGame : cur, sale: b.sale, risky: true };
   // Even a sale below GameStop can switch a higher Amazon offer to
   // reference-only. Verify the sale that triggers that exception, including
   // on the lower side of a variant comparison, before relying on it.
@@ -10582,10 +10583,11 @@ function floorUnverifiedBasis(cur = floorCur) {
 function floorCompareStandard(own, base, baseCur) {
   const checks = [...own.checks];
   if (base.basis > 0) checks.push(`Standard-game baseline ${money(base.basis)} (${baseCur.product['product-name']}, ${GAME_CONDITIONS[baseCur.condition]}). The variant cannot use a lower baseline; specific premiums and deductions still apply`);
-  for (const note of base.checks.filter(n => /unavailable|incomplete|failed|fallback|out of stock|within \$2 below/i.test(n))) checks.push(`Standard game: ${note}`);
+  for (const note of base.checks.filter(n => /unavailable|incomplete|failed|fallback|out of stock|within \$2 below|Amazon outlier/i.test(n))) checks.push(`Standard game: ${note}`);
   const standardReference = { ...base, cur: baseCur };
   if (base.basis > 0 && (own.basis == null || base.basis > own.basis)) {
-    return { ...base, from: 'standard', referenceMin: base.basis, checks, standardReference, variantBasis: own.basis, ...(own.msrpReview ? { msrpReview: true } : {}) };
+    return { ...base, from: 'standard', referenceMin: base.basis, checks, standardReference, variantBasis: own.basis,
+      amazonOutlier: own.amazonOutlier, ...(own.msrpReview ? { msrpReview: true } : {}) };
   }
   return { ...own, checks, standardReference };
 }
@@ -10593,6 +10595,9 @@ function floorRenewedReferenceOnly(cur) {
   const pc = Number(cur.product?.[PC_FIELDS.market[cur.condition]]);
   const price = cur.amazon?.renewedFallback && !cur.amazon.error ? floorAmazonLowest(cur) : null;
   return pc > 0 && price > pc * 2 + FLOOR_PRICE_CUTOFF_BUFFER;
+}
+function floorAmazonAboveMarket(price, reference) {
+  return reference > 0 && price > reference * FLOOR_AMAZON_OUTLIER + FLOOR_PRICE_CUTOFF_BUFFER;
 }
 function floorOwnBasis(cur = floorCur, projectedSales) {
   cur = floorConditionCur(cur);
@@ -10661,8 +10666,13 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   const amz = cur.amazon?.error || renewedReferenceOnly ? null : floorAmazonLowest(cur);
   if (floorAmazonNewOnlyReference(cur)) checks.push('Amazon has only a New offer for this pre-owned item; reference only. Use eligible sales and PriceCharting fallback with applicable GameStop and specific pricing rules.');
   if (renewedReferenceOnly) checks.push(`Amazon Renewed ${money(floorAmazonLowest(cur))} is above 2× PriceCharting ${GAME_CONDITIONS[cur.condition]} ${money(Number(cur.product[PC_FIELDS.market[cur.condition]]))} plus the $2 buffer; reference only. Eligible sales, GameStop and specific premiums still apply`);
-  const expensiveGameBasis = !floorToyFamily(cur.product) && !floorIsHardware(cur.product) && !!sale && Math.max(sale.price, amz || 0) > FLOOR_EXPENSIVE_GAME + FLOOR_PRICE_CUTOFF_BUFFER;
-  const renewedReference = !!(amz && cur.amazon.renewedFallback && !expensiveGameBasis);
+  const game = !floorToyFamily(cur.product) && !floorIsHardware(cur.product);
+  const expensiveGameBasis = game && !!sale && Math.max(sale.price, amz || 0) > FLOOR_EXPENSIVE_GAME + FLOOR_PRICE_CUTOFF_BUFFER;
+  const reference = Math.max(sale?.price || 0, gs || 0);
+  const aboveMarket = floorAmazonAboveMarket(amz, reference);
+  const amazonOutlier = game && !expensiveGameBasis && aboveMarket;
+  const eligibleAmazon = expensiveGameBasis || amazonOutlier ? null : amz;
+  const renewedReference = !!(eligibleAmazon && cur.amazon.renewedFallback);
   const toyGroup = floorToyGroup(cur);
   // A verified, priced Amazon match switches figures to the usual three-source
   // baseline. Without one, retain their common-average / uncommon-sale rules.
@@ -10692,22 +10702,23 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   // PriceCharting's condition-specific market price is the last fallback, never a competing maximum.
   const pcRaw = Number(cur.product[PC_FIELDS.market[cur.condition]]) || null;
   const pc = pcRaw && pcRaw <= rhythmCap ? pcRaw : null;
-  const reference = Math.max(sale?.price || 0, gs || 0);
   if (expensiveGameBasis) {
     checks.push('High-value game: eligible sold evidence or the lowest verified Amazon offer is above $502 ($500 plus the $2 buffer). Amazon is reference-only; GameStop minimum, specific adjustments and final rounding still apply');
-  } else if (amz && reference > 0 && amz > reference * FLOOR_AMAZON_OUTLIER + FLOOR_PRICE_CUTOFF_BUFFER) {
+  } else if (amazonOutlier) {
+    checks.push(`Amazon outlier ${money(amz)} is reference only. It exceeds ${FLOOR_AMAZON_OUTLIER}× the highest eligible eBay or GameStop price (${money(reference)}) plus $2.`);
+  } else if (aboveMarket) {
     checks.push(`Amazon's lowest offer (${money(amz)}) is more than ${FLOOR_AMAZON_OUTLIER}× eBay/GameStop plus the $2 buffer; verify the match and asking price`);
   } else if (sale && amz && Math.abs(amz - reference) > FLOOR_STEP) {
     checks.push(`Amazon's lowest offer is ${money(amz)}; compare it with the sold evidence before labeling`);
   }
   if (!sale) checks.push('No usable eBay sold evidence for this condition; fallback price — verify before labeling');
   if (renewedReference) checks.push('Renewed reference: compare the lowest verified Amazon Renewed offer with the highest eligible eBay sale and applicable GameStop price; use the highest. Specific premiums, deductions and rounding still apply');
-  const options = [[sale?.price, 'sale'], [expensiveGameBasis ? null : amz, 'amazon'], [gs, 'gamestop']].filter(([v]) => v > 0);
+  const options = [[sale?.price, 'sale'], [eligibleAmazon, 'amazon'], [gs, 'gamestop']].filter(([v]) => v > 0);
   // For ordinary low-price games, a nearby matching Amazon offer is the more
   // useful shelf reference. Keep the sale as evidence, not as a floor that
   // would immediately undo this preference during rounding.
-  if (sale && sale.price <= 8000 && amz > 0 && amz < sale.price && sale.price - amz <= 200
-    && !(gs > amz) && !expensiveGameBasis && !specificRule && cur.pick == null && !cur.manualMissing
+  if (sale && sale.price <= 8000 && eligibleAmazon > 0 && amz < sale.price && sale.price - amz <= 200
+    && !(gs > amz) && !specificRule && cur.pick == null && !cur.manualMissing
     && !floorIsHardware(cur.product) && !floorToyFamily(cur.product)
     && autoShitboxReason({ name: cur.product['product-name'], genre: cur.product.genre }) !== 'sports game') {
     checks.push(`Matching Amazon offer ${money(amz)} is within $2 below the highest eligible sale ${money(sale.price)}; using Amazon for this game through $80`);
@@ -10718,7 +10729,17 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (!options.length && pc > 0) options.push([pc, 'pricecharting']);
   if (options.length) {
     const [basis, from] = options.reduce((a, b) => (b[0] > a[0] ? b : a));
-    return { basis, from, sale, checks, waiting, referenceMin, renewedReference, renewedReferenceOnly, expensiveGameBasis };
+    // A high unchecked sale can keep Amazon eligible. If it fails, the
+    // strongest confirmed comparison (or a remaining low sale) may exclude Amazon.
+    let amazonNeedsSaleCheck = false;
+    if (game && from === 'amazon' && sale && !['sold', 'multi-sold'].includes(sale.verification?.state)) {
+      const peers = sales.filter(s => !s.odd && !s.outlier);
+      const confirmed = peers.find(s => ['sold', 'multi-sold'].includes(s.verification?.state));
+      const stable = Math.max(gs || 0, confirmed?.price || 0);
+      amazonNeedsSaleCheck = floorAmazonAboveMarket(amz, stable || peers.at(-1)?.price);
+    }
+    return { basis, from, sale, checks, waiting, referenceMin, renewedReference, renewedReferenceOnly,
+      expensiveGameBasis, amazonOutlier, amazonNeedsSaleCheck };
   }
   if (waiting) return { basis: null, sale, checks, waiting };
   return { basis: null, sale, checks, need: 'No usable sold evidence or fallback price. Check the links and type a price.' };
@@ -11456,7 +11477,8 @@ function floorHistoryDecision(cur, b, r, sales, incomplete) {
     stock:cur.gamestopStock?.state, msrp:b.msrp,
     amazon:quick ? null : floorAmazonLowest(amzCur), used:reference('used'), new:reference('new'), renewed:reference('renewed'),
     amazonStatus:quick ? 'Skipped' : !a ? 'Not checked' : a.error || a.incomplete || floorAmazonIdentityUnavailable(a)
-      ? 'Incomplete' : a.loading ? 'Pending' : !a.found ? 'No verified match' : (amzCur === origin ? '' : 'Standard · ') + (r.cibFloor ? 'CIB · ' : '') + kind,
+      ? 'Incomplete' : a.loading ? 'Pending' : !a.found ? 'No verified match' : (amzCur === origin ? '' : 'Standard · ') + (r.cibFloor ? 'CIB · ' : '') + kind
+        + ((amzCur === origin ? basis : basis.standardReference).amazonOutlier ? ' · outlier, reference only' : ''),
     helper:floorHelperSummary, ai:floorScanAiLimit(cur) || (basis.aiUnavailable || aiState?.failed ? 'Unavailable' : basis.aiReviewed || aiState?.checked?.size ? 'Titles checked'
       : !floorAiSet ? 'Off' : aiState?.pending ? 'Pending when priced' : 'No title decision'),
     research:(r.cibFloor ? 'CIB minimum · ' : '') + (quick ? 'Quick pricing' : [direct?.result?.state || 'No direct search', target?.serviceError && 'Item check unavailable',
@@ -11652,6 +11674,7 @@ function renderFloorPricer() {
           ${b.ebayReview ? `<span class="badge warn">Price needs review · ${b.photoWarning ? esc(b.photoWarning) : b.multiSoldReview ? 'eBay multi-quantity price' : b.searchReview ? esc(floorSearchReviewWarnings(cur).map(w => w.label).join(' · ')) : 'eBay sale unverified'}</span>` : ''}
           ${b.renewedReference ? '<span class="badge info">Renewed reference</span>' : ''}
           ${b.renewedReferenceOnly ? '<span class="badge info">Renewed above 2× PriceCharting + $2 · reference only</span>' : ''}
+          ${b.amazonOutlier ? '<span class="badge info">Amazon outlier · reference only</span>' : ''}
           ${b.expensiveGameBasis ? '<span class="badge info">$500+ game · Amazon reference only</span>' : ''}
           ${excluded ? `<span class="badge info">${excluded} eBay mismatch${excluded === 1 ? '' : 'es'}</span>` : ''}
           ${amazonExcluded ? `<span class="badge info">${amazonExcluded} Amazon mismatch${amazonExcluded === 1 ? '' : 'es'}</span>` : ''}
@@ -11710,7 +11733,8 @@ function renderFloorPricer() {
             <li>Loose Switch / Switch 2 games when matching GameStop pre-owned stock is confirmed: GameStop for Nintendo-published games, or $5 less for other publishers, then normal shelf rounding. No extra premiums or deductions. Unknown publisher needs review. Out-of-stock, unknown stock or missing GameStop prices use normal pricing.</li>
             <li>Otherwise, Nintendo-published pre-owned Switch / Switch 2 games released within 3 years: MSRP minus $5, then normal shelf rounding, with no further premiums or deductions. Missing or conflicting release, publisher or MSRP details use normal automatic pricing, flagged for owner review later.</li>
             <li>Ordinary games with a PriceCharting average below ${money(FLOOR_QUICK_CUTOFF)} use the highest matching sale after local identity, condition and outlier checks, without sale verification. All rows remain visible with exclusion reasons. The average is a fallback when no eligible price is available. Research this item runs full checks. Missing values, ${money(FLOOR_QUICK_CUTOFF)} and above, hardware, toys-to-life, edition baselines and specific pricing rules retain full research.</li>
-            <li>Researched baseline for other games: highest eligible eBay sale, lowest Amazon offer, or GameStop.</li>
+            <li>Researched games use the highest of the eligible eBay sale, lowest eligible Amazon offer and GameStop price.</li>
+            <li>Amazon is reference only when it exceeds twice the higher eligible eBay or GameStop price plus $2. One eligible comparison is enough. With neither, this limit does not apply.</li>
             <li>Games with a valid sale and either sold or lowest Amazon above $502 ($500 + $2 buffer): use sold evidence and the GameStop minimum; Amazon is reference-only.</li>
             <li>Amazon: use the lowest eligible offer for the selected condition, including shipping.</li>
             <li>General price exclusions allow a $2 buffer, including Renewed above 2× PriceCharting and sales above 3× PriceCharting. Specific premiums stay intact.</li>
@@ -11745,9 +11769,10 @@ function floorAmazonReferencesHtml(cur, b, compact = false, standardFallback = f
     const label = { used: 'Used', new: 'New', renewed: 'Renewed' }[kind] + (grade ? ` · ${grade}` : '');
     const price = ref && !a?.error ? floorAmazonLowest(referenceCur, true) : null;
     const renewedReferenceOnly = kind === 'renewed' && floorRenewedReferenceOnly(referenceCur);
-    const selected = price > 0 && floorAmazonLowest(cur) > 0 && kind === selectedKind && !a?.incomplete && !a?.error && !b.waiting && !renewedReferenceOnly;
+    const outlier = kind === selectedKind && b.amazonOutlier;
+    const selected = price > 0 && floorAmazonLowest(cur) > 0 && kind === selectedKind && !a?.incomplete && !a?.error && !b.waiting && !renewedReferenceOnly && !outlier;
     const failure = a?.error || a?.referenceErrors?.[kind];
-    const status = a?.loading ? 'Checking…' : failure ? `Unavailable: ${failure}`
+    const status = outlier ? 'Reference only · above 2× eBay/GameStop + $2' : a?.loading ? 'Checking…' : failure ? `Unavailable: ${failure}`
       : a?.incomplete ? `Search incomplete${a.searchError ? ': ' + a.searchError : ''}` : price > 0 ? selected ? b.from === 'amazon' ? 'Sets baseline' : 'Selected Amazon reference' : 'Reference only'
       : !a ? 'Not checked' : a.identityUnavailable ? 'Identity check unavailable'
       : !a.found && a.catalogCount === 0 ? 'No catalog results'
@@ -11796,8 +11821,8 @@ function floorAmazonHtml(cur, b) {
     : `No matching ${amazonCond(cur.condition) === 'new' ? 'new' : 'used'} offers returned by Amazon${a.renewedFallback ? ', including Renewed' : ''}.`}</p>`;
   const more = a.count > offers.length ? `<p class="muted small-print">Showing Amazon's ${offers.length} lowest of ${a.count} offers.</p>` : '';
   return `${head}<table class="floor-sales"><tbody>${offers.map((o, i) => `<tr class="${i === usedAt ? 'picked' : !eligible.includes(o) ? 'muted' : ''}">
-      <td class="num">${money(o.price)}</td><td>${esc(AMZ_SUB[floorAmazonSub(o)] || AMZ_SUB[o.sub] || o.sub || 'Unknown grade')}${o.fba ? ' <span class="badge info">Prime</span>' : ''}</td><td class="muted nowrap">${!eligible.includes(o) ? 'Not used for this condition' : i === lowestAt ? a.incomplete ? 'lowest found so far' : 'lowest eligible' : ''}</td></tr>`).join('')}</tbody></table>
-    <p class="muted small-print">Shipping included · ${a.incomplete ? 'partial search; offers not used for automatic pricing' : floorAmazonNewOnlyReference(cur) ? 'New only; reference only for pre-owned inventory' : 'lowest matching offer used'}.${amazonSandbox ? ' Sandbox keys: sample data, not real prices.' : ''}</p>${more}`;
+      <td class="num">${money(o.price)}</td><td>${esc(AMZ_SUB[floorAmazonSub(o)] || AMZ_SUB[o.sub] || o.sub || 'Unknown grade')}${o.fba ? ' <span class="badge info">Prime</span>' : ''}</td><td class="muted nowrap">${!eligible.includes(o) ? 'Not used for this condition' : b.amazonOutlier ? 'Reference only' : i === lowestAt ? a.incomplete ? 'lowest found so far' : 'lowest eligible' : ''}</td></tr>`).join('')}</tbody></table>
+    <p class="muted small-print">Shipping included · ${a.incomplete ? 'partial search; offers not used for automatic pricing' : floorAmazonNewOnlyReference(cur) ? 'New only; reference only for pre-owned inventory' : b.amazonOutlier ? 'Amazon outlier · reference only' : 'lowest matching offer used'}.${amazonSandbox ? ' Sandbox keys: sample data, not real prices.' : ''}</p>${more}`;
 }
 
 function floorMath(b, r) {
