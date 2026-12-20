@@ -3233,6 +3233,64 @@ test('seller descriptions and PS4 upgrade wording do not create another title or
   assert.equal(invoke('floorListingMismatch','Example Game PS4 Videogame Gently Used',item),null,'General matching, no Wanted-specific rule');
 });
 
+test('Catalog initials and shortened words preserve actual sale titles across games and systems', () => {
+  for (const [name,system,title] of [
+    ['Grand Theft Auto IV','Xbox 360','GTA IV Xbox 360 CIB'],
+    ['Grand Theft Auto IV','Xbox 360','G.T.A. IV Xbox 360'],
+    ['Final Fantasy VII','Playstation','FF7 PS1 CIB'],
+    ['Final Fantasy VII','Playstation','FFVII PS1'],
+    ["Tony Hawk's Pro Skater 2",'Playstation','THPS2 PS1'],
+    ['Metal Gear Solid 3 Snake Eater','Playstation 2','MGS3 Snake Eater PS2'],
+    ['Resident Evil 4','Gamecube','RE4 Gamecube'],
+    ['Sonic Adventure 2','Dreamcast','Sonic Adv. 2 Dreamcast'],
+    ['The Legend of Zelda Breath of the Wild','Nintendo Switch','Zelda BOTW Switch'],
+    ['The Legend of Zelda Tears of the Kingdom','Nintendo Switch','Zelda TOTK Switch'],
+    ['Castlevania Symphony of the Night','Playstation','Castlevania SOTN PS1'],
+    ['Call of Duty Black Ops II','Xbox 360','COD Black Ops 2 Xbox 360'],
+    ['Need for Speed Most Wanted','Playstation 2','NFS Most Wanted PS2'],
+    ['God of War Ragnarok','Playstation 5','GOW Ragnarok PS5'],
+    ['Emerald City Adventures Midnight Harbor','Playstation 4','ECA Midnight Harbor PS4']
+  ]) {
+    const product={...item,'product-name':name,'console-name':system};
+    const sales={cib:[{title,price:2500}]};
+    const scan=cur(product,{sales,quickSales:{sales}});
+    for (const compare of ['floorSales','floorQuickSales']) {
+      const row=invoke(compare,scan)[0];
+      assert.equal(row.title,title);
+      assert.ok(!row.odd,title+' '+compare+' '+(row.mismatch||row.exclusion));
+    }
+    assert.equal(invoke('floorAmazonCandidateMismatch',{title},product,'cib',true),null,title);
+  }
+});
+test('Initials cannot override release, platform, condition, catalog or transaction evidence', () => {
+  const p={...item,'product-name':'Final Fantasy VII','console-name':'Playstation'};
+  for (const title of ['FFVIII PS1','FF7 PS4','FF7 PS1 PS4','FF VII PS1 Greatest Hits','FF7 PS1 PAL',
+    'FF7 Japanese Import PS1','FF7 PS1 + FFVIII PS1','FF7 PS1 Disc 1 only','FF7 PS1 for parts','FF7 PS1 case only']) {
+    assert.ok(invoke('floorSales',cur(p,{sales:{cib:[{title,price:4000}]}}),true)[0].odd,title);
+  }
+  assert.equal(invoke('floorListingMismatch','FF7 PS1',p),null);
+  assert.ok(invoke('floorListingMismatch','FF7',p),'a number alone does not establish platform');
+  assert.match(invoke('floorListingMismatch','NFS Most Wanted Black Edition PS2',
+    {'product-name':'Need for Speed Most Wanted','console-name':'Playstation 2',otherCatalogTitles:['need speed most wanted black edition']},'',true),/listed separately/);
+  const sale={id:'111222333444',title:'FFVII PS1 CIB',price:3000,url:'https://www.ebay.com/itm/111222333444'};
+  for (const state of ['ended','offer','sold'])
+    assert.equal(invoke('floorEbayResult',sale,p,{...sale,state},'cib').state,state);
+  assert.equal(invoke('floorEbayResult',sale,p,{...sale,title:'FFVIII PS1 CIB',state:'sold'},'cib').state,'mismatch');
+  assert.ok(invoke('floorListingMismatch','GTA V Xbox 360',{'product-name':'Grand Theft Auto IV','console-name':'Xbox 360'},'',true));
+  assert.ok(invoke('floorListingMismatch','Sonic Adv 3 Dreamcast',{'product-name':'Sonic Adventure 2','console-name':'Dreamcast'},'',true));
+});
+test('Ambiguous initials stay reviewable without establishing a sale', () => {
+  for (const [name,system,title] of [['God of War III','Playstation 3','GOW3 PS3'],
+    ['Mortal Kombat X','Xbox One','MKX Xbox One'],['The Legend of Zelda Breath of the Wild','Nintendo Switch','BOTW Switch']]) {
+    const product={'product-name':name,'console-name':system};
+    const mismatch=invoke('floorListingMismatch',title,product);
+    assert.match(mismatch,/needs confirmation/,title);
+    assert.equal(invoke('floorSaleGroup',{mismatch}),'abbreviation');
+    assert.equal(invoke('floorUnrelatedSuggestion',title,product,mismatch),false);
+    assert.equal(invoke('floorListingMismatch',title,product,'',true),null,title);
+    assert.ok(invoke('floorListingMismatch',title+' PAL',product,'',true));
+  }
+});
 test('Game credits and feature copy preserve the named release across systems', () => {
   for (const [name,system,title] of [
     ['Cave Story+','Nintendo Switch','Cave Story+ Nintendo Switch (Nicalis)'],

@@ -9025,6 +9025,88 @@ function floorOtherCatalogTitle(title, product) {
   }
   return false;
 }
+// A number alone is weak evidence for arbitrary initials (GOW, AC, MK).
+// Only these established series can use a number as their sole anchor.
+const FLOOR_NUMBERED_SERIES = new Set(['grand theft auto','final fantasy','metal gear solid',
+  'resident evil','need for speed','tony hawk pro skater','tony hawks pro skater','super mario bros','call of duty',
+  'dragon quest','street fighter','devil may cry','kingdom hearts','the last of us']);
+const FLOOR_SHORT_WORDS = { gen:'generation', adv:'adventure', advs:'adventures', bros:'brothers',
+  vol:'volume', ep:'episode', btl:'battle', anniv:'anniversary', coll:'collection', rev:'revolution' };
+const FLOOR_ABBREVIATION_REVIEW = 'Abbreviated game title needs confirmation';
+// Expand only words actually in the catalog name. An abbreviation needs
+// another distinctive title word, or a known series + installment + system.
+// Standalone initials can reach title/photo review but never prove identity.
+function floorGameAbbreviation(title, product) {
+  if (typeof title !== 'string' || !product || floorIsHardware(product) || floorToyFamily(product)) return null;
+  const name = floorVariantName(product);
+  if (!name || /[+&/|]/.test(name)) return null;
+  const catalog = norm(name.replace(/['’]s\b/gi,'').replace(/['’]/g,''));
+  const words = catalog.split(' ');
+  if (words.length < 2 || words.length > 24) return null;
+  const raw = norm(title.replace(/['’]s\b/gi,'').replace(/['’]/g,''));
+  if ((' '+raw+' ').includes(' '+catalog+' ')) return null;
+  const listed = new Set(raw.split(' '));
+  const coreWords = floorTitleWords(name);
+  const core = coreWords.join(' ');
+  const distinctive = w => /^[a-z]{3,}$/.test(w) && !FLOOR_TITLE_DETAILS.test(w)
+    && !/^(?:the|and|pro|vol|rpg|goty|art|set|for|all|two|one|[ivx]+)$/.test(w)
+    && !/^(?:part|episode|chapter|volume|collection|series|deluxe|ultimate|special|remastered|remake|edition|anniversary)$/.test(w);
+  const tryExpansion = (token, phrase, number, rest, initials) => {
+    const before = title.slice(0,token.index), after = title.slice(token.index + token[0].length);
+    const anchor = rest.some(w => distinctive(w) && listed.has(w));
+    if (!anchor && !initials) return null;
+    let expanded = before + phrase + (number ? ' '+number : '') + after;
+    // "Zelda BOTW" can omit the franchise prefix. A bare BOTW still
+    // needs independent review, as do other initials with no anchor.
+    if (catalog.replace(/^the /,'') === 'legend of zelda '+phrase && !listed.has('legend'))
+      expanded = before.replace(/\bzelda\s*[:\-]?\s*$/i,'') + ' Legend of Zelda ' + phrase + (number ? ' '+number : '') + after;
+    const installment = /^\s*[.:\-]?\s*(\d{1,2}|[ivx]{1,5})\b/i.exec((number || '') + after);
+    const numbered = initials && installment && FLOOR_NUMBERED_SERIES.has(phrase);
+    const complete = (' '+floorTitleWords(expanded).join(' ')+' ').includes(' '+core+' ');
+    if (!complete) {
+      // A positive title review must never turn GTA V into GTA IV.
+      const prefix = floorTitleWords(phrase);
+      const wanted = core.startsWith(prefix.join(' ')+' ') ? prefix : floorTitleWords(before+' '+phrase);
+      const expected = coreWords[wanted.length];
+      if (installment && /^\d+$/.test(expected) && core.startsWith(wanted.join(' ')+' ')
+        && expected !== floorTitleWords(installment[1])[0]) return { expanded, conflict:'Different numbered release' };
+      return null;
+    }
+    // A catalog word such as "Genesis" may also be a platform. Only
+    // compare console evidence outside the expanded game name.
+    const systems = (' '+norm(expanded)+' ').replace(' '+catalog+' ',' ');
+    if (FLOOR_PLATFORMS.filter(re => re.test(systems)).length > 1)
+      return { expanded, conflict:'Multiple platforms on abbreviated listing' };
+    if (initials && !anchor && !floorAmazonPlatformConfirmed({title},product)) return null;
+    return { expanded, review: !anchor && !numbered };
+  };
+  for (const token of title.matchAll(/\b([a-z]{2,8}|(?:[a-z]\.){1,7}[a-z])(\d{1,2})?\b/gi)) {
+    const key = token[1].toLowerCase().replace(/\./g,'');
+    if (words.includes(key)) continue;
+    const full = FLOOR_SHORT_WORDS[key];
+    if (full && words.includes(full)) {
+      const match = tryExpansion(token,full,token[2],words.filter(w=>w!==full),false);
+      if (match) return match;
+    }
+    if (FLOOR_TITLE_DETAILS.test(key) || /^(?:dlc|lot|goty|nfr|usa|box|vga|graded|rom|rpg|hd|euc|ntsc|jpn|nsw|xl)$/.test(key)) continue;
+    for (let start=0; start<words.length-1; start++) {
+      if (words[start][0] !== key[0]) continue;
+      let initial = '';
+      for (let end=start; end<words.length && end<start+8; end++) {
+        if (!/^[a-z]+$/.test(words[end])) break;
+        initial += words[end][0];
+        if (!key.startsWith(initial)) break;
+        const roman = key.slice(initial.length);
+        if (initial.length<2 || (roman && (token[2] || !/^[ivx]+$/.test(roman)))) continue;
+        const phrase = words.slice(start,end+1).join(' ');
+        if (initial.length===2 && !FLOOR_NUMBERED_SERIES.has(phrase) && !/^(?:mortal kombat|black ops|modern warfare)$/.test(phrase)) continue;
+        const match = tryExpansion(token,phrase,roman || token[2],words.slice(0,start).concat(words.slice(end+1)),true);
+        if (match) return match;
+      }
+    }
+  }
+  return null;
+}
 function floorListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
   title = floorCatalogPossessives(title, product);
   // Catalog evidence can arrive after an earlier, cached title check.
@@ -9032,12 +9114,20 @@ function floorListingMismatch(title, product, sourceConsole = '', reviewedIdenti
     floorIsHardware(product || {}), sourceConsole, reviewedIdentity, product?.otherCatalogTitles,
     product?.discContents && [product.id, product.discContents]]);
   if (floorListingMatchCache.has(key)) return floorListingMatchCache.get(key);
-  const alias = reviewedIdentity && floorNumberedSubtitle(title, product);
+  const short = floorGameAbbreviation(title, product);
+  const original = title;
+  if (short) title = short.expanded;
+  const alias = !short && reviewedIdentity && floorNumberedSubtitle(title, product);
   // Preview and confirmed aliases excuse only the inserted numeral. Run the
   // ordinary matcher again so the rest of the title must independently pass.
-  const result = floorOtherCatalogTitle(title, product) ? 'Different game listed separately in the catalog'
-    : alias ? floorComputeListingMismatch(title.slice(0, alias.start) + title.slice(alias.end), product, sourceConsole, false)
-    : floorComputeListingMismatch(title, product, sourceConsole, reviewedIdentity);
+  let result = short?.conflict;
+  if (!result && (floorOtherCatalogTitle(title, product) || (short && floorOtherCatalogTitle(original, product))))
+    result = 'Different game listed separately in the catalog';
+  if (!result) {
+    if (alias) title = title.slice(0, alias.start) + title.slice(alias.end);
+    result = floorComputeListingMismatch(title, product, sourceConsole, reviewedIdentity && !short && !alias);
+    if (!result && short?.review && !reviewedIdentity) result = FLOOR_ABBREVIATION_REVIEW;
+  }
   floorListingMatchCache.set(key, result);
   if (floorListingMatchCache.size > 2000) floorListingMatchCache.delete(floorListingMatchCache.keys().next().value);
   return result;
@@ -9047,12 +9137,13 @@ function floorListingMismatch(title, product, sourceConsole = '', reviewedIdenti
 // actual mismatch for review, and keep partial matches in their normal group.
 function floorUnrelatedSuggestion(title, product, mismatch) {
   if (!mismatch) return false;
+  if (mismatch === FLOOR_ABBREVIATION_REVIEW) return false;
   if (mismatch === 'Listing does not confirm the selected game or product') return true;
   if (!title || floorIsHardware(product) || floorToyFamily(product)) return false;
   const words = floorTitleWords(floorVariantName(product)).filter(w => /[a-z]/.test(w) && !FLOOR_TITLE_DETAILS.test(w));
   if (!words.length) return false;
   const listed = floorTitleWords(floorKnownGameTitle(title, product));
-  return !words.some(w => listed.includes(w));
+  return !words.some(w => listed.includes(w)) && !floorGameAbbreviation(title, product);
 }
 
 // Only recognize whole feature phrases after the catalog title. A loose
@@ -10799,6 +10890,7 @@ function floorAiMismatch(cur, row, quick, amazon = false) {
   return cur.aiReviews[floorAiScope(cur, quick)]?.excluded?.[floorAiListingKey(row, amazon)] || null;
 }
 const FLOOR_AI_AMBIGUOUS = new Set([
+  FLOOR_ABBREVIATION_REVIEW,
   'Listing does not confirm the selected game or product', 'Different game or unconfirmed title words',
   'Different game or unconfirmed title prefix', 'Different game, sequel, or unconfirmed title extension',
   'Different named edition', 'Listing does not confirm the selected edition',
@@ -10964,7 +11056,8 @@ function runFloorAi(cur, owner = cur) {
     const ranked = candidates.map(sale => {
       const numbered = floorNumberedSubtitle(sale.title, cur.product)?.phrase;
       const listed = floorTitleWords(sale.title);
-      return { sale, numbered, rank: numbered ? 2 : Number(words.some(w => listed.includes(w))) };
+      const abbreviated = contenders.get(floorAiListingKey(sale)) === FLOOR_ABBREVIATION_REVIEW;
+      return { sale, numbered, rank: numbered || abbreviated ? 2 : Number(words.some(w => listed.includes(w))) };
     }).sort((a, b) => b.rank - a.rank || b.sale.price - a.sale.price);
     for (const { sale, numbered } of ranked.slice(0, 12)) {
       const key = floorAiListingKey(sale);
@@ -11199,7 +11292,7 @@ function floorStandardHtml(b) {
     </details>`;
 }
 
-const FLOOR_SALE_GROUPS = { game: 'Different game / sequel', variant: 'Edition / figure variant',
+const FLOOR_SALE_GROUPS = { abbreviation: 'Abbreviated titles needing review', game: 'Different game / sequel', variant: 'Edition / figure variant',
   foreign: 'Region / language mismatch', platform: 'Different platform', bundle: 'Bundles / extra items',
   condition: 'Condition / packaging', verification: 'Sale not verified / price unavailable',
   age: 'Older than six months', location: 'Seller outside North America', outlier: 'Possible price outliers', other: 'Other excluded listings' };
@@ -11210,6 +11303,7 @@ function floorSaleGroup(s) {
   if (s.historicalInfo && !s.historicalInfo.retained) return 'verification';
   if (s.exclusion === 'Seller outside North America' || s.verification?.state === 'location') return 'location';
   const reason = s.mismatch || '';
+  if (reason === FLOOR_ABBREVIATION_REVIEW) return 'abbreviation';
   if (/language|region|import/i.test(reason)) return 'foreign';
   if (/platform/i.test(reason)) return 'platform';
   if (/bundle|multiple-game|extra item/i.test(reason)) return 'bundle';
