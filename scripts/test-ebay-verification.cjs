@@ -941,12 +941,86 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   assert.equal(result(early).b.basis, 2900); assert.equal(result(early).b.ebayReview, undefined, 'Unreadable lower backup cannot cast doubt on a verified higher price');
   const loading = old([3000, 2900, 2800]);
   loading.salesLoading = true; loading.gamestopStock = { state: 'loading' }; loading.product = { ...product, 'gamestop-price': 4000 };
-  assert.equal((await targeted(loading, ['ended'])).length, 1, 'First sale starts while stock and sibling sales are loading');
+  assert.equal((await targeted(loading, ['ended'])).length, 0, 'Defer originals below the pending GameStop price');
   assert.equal(result(loading).b.waiting, true, 'Provisional planning never publishes a final price');
   assert.equal((await targeted(loading, ['sold'])).length, 0, 'No pair until sources finish');
   loading.salesLoading = false; loading.gamestopStock = { state: 'out', title: 'Example Game PS4' };
-  assert.equal((await targeted(loading, ['sold'])).length, 2, 'Completion resumes with a pair, not the first sale again');
+  assert.equal((await targeted(loading, ['ended','sold','ended'])).length, 3, 'Out of stock releases the deferred leader and then the pair');
   assert.equal(result(loading).b.basis, 2900);
+  for (const source of ['gamestop','amazon']) {
+    const scan = old([2500,2400]);
+    if (source === 'gamestop') scan.product = {...product,'gamestop-price':3500};
+    else scan.amazon = {found:true,title:'Example Game PS4',offers:[{price:3500,sub:'very_good'}]};
+    assert.equal((await targeted(scan, ['sold'])).length,0,source);
+    assert.equal(result(scan).b.from,source);
+    scan.sales.cib.unshift({...sale(4200,'999999999998'),date:scan.sales.cib[0].date});
+    assert.equal((await targeted(scan, ['ended'])).length,1,'Stop after rejecting the only sale above '+source);
+    assert.equal(result(scan).b.basis,3500);
+  }
+  {
+    const titles = [];
+    ctx.recordReview = async (route,{body}) => { titles.push([route,body]); return {excluded:[]}; };
+    vm.runInContext('floorAiSet=true; api=recordReview',ctx);
+    try {
+      for (const source of ['gamestop','amazon']) {
+        const scan = old([2500,2400]);
+        scan.quickPricingEnabled = true;
+        scan.product = {...product,'gamestop-price':source === 'gamestop' ? 3500 : 0};
+        scan.amazon = {found:true,amazonIdentity:{decision:'match'},title:'Example Game PS4',
+          offers:[{price:source === 'amazon' ? 3500 : 2800,sub:'very_good'}]};
+        scan.sales.cib.push(sale(3100,'999999999997','Example Game PS4 CIB Special Bonus'));
+        await invoke('runFloorAi',scan);
+        assert.equal(titles.length,0,'No paid review below '+source);
+        scan.sales.cib.push(sale(4500,'999999999996','Example Game PS4 complete'));
+        await invoke('runFloorAi',scan);
+        assert.equal(titles.length,1);
+        assert.deepEqual(Array.from(titles.pop()[1].listings,l=>l.title),['Example Game PS4 complete']);
+      }
+      const variant = cur({...product,'product-name':'Example Game [Deluxe Edition]'},[
+        sale(2500,'999999999995','Example Game Deluxe Edition PS4 CIB')]);
+      variant.quickPricingEnabled=true;
+      variant.standardGame=cur({...product,'gamestop-price':3500},[]);
+      assert.equal(result(variant).b.from,'standard');
+      await invoke('runFloorAi',variant);
+      assert.equal(titles.length,0,'Standard edition already sets a higher minimum');
+      const unconfirmed = old([2500]);
+      unconfirmed.quickPricingEnabled=true;
+      unconfirmed.amazon={found:true,amazonIdentity:{decision:'unavailable'},title:'Example Game PS4',
+        offers:[{price:3500,sub:'very_good'}]};
+      await invoke('runFloorAi',unconfirmed);
+      assert.deepEqual(Array.from(titles.pop()[1].listings,l=>l.source),['Sale'],'Unconfirmed Amazon cannot stop research');
+      const lateFloor = old([2500,2300]);
+      lateFloor.quickPricingEnabled = true;
+      let reads = 0;
+      await invoke('runFloorTargetedEbay',lateFloor,()=>{},()=>false,{targetedAvailable:async()=>true,checkTargeted:async()=>{
+        reads++;
+        lateFloor.product={...product,'gamestop-price':3500};
+        return {...verified('111111111111',2500),photos:['example']};
+      }});
+      assert.equal(reads,1); assert.equal(titles.length,0,'Late price stops description and photo requests');
+      assert.equal(result(lateFloor).b.basis,3500);
+      assert.equal(lateFloor.ebayChecks.results['111111111111'],undefined,'No false verification');
+    } finally { vm.runInContext('api=originalApi; floorAiSet=false',ctx); }
+  }
+  {
+    const scan = cur({...product,id:'123','gamestop-price':3500},[]);
+    const pages = [];
+    const helper = {search:async (query,page)=>{
+      pages.push(page);
+      const id=String(111111111110+page);
+      return {state:'ready',sorted:true,page,more:page===1,sales:[{...sale(2600-page*100,id,
+        page===1?'Example Game 2 PS4 CIB':'Example Game PS4 CIB'),id,shipping:0,state:'sold',
+        date:invoke('floorSaleAgeWindow').today,conditionText:'Pre-Owned',sellerCountry:'United States',locationSource:'ebay-located-in'}]};
+    }};
+    const search = () => invoke('runFloorEbaySearch',scan,()=>{},()=>false,helper,null,null);
+    await search(); await search();
+    assert.deepEqual(pages,[1],'Do not fetch cheaper ranked pages or repeat on redraw');
+    assert.equal(scan.directEbay.result.stoppedBelow,3500);
+    scan.gamestopStock={state:'out',title:'Example Game PS4'};
+    await search();
+    assert.deepEqual(pages,[1,2],'Continue when the minimum no longer applies');
+    assert.equal(result(scan).b.basis,2400);
+  }
   // Late related-page evidence can introduce a higher driver even after an early sold result.
   const late = old([3000]); late.salesLoading = true;
   await targeted(late, ['sold']);
