@@ -5349,6 +5349,53 @@ test('missing references require a typed price and failed sales are visibly flag
   const fallback = invoke('floorResult', cur({ ...item, 'cib-price': 1500 }, { sales: null, salesError: 'Service unavailable' }));
   assert.equal(fallback.b.from, 'pricecharting'); assert.ok(fallback.b.checks.some((s) => s.includes('fallback')));
 });
+test('Japanese game labels confirm the release without becoming extra title words', () => {
+  for (const [name,system,platform] of [['Splatoon 2','Nintendo Switch','Nintendo Switch'],['Kingdom Hearts','Playstation 2','PS2'],
+    ['Chrono Trigger','Nintendo DS','NDS']]) {
+    const product = {...item,'product-name':name,'console-name':'JP '+system};
+    const domestic = {...product,'console-name':system};
+    for (const label of ['Japanese Ver.','Japanese Version','Japanese Edition','Japanese Release','JPN','JP Ver.','JP Edition','NTSC-J','CERO A']) {
+      for (const title of [label+' '+name+' '+platform, name+' '+platform+' '+label]) {
+        assert.equal(invoke('floorSaleListingMismatch',{title,directEbay:true},product),null,title);
+        assert.ok(invoke('floorListingMismatch',title,domestic),title);
+      }
+    }
+    for (const label of ['Japanese audio','JP subtitles','Ships from Japan','Made in Japan','not Japanese Version',
+      'Japan USA','JP Ver. PAL','JP Deluxe Edition','Japanese Ver. 2','Japanese Edition + extra game']) {
+      const title = name+' '+platform+' '+label;
+      assert.ok(invoke('floorSaleListingMismatch',{title,directEbay:true},product),title);
+    }
+  }
+});
+test('Taiko JP Switch recognizes Drum n Fun while preserving the region, sale proof and other releases', () => {
+  const name = 'Taiko no Tatsujin', product = {...item,'product-name':name,'console-name':'JP Nintendo Switch',
+    'release-date':'2018-07-19','cib-price':3319};
+  const title = "Taiko no Tatsujin Drum 'N Fun for Nintendo Switch Video Game japan used";
+  for (const text of [title,"Taiko no Tatsujin Drum 'n' Fun! English Japan Nintendo Switch USED",
+    'Taiko no Tatsujin: Drum’n’Fun! Nintendo Switch Japanese Version','Taiko no Tatsujin Switch Ver. Japan',
+    'Taiko no Tatsujin Drum n Fun Switch JPN','Nintendo Switch Taiko no Tatsujin Japan w/English option']) {
+    assert.equal(invoke('floorSaleListingMismatch',{title:text,directEbay:true},product),null,text);
+  }
+  const unmarked = name+" Drum 'n' Fun! Nintendo Switch";
+  assert.ok(invoke('floorListingMismatch',unmarked,product));
+  assert.equal(invoke('floorListingMismatch',unmarked,product,product['console-name']),null);
+  for (const text of [name+' Nintendo Switch Japan Rhythm Festival',name+' Japanese Version Dokodon RPG Pack Nintendo Switch',
+    name+' Nintendo Switch JP Rhythmic Adventure Pack',name+' Drum n Fun Switch Japan Drum Controller',
+    name+' Drum n Fun Switch Japan + drumsticks',name+' Drum n Fun PS4 Japan',name+' Drum n Fun Nintendo Switch JP PEGI',
+    name+' Drum n Fun Japanese Version Nintendo Switch Limited Edition']) {
+    assert.ok(invoke('floorListingMismatch',text,product,product['console-name'],true),text);
+  }
+  const sale = {id:'366339056830',title,price:3470,shipping:800,date:invoke('floorSaleAgeWindow').today,
+    url:'https://www.ebay.com/itm/366339056830',conditionText:'Very Good',state:'sold',sellerCountry:'Japan',locationSource:'ebay-located-in'};
+  const scan = cur(product,{sales:{cib:[]},directEbay:{result:{state:'ready',sales:[sale]}}});
+  const candidate = invoke('floorEbayCandidates',scan,1)[0];
+  assert.equal(candidate.sale.price,4270); assert.equal(candidate.sale.verification.state,'search');
+  for (const state of ['ended','offer']) {
+    scan.ebayChecks={results:{[sale.id]:{state}}};
+    assert.equal(invoke('floorResult',scan).b.from,'pricecharting');
+  }
+});
+
 test('Pioneers of Olive Town keeps the $75 Amazon fallback visible and checks the delivered $26.22 sale', () => {
   const name = 'Story of Seasons: Pioneers of Olive Town';
   const product = { ...item, id:'1847441', 'product-name':name, 'console-name':'Nintendo Switch',

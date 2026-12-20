@@ -7787,7 +7787,7 @@ const FLOOR_REGIONS = [
   ['Middle East', /\b(?:uae|middle east(?:ern)?) (?:ver(?:sion)?|edition|release|packaging|copy|variant|import)\b/],
   ['Latin America', /\b(?:latin america(?:n)?|latam) (?:ver(?:sion)?|edition|release|packaging|copy|variant|import)\b/],
   ['LTA', /\blta (?:ver(?:sion)?|edition|release|packaging|copy|variant|import)\b/],
-  ['Japan', /\b(?:ntsc j|japan|jp|jpn|cero [abcdz]|japanese import|japanese (?:games?|carts?|cartridges?|discs?|disks?|copies|copy))\b/],
+  ['Japan', /\b(?:ntsc ?j|japan|jp|jpn|cero [abcdz]|japanese (?:ver(?:sion)?|edition|release|format|packaging|import|games?|carts?|cartridges?|discs?|disks?|copies|copy))\b/],
   ['Europe', /\b(?:pal|pegi|usk|europe|european|uk import|uk version|uk edition|uk release|uk pal|uk$|eu version|eu edition|eu release|eur|australian version|australian edition|australian release|aus pal)\b/],
   ['Asia', /\b(?:asia|asian|hong kong|korea|china|taiwan)\b/],
   ['North America', /\b(?:ntsc u|ntsc uc|usa|us version|us edition|north america|north american|esrb)\b/],
@@ -7812,7 +7812,14 @@ function floorRegionMismatch(title, product, sourceConsole = '') {
   const name = product?.['product-name'] || '';
   const expected = `${name} ${product?.['console-name'] || ''}`;
   const wanted = FLOOR_REGIONS.filter(([, re]) => re.test(norm(expected))).map(([region]) => region);
-  const releaseTitle = String(title || '').replace(FLOOR_NON_US_RELEASE, ' import ');
+  let releaseTitle = String(title || '').replace(FLOOR_NON_US_RELEASE, ' import ');
+  if (wanted.includes('Japan')) {
+    if (/\b(?:not (?:a |the )?|non[ -]?)(?:japan(?:ese)?|jpn?|ntsc[ -]?j)\b/i.test(releaseTitle))
+      return 'Different region/import variant';
+    // A shipping origin or language option cannot identify Japanese packaging.
+    releaseTitle = releaseTitle.replace(/\b(?:ships?|shipping|shipped|sent|made|located|seller)\s+(?:from|in)\s+(?:japan|jpn?)\b/gi, ' ')
+      .replace(/\bjpn?\s+(?:audio|voice|subtitles?|subs|language|text)\b/gi, ' ');
+  }
   const listed = FLOOR_REGIONS.filter(([, re]) => re.test(norm(releaseTitle))).map(([region]) => region);
   const catalog = FLOOR_REGIONS.filter(([, re]) => re.test(norm(sourceConsole))).map(([region]) => region);
   const languages = floorListingLanguages(title);
@@ -8055,8 +8062,15 @@ function floorNumberedReleaseMismatch(title, product) {
   }
   return null;
 }
+function floorTaikoSwitchJapan(product) {
+  return /^jp nintendo switch$/i.test(product?.['console-name']) && norm(floorVariantName(product)) === 'taiko no tatsujin';
+}
 function floorRetailTitle(title, product) {
   const platform = floorGamePlatform(product);
+  // The 2018 Japanese Switch catalog entry omits the localized subtitle.
+  // Keep the platform and market on the listing for independent validation.
+  if (floorTaikoSwitchJapan(product))
+    title = title.replace(/\b(taiko no tatsujin)[\s:\-\u2013\u2014]+drum[\s'’‘-]*(?:n|and|&)[\s'’‘-]*fun\b!?/gi, '$1');
   // If the catalog already ends in the same descriptor, an adjacent
   // "Edition" repeats it. Require the complete game name immediately
   // before it. Never strip a new descriptor or any other edition words.
@@ -10070,6 +10084,12 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
     return 'Physical PlayStation generation unconfirmed';
   const knownName = floorKnownGameTitle(product?.['product-name'], product);
   if (knownName !== product?.['product-name']) product = { ...product, 'product-name': knownName };
+  if (floorTaikoSwitchJapan(product)) {
+    if (/\b(?:rhythm festival|donderful festival|rhythmic adventure|dokodon|rpg pack|drum session)\b/i.test(title))
+      return 'Different game in the Taiko no Tatsujin series';
+    if (/\b(?:drum controllers?|tatacons?|drumsticks?|drum sticks?)\b/i.test(floorCompatibilityText(title)))
+      return 'Drum accessory or instrument bundle';
+  }
   // Sharing a series is not a title match, even after an identity review.
   const installment = /^sd gundam g generation (genesis|cross rays|cross drive)\b/i.exec(knownName);
   if (installment && /\bsd gundam g generation\b/i.test(title)) {
@@ -10152,6 +10172,18 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   if (regionMismatch) return regionMismatch;
   // Once validated, the market is not an extra word in the game title.
   title = title.replace(/\bAsia \(English\)/g, 'English');
+  if (/^jp /i.test(product['console-name']) && !floorIsHardware(product) && !floorToyFamily(product)
+    && !/\b(?:japan(?:ese)?|jpn?|cero|ntsc|version|ver)\b/i.test(name)) {
+    // Strip only validated market labels, exposing any following subtitle.
+    // A numbered version or a named special edition still needs its own proof.
+    if (/\b(?:japan(?:ese)?|jpn?)[\s-]+ver(?:sion)?\.?\s*(?:\d{1,3}|[ivx]+)\b/i.test(title)) return 'Unconfirmed numbered release';
+    title = title.replace(/\b(?:japan|jpn?)[\s-]+edition\b/gi, 'Japanese Edition')
+      .replace(/\b(?:ntsc[\s-]?j|cero[\s-]+[abcdz]|(?:japan(?:ese)?|jpn?)[\s-]+(?:ver(?:sion)?|release|format|packaging|import)|japan|jpn?)\b\.?/gi, ' ');
+    if (/\bver\b/i.test(title)) {
+      const platform = FLOOR_PLATFORMS.find(re => re.test(floorGamePlatform(product)));
+      if (platform) title = title.replace(new RegExp('(' + platform.source + ')\\s+ver\\b\\.?(?!\\s*(?:\\d|[ivx]+\\b))', 'gi'), '$1');
+    }
+  }
   if (/\bcomplete\s+\w+$/i.test(name) && !/\bseason\b/i.test(name)
     && /\bseason\s*(?:pass|two|[2-9]|ii)\b/i.test(title)) return 'Different season or season pass';
   if (/\bcomplete adventure$/i.test(name) && /\bepisodes?\s+\d/i.test(title)) return 'Unconfirmed episode contents';
@@ -10166,6 +10198,7 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   // Region checks have already run on the unmodified release label.
   // "US Edition" describes the market, unless US ends the actual name.
   let editionTitle = norm(editionCheckTitle);
+  if (/^jp /i.test(product['console-name'])) editionTitle = editionTitle.replace(/\bjapanese edition\b/g, '');
   if (!/\b(?:us|usa)$/.test(norm(floorVariantName(product)))) editionTitle = editionTitle.replace(/\b(?:us|usa) edition\b/g, '');
   editionTitle = editionTitle.replace(/\b(?:standard|regular|base) edition\b/g, '');
   for (const platform of FLOOR_PLATFORMS.filter((re) => re.test(norm(product?.['console-name'])))) {
