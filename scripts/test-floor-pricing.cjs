@@ -4062,6 +4062,68 @@ test('Xbox model wording is not a sequel or bundle, across titles and pricing so
   assert.ok(invoke('floorListingMismatch','Final Fantasy IX Xbox Series X',{...farm,'product-name':'Final Fantasy X'}),'different Roman numeral remains a different game');
 });
 
+test('Gundam Genesis Switch keeps both verified English sales through search, original checks and pricing', () => {
+  const name = 'SD Gundam G Generation Genesis';
+  const product = {id:'11456835', 'product-name':name, 'console-name':'Nintendo Switch', 'cib-price':4480};
+  const sold = (id,title,price,shipping) => ({id,title,price,shipping,state:'sold',date:invoke('floorSaleAgeWindow').today,
+    conditionText:'New (Other)',sellerCountry:'United States',locationSource:'ebay-located-in',url:'https://www.ebay.com/itm/'+id});
+  const cards = [
+    sold('377600314518',name+' (Asia English) - Nintendo Switch - CIB - TESTED!',4000,683),
+    sold('377617028808',name+' (English/Korean Subtitles) Nintendo Switch',4500,1040)
+  ];
+  const scan = cur(product,{sales:{cib:[]},directEbay:{result:{state:'ready',sales:cards}},ebayChecks:{results:{}}});
+  assert.equal(invoke('floorReviewPlatform',product),'Asian English Nintendo Switch');
+  assert.equal(invoke('floorDirectCondition',cards[1],product),null,'subtitles do not prove packaging');
+  for (const row of invoke('floorSales',scan)) {
+    assert.equal(row.odd,false,row.mismatch || row.title);
+    assert.equal(row.verification.state,'search','a matching title is not a verified sale');
+    const original = cards.find(c => c.id === row.id);
+    const check = invoke('floorEbayResult',row,product,original,'cib');
+    assert.equal(check.state,'sold');
+    scan.ebayChecks.results[row.id] = check;
+    assert.equal(invoke('floorEbayResult',row,product,{...original,state:'offer'},'cib').state,'offer');
+    assert.equal(invoke('floorEbayResult',row,product,{...original,title:original.title+' Japanese Version'},'cib').state,'mismatch');
+  }
+  const eligible = invoke('floorSales',scan).filter(s => !s.odd && s.verification?.state === 'sold');
+  assert.deepEqual(Array.from(eligible,s=>s.price),[5540,4683]);
+  assert.equal(invoke('floorResult',scan).r.price,5500,'higher used sale with shipping, usual rounding');
+  assert.equal(invoke('floorQuickSales',cur(product,{quickSales:{sales:{cib:cards}}})).filter(s=>!s.odd).length,2);
+  const different = {...product,id:'other'};
+  assert.ok(invoke('floorListingMismatch',cards[0].title,different),'no cache leak to same-named record');
+  assert.equal(invoke('floorListingMismatch',cards[0].title,product),null);
+  assert.equal(invoke('floorReviewPlatform',different),'Nintendo Switch');
+  assert.ok(invoke('floorListingMismatch',name+' PS4 Asia English Region 3 CIB Art Book',product));
+  for (const sep of [' / ', ' + ', ' | ', ', '])
+    assert.match(invoke('floorListingMismatch',cards[0].title+sep+'SD Gundam G Generation Cross Rays',product),/Multiple-game/);
+  for (const label of ['Japan Game','Japanese Only','(No English/Korean Subtitles)','(Korean Version)',
+    'Asia English PAL','Asian English ESRB','Asia English Japanese-only','Asia English + Cross Rays','Asia English Deluxe Edition',
+    'Asia English PS4 Art Book','English/Korean Subtitles + Monster Hunter','Korean/Chinese Subtitles'])
+    assert.ok(invoke('floorListingMismatch',name+' Nintendo Switch '+label,product),label);
+});
+
+test('Asian English labels respect the selected release and subtitle lists do not join separate games', () => {
+  for (const [id,game,system,platform] of [
+    [3216007,'Super Robot Wars T','Nintendo Switch','Switch'],
+    [4200272,'Super Robot Wars T','Playstation 4','PS4'],
+    [7880822,'Super Robot Wars V','Asian English Switch','Switch'],
+    [596257,'Final Fantasy IX','Asian English Switch','Switch']
+  ]) {
+    const p = {id,'product-name':game,'console-name':system};
+    for (const label of ['Asian English','Asia English','English/Asia Version','Asia Korean/English Subtitles'])
+      assert.equal(invoke('floorListingMismatch',game+' '+platform+' '+label+' CIB',p),null,game+' '+label);
+    for (const label of ['Asia English / Another Game','Asia English Japanese Version','Asia English + Extra Game'])
+      assert.ok(invoke('floorListingMismatch',game+' '+platform+' '+label,p),game+' '+label);
+    if (system.startsWith('Asian')) assert.ok(invoke('floorListingMismatch',game+' Switch English/Korean Subtitles',p),'no region proof');
+  }
+  const us = {'product-name':'Mario Kart 8 Deluxe','console-name':'Nintendo Switch'};
+  const title = 'Mario Kart 8 Deluxe Nintendo Switch ';
+  for (const label of ['(English/French/Spanish Subtitles)','Japanese & English Subs','English/Korean Subtitles'])
+    assert.equal(invoke('floorListingMismatch',title+label,us),null,label);
+  for (const label of ['(Asia English)','English/Korean Version','English/Korean Subtitles PAL',
+    'English/Korean Subtitles / Splatoon 2','Japanese Only','English/Korean Subtitles Korean Edition'])
+    assert.ok(invoke('floorListingMismatch',title+label,us),label);
+});
+
 test('selected PAL releases use matching region evidence without admitting unrelated imports or games', () => {
   const pal = {...item,id:'220','product-name':'Farming Simulator 22','console-name':'PAL Xbox Series X','cib-price':2800,'new-price':3700};
   const us = {...pal,id:'221','console-name':'Xbox Series X'};

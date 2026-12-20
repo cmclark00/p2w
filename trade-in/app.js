@@ -6818,7 +6818,7 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
   for (let attempt = 0; attempt <= Number(requirePhoto); attempt++) {
     if (abandoned()) return { state:'unknown' };
     try {
-      const body = { game: target.product['product-name'], platform: target.product['console-name'], condition,
+      const body = { game: target.product['product-name'], platform: floorReviewPlatform(target.product), condition,
         item: result.id, title: result.title, price: result.price, state: result.state, statusText: result.statusText || '', photos, checkDescription, retryPhoto: attempt === 1 };
       cur.marketWindow?.activity?.();
       const timeout = AbortSignal.timeout(25000);
@@ -7717,6 +7717,29 @@ const FLOOR_LANGUAGES = [
   ['Russian', 'russian'], ['Dutch', 'dutch|nederlands'], ['Polish', 'polish|polski'], ['Arabic', 'arabic'],
   ['English', 'english|anglais|ingles|en'],
 ];
+// PriceCharting also files some English-language Asian releases under an
+// unqualified system. Match the exact record, never a franchise or seller.
+// Bandai Namco Asia: Genesis (2021-03-25), Super Robot Wars T (2019-03-20).
+const FLOOR_ASIAN_ENGLISH_RECORDS = new Map([
+  ['11456835', ['Nintendo Switch', 'SD Gundam G Generation Genesis']],
+  ['3216007', ['Nintendo Switch', 'Super Robot Wars T']],
+  ['4200272', ['Playstation 4', 'Super Robot Wars T']],
+]);
+function floorAsianEnglishRecord(product) {
+  const record = FLOOR_ASIAN_ENGLISH_RECORDS.get(String(product?.id));
+  return !!record && norm(product['console-name']) === norm(record[0]) && norm(product['product-name']) === norm(record[1]);
+}
+function floorReviewPlatform(product) {
+  const platform = product['console-name'];
+  return floorAsianEnglishRecord(product) ? 'Asian English ' + platform : platform;
+}
+// Only full language names in an explicit subtitle list. A slash between
+// two games, or a packaging label like "Korean Version", is still evidence.
+const FLOOR_OTHER_LANGUAGES = FLOOR_LANGUAGES.map(([name]) => name).filter(name => name !== 'English').join('|');
+const FLOOR_SUB_LANGUAGE = '(?:English|' + FLOOR_OTHER_LANGUAGES + ')';
+const FLOOR_SUB_LIST = new RegExp(String.raw`\b${FLOOR_SUB_LANGUAGE}(?:\s*(?:[/&,]|\band\b)\s*${FLOOR_SUB_LANGUAGE})+\s+(?:subtitles?|subs)\b`, 'gi');
+const FLOOR_ASIA_ENGLISH = /\b(?:asian?[\s/-]+english|english[\s/-]+asian?)\b/gi;
+const FLOOR_NON_ENGLISH_ONLY = new RegExp(String.raw`\b(?:${FLOOR_OTHER_LANGUAGES})(?:\s+(?:text|subtitles?|subs))?[ -]+only\b`, 'i');
 function floorListingLanguages(title) {
   const text = norm(title);
   return FLOOR_LANGUAGES.filter(([, words]) => {
@@ -7767,7 +7790,17 @@ function floorRegionMismatch(title, product, sourceConsole = '') {
   const listed = FLOOR_REGIONS.filter(([, re]) => re.test(norm(releaseTitle))).map(([region]) => region);
   const catalog = FLOOR_REGIONS.filter(([, re]) => re.test(norm(sourceConsole))).map(([region]) => region);
   const languages = floorListingLanguages(title);
+  // Unmarked listings still follow the ordinary catalog path. An explicit
+  // market must agree with the known release and identify its English copy.
+  const asianEnglish = floorAsianEnglishRecord(product);
+  if (asianEnglish && listed.length) {
+    if (!languages.includes('English')) return 'Listing does not confirm the selected language variant';
+    wanted.push('Asia');
+  }
   const wantedLanguages = [...new Set([...floorListingLanguages(name), ...floorListingLanguages(product?.['console-name'])])];
+  if ((wantedLanguages.includes('English') || !wantedLanguages.length && (!wanted.length || asianEnglish))
+    && (/\b(?:no|not|without|non)[ -]+english\b|\benglish (?:not (?:supported|included)|unavailable)\b/i.test(title)
+      || FLOOR_NON_ENGLISH_ONLY.test(title))) return 'English language unavailable';
   const palLanguages = ['English', 'French', 'Spanish', 'German', 'Italian', 'Portuguese', 'Dutch', 'Polish'];
   const unexpected = languages.find(l => !wantedLanguages.includes(l)
     && !(l === 'English' && !wantedLanguages.length)
@@ -8279,6 +8312,7 @@ function floorCollectionExtra(title, product) {
 function floorNamedGameBundle(title, product) {
   if (floorToyFamily(product) || floorIsHardware(product)) return false;
   const name = product?.['product-name'] || '';
+  if (/\/\s*(?:another|extra|additional) games?\b/i.test(title) && !/\b(?:another|extra|additional) games?\b/i.test(name)) return true;
   if (/\b(?:collection|compilation|anthology|trilogy|bundle)\b/i.test(name)) return floorCollectionExtra(title, product);
   const core = floorTitleWords(floorVariantName(product));
   if (!core.length) return false;
@@ -8300,7 +8334,7 @@ function floorNamedGameBundle(title, product) {
   // Two installments can have different subtitles under the same series.
   // Compare the first differing word after a repeated franchise on either
   // side of a join. Ignore a repeated title, packaging and platform details.
-  if (core.length >= 2 && /[&+]|\b(?:and|plus)\b/i.test(joined)
+  if (core.length >= 2 && parts.length > 1
     && !/[&+/]|\b(?:and|plus)\b/i.test(name) && parts.some((words,index) => {
       // If both sides repeat the whole name, a different subtitle may
       // come first or last. Do not count a lone title with metadata.
@@ -8977,7 +9011,7 @@ function floorOtherCatalogTitle(title, product) {
 function floorListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
   title = floorCatalogPossessives(title, product);
   // Catalog evidence can arrive after an earlier, cached title check.
-  const key = JSON.stringify([title, product?.['product-name'], product?.['console-name'], product?.genre,
+  const key = JSON.stringify([title, product?.['product-name'], product?.['console-name'], product?.genre, floorAsianEnglishRecord(product),
     floorIsHardware(product || {}), sourceConsole, reviewedIdentity, product?.otherCatalogTitles,
     product?.discContents && [product.id, product.discContents]]);
   if (floorListingMatchCache.has(key)) return floorListingMatchCache.get(key);
@@ -8997,6 +9031,13 @@ function floorListingMismatch(title, product, sourceConsole = '', reviewedIdenti
 function floorListingMetadataTitle(title, product) {
   const name = product?.['product-name'] || '';
   if (floorToyFamily(product) || floorIsHardware(product)) return title;
+  if (/\b(?:subtitles?|subs)\b/i.test(title) && !/\b(?:subtitles?|subs)\b/i.test(name)) {
+    title = title.replace(FLOOR_SUB_LIST, list => /\benglish\b/i.test(list) ? 'English' : list);
+  }
+  // Preserve both market and language through region validation. A pair of
+  // language names by itself never establishes the country of release.
+  if (/\basian?\b/i.test(title) && !/\basian?\b/i.test(floorVariantName(product)))
+    title = title.replace(FLOOR_ASIA_ENGLISH, 'Asia (English)');
   title = floorMediaLabel(floorXboxDiscLabel(title, product), product);
   // A comma-delimited generic shipping case is not a second title.
   // Condition checks still inspect the raw text for original paperwork.
@@ -9943,6 +9984,8 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   if (!reviewedIdentity && floorTitleIdentityMismatch(title, product) === 'Listing does not confirm the selected game or product') return 'Listing does not confirm the selected game or product';
   const regionMismatch = floorRegionMismatch(listedEsrb ? 'ESRB ' + title : title, product, sourceConsole);
   if (regionMismatch) return regionMismatch;
+  // Once validated, the market is not an extra word in the game title.
+  title = title.replace(/\bAsia \(English\)/g, 'English');
   if (/\bcomplete\s+\w+$/i.test(name) && !/\bseason\b/i.test(name)
     && /\bseason\s*(?:pass|two|[2-9]|ii)\b/i.test(title)) return 'Different season or season pass';
   if (/\bcomplete adventure$/i.test(name) && /\bepisodes?\s+\d/i.test(title)) return 'Unconfirmed episode contents';
@@ -10002,6 +10045,12 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
     && !/\b(?:compatible|works (?:on|with)|playable on|plays on)\b/.test(platformText))
     platformText = (' ' + platformText + ' ').replace(' ' + catalogTitle + ' ', ' ').trim();
   const listedPlatforms = FLOOR_PLATFORMS.filter((re) => re.test(platformText));
+  // A matching import label cannot resolve a listing for multiple systems.
+  // Ignore platform words inside the actual name (e.g. "Generation Genesis").
+  if (listedPlatforms.length > 1 && (floorAsianEnglishRecord(product) || /^asian? english\b/.test(norm(product['console-name'])))) {
+    const labels = (' ' + platformText + ' ').replace(' ' + catalogTitle + ' ', ' ');
+    if (listedPlatforms.some(re => !wantedPlatforms.includes(re) && re.test(labels))) return 'Different platform';
+  }
   if (floorAtariPlatformConflict(platformText, product, wantedPlatforms)) return 'Different platform';
   if (wantedPlatforms.length && listedPlatforms.length && !wantedPlatforms.some((re) => re.test(platformText))
     && !floorXboxReissuePlatformMatch({ title }, product)) return 'Different platform';
@@ -10769,7 +10818,7 @@ function runFloorTitleChecks(cur) {
 // still enforces platform, region, condition, bundle and sale restrictions.
 async function floorCheckTitlePhoto(cur, state, sale, active) {
   const item = floorSaleKey(sale);
-  const body = { game:cur.product['product-name'], platform:cur.product['console-name'], condition:cur.condition,
+  const body = { game:cur.product['product-name'], platform:floorReviewPlatform(cur.product), condition:cur.condition,
     item, title:sale.title, price:sale.itemPrice ?? sale.price, state:'unknown', statusText:'', photos:[],
     titlePhoto:true, checkDescription:true };
   const helper = globalThis.window?.P2WEbayHelper;
@@ -10873,7 +10922,7 @@ function runFloorAi(cur, owner = cur) {
   if (!fresh.length && !photoLeader) return;
   const listings = fresh.map(({ source, title, reconsider, numbered }) => ({ source, title: title.slice(0, 240),
     ...(reconsider ? { reconsider: numbered ? 'Confirm this number is a known alias for this exact release on this platform. If certain, quote the full numbered title.' : reconsider } : {}) }));
-  const evidence = { game: cur.product['product-name'], platform: cur.product['console-name'], condition: cur.condition, listings };
+  const evidence = { game: cur.product['product-name'], platform: floorReviewPlatform(cur.product), condition: cur.condition, listings };
   state.calls++;
   state.pending = true;
   if (!quick) owner.marketWindow?.activity?.();
