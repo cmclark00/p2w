@@ -3233,6 +3233,75 @@ test('seller descriptions and PS4 upgrade wording do not create another title or
   assert.equal(invoke('floorListingMismatch','Example Game PS4 Videogame Gently Used',item),null,'General matching, no Wanted-specific rule');
 });
 
+test('Game credits and feature copy preserve the named release across systems', () => {
+  for (const [name,system,title] of [
+    ['Cave Story+','Nintendo Switch','Cave Story+ Nintendo Switch (Nicalis)'],
+    ['Rayman Legends','Playstation 4','Rayman Legends PS4 (Ubisoft) CIB'],
+    ['Rayman Legends','Playstation 4','Ubisoft: Rayman Legends PS4 CIB'],
+    ['Mega Man X','Super Nintendo','Mega Man X SNES - Capcom'],
+    ['Super Mario Maker','Wii U','Super Mario Maker Wii U - Design and Share Your Own Levels'],
+    ['LittleBigPlanet','Playstation 3','LittleBigPlanet PS3 - Create & Share Your Levels']
+  ]) {
+    const product = {'product-name':name,'console-name':system};
+    assert.equal(invoke('floorSaleListingMismatch',{title},product),null,title);
+    for (const bad of [title+' + Another Game',title+' PAL',title+' Case Only']) {
+      const scan = {product,condition:'cib',sales:{cib:[{title:bad,price:4200}]}};
+      assert.ok(invoke('floorSales',scan,true)[0].odd,bad);
+    }
+  }
+  const p = {'product-name':'Capcom Classics Collection','console-name':'Playstation 2'};
+  assert.equal(invoke('floorListingMetadataTitle','Capcom Classics Collection PS2',p),'Capcom Classics Collection PS2');
+  assert.ok(invoke('floorSaleListingMismatch',{title:'Classics Collection PS2'},p));
+  assert.equal(invoke('floorEbaySearchQuery',{'product-name':'Super Smash Bros. for Nintendo 3DS','console-name':'Nintendo 3DS'}),'Super Smash Bros. Nintendo 3DS');
+});
+
+test('KORG sale replay separates older matches, bundles, unrelated parts and unverifiable sales', () => {
+  const name='KORG Gadget for Nintendo Switch';
+  const product={...item,id:'444744','product-name':name,'console-name':'Nintendo Switch','cib-price':7101};
+  assert.equal(invoke('floorEbaySearchQuery',product),name.replace(' for ',' '));
+  const copy=' - Write and Play Your Music';
+  const tails=[copy,copy+' Synth',copy+' Synth NICALIS',copy+' USA',copy+' RARE',' - Nicalis',' (Nicalis) - NTSC Region'];
+  for (const suffix of tails) {
+    const title=name+suffix;
+    assert.equal(invoke('floorSaleListingMismatch',{title},product),null,title);
+  }
+  for (const suffix of [copy+' + Another Game',copy+' 2',copy+' PAL',' - Nicalis Deluxe Edition',
+    ' - Nicalis + Binding of Isaac',' Complete w/Manual + Patch & Tweak With Korg Book']) {
+    const title=name+suffix;
+    assert.ok(invoke('floorSaleListingMismatch',{title},product,title,true),title);
+  }
+  const {today}=invoke('floorSaleAgeWindow');
+  const card=(id,title,price,shipping)=>({id,title,price,shipping,date:today,state:'sold',conditionText:'Pre-Owned',
+    sellerCountry:'United States',locationSource:'ebay-located-in',url:'https://www.ebay.com/itm/'+id});
+  const label=name+' w manual and case - Nicalis Multiplayer';
+  const sales=[card('147646583196',label+' PreOwned',7299,565),{...card('147684121972',label,7000,577),conditionText:'New (Other)'},
+    {...card('111111111111',label+' PreOwned',6500,603),state:'offer'}];
+  const unrelated=['Nintendo Switch 2 - System for parts','Nintendo Switch and PlayStation accessories for parts',
+    'Nintendo Switch for Parts or Repair','Nintendo Switch Lite Console Grey - For Parts Or Repair',
+    'Nintendo Switch 2 Joycons AS-IS FOR PARTS','Used Untested MarioKart 8 Deluxe for Nintendo Switch','Nintendo Switch Console Only / For Parts Only'];
+  const other=unrelated.map((title,i)=>card(String(222222222220+i),title,9000+i,0));
+  const old=tails.map((tail,i)=>({title:name+tail,price:8000-i,date:'2024-06-12'}));
+  const scan=cur(product,{sales:{cib:[...old,{title:name+' with case and manual',price:7500,date:today}]},
+    directEbay:{result:{state:'ready',sales:[...sales,...other,card('333333333333',name+' Untested',9500,0)]}},ebayChecks:{results:{}}});
+  const rows=invoke('floorSales',scan);
+  for (const sale of sales.slice(0,2)) {
+    const row=rows.find(s=>s.id===sale.id);
+    scan.ebayChecks.results[sale.id]=invoke('floorEbayResult',row,product,sale,'cib');
+  }
+  const {b,r}=invoke('floorResult',scan);
+  const checked=invoke('floorSales',scan);
+  const {groups}=invoke('floorSalesSections',checked,b);
+  assert.equal(groups.suggestions.length,7);
+  assert.ok(groups.suggestions.every(s=>s.odd && /condition/i.test(s.mismatch)));
+  assert.equal(groups.condition.length,1);
+  assert.equal(groups.condition[0].title,name+' Untested');
+  assert.equal(groups.age.length,tails.length);
+  assert.equal(groups.verification[0].verification.state,'offer');
+  assert.ok(b.checks.some(note=>note.startsWith('1 eBay listing excluded from automatic pricing')));
+  assert.equal(b.sale.price,7864);
+  assert.equal(r.price,8000);
+});
+
 test('unrelated direct eBay results stay reviewable separately without changing eligibility', () => {
   const product={...item,'product-name':'Wanted: Dead'};
   const result={state:'ready',sales:[{id:'123456789099',title:'Red Dead Redemption PS4',price:4500,shipping:500,

@@ -5867,6 +5867,11 @@ function floorEbaySearchQuery(product) {
       }
     }
     title = title.replace(/^the\s+/i, '');
+    // Some catalog names already end in "for <system>". Keep one system
+    // in discovery without changing the name used for release matching.
+    const platform = title.match(/^(.+)\s+for\s+(.+)$/i);
+    if (platform && [norm(system), norm(product['console-name'])].includes(norm(platform[2])))
+      title = platform[1];
   }
   return `${title} ${system}`.replace(/[\[\]():]/g, ' ')
     .replace(/\bedition\b/gi, '').replace(/\s+/g, ' ').trim().slice(0, 180);
@@ -6721,7 +6726,7 @@ function floorDirectSearchHtml(cur) {
     : !s.phase && auth.enabled ? 'Checking the shared eBay cache…'
     : s.resumedPages ? `Reused ${s.resumedPages} ranked pages · searching eBay page ${s.page}…`
     : `Searching eBay sold listings${s.page ? ` · page ${s.page}` : ''}…` : r?.state === 'ready'
-    ? `${source} · ${r.sales.length} sold results${r.pages ? ` · ${r.pages} page${r.pages === 1 ? '' : 's'}` : ''}${pageNote}${r.stoppedAtMatch ? ' · matching sale found' : ''} · includes known shipping${warnings.length ? ' · ' + warnings.map(w => w.label).join(' · ') : ''}`
+    ? `${source} · ${r.sales.length} results scanned (includes suggestions)${r.pages ? ` · ${r.pages} page${r.pages === 1 ? '' : 's'}` : ''}${pageNote}${r.stoppedAtMatch ? ' · matching sale found' : ''} · includes known shipping${warnings.length ? ' · ' + warnings.map(w => w.label).join(' · ') : ''}`
     : r?.reason || 'Direct eBay search unavailable';
   const retry = !s.loading && !r?.helperUpdate && (r?.sharedCache || r?.state !== 'ready' || warnings.length);
   const interrupted = r?.interruptedAt || s.standard?.result?.interruptedAt;
@@ -7559,7 +7564,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
     const origin = checked?.locationSource === 'ebay-located-in' && floorSaleLocation(checked) !== 'unknown';
     return { ...s, ...(origin ? { sellerCountry: checked.sellerCountry, locationSource: checked.locationSource } : {}),
       i, mismatch, aiTitleMatch, titlePhoto:floorTitlePhoto(cur, s, false), verification, historicalCandidate,
-      unrelatedSuggestion: !!s.directEbay && mismatch === 'Listing does not confirm the selected game or product',
+      unrelatedSuggestion: !!s.directEbay && mismatch === titleIssue && floorUnrelatedSuggestion(s.title, cur.product, mismatch),
       odd: invalid || floorEbayExcluded(verification) };
   }).sort((a, b) => b.price - a.price);
   // Keep price plus shipping, including Canadian postage; filter explicit
@@ -9037,6 +9042,41 @@ function floorListingMismatch(title, product, sourceConsole = '', reviewedIdenti
   if (floorListingMatchCache.size > 2000) floorListingMatchCache.delete(floorListingMatchCache.keys().next().value);
   return result;
 }
+// Group only after eligibility is decided. Fault, accessory and other checks
+// can run before identity, e.g. an unrelated console "for parts". Keep the
+// actual mismatch for review, and keep partial matches in their normal group.
+function floorUnrelatedSuggestion(title, product, mismatch) {
+  if (!mismatch) return false;
+  if (mismatch === 'Listing does not confirm the selected game or product') return true;
+  if (!title || floorIsHardware(product) || floorToyFamily(product)) return false;
+  const words = floorTitleWords(floorVariantName(product)).filter(w => /[a-z]/.test(w) && !FLOOR_TITLE_DETAILS.test(w));
+  if (!words.length) return false;
+  const listed = floorTitleWords(floorKnownGameTitle(title, product));
+  return !words.some(w => listed.includes(w));
+}
+
+// Only recognize whole feature phrases after the catalog title. A loose
+// "and", a genre or an unknown subtitle can still introduce a second game.
+const FLOOR_FEATURE_COPY = /\b(?:(?:write|compose|make|create|record|mix)\s+(?:and|&)\s+(?:play|share|perform|record|mix)\s+your\s+(?:own\s+)?(?:music(?:\s+synth)?|songs?|beats?|tracks?)|(?:create|build|design)\s+(?:and|&)\s+(?:share|play)\s+your\s+(?:own\s+)?(?:levels?|courses?|worlds?|creations?))\b/gi;
+const FLOOR_PUBLISHER_CREDIT = /\b(?:acclaim|activision|atlus|bandai namco(?: entertainment)?|capcom|electronic arts|koei tecmo|namco|nicalis|nis america|sega of america|sony interactive entertainment|square enix|ubisoft|xseed(?: games)?)\b/gi;
+function floorGameCredits(title, product) {
+  const name = norm(floorVariantName(product));
+  if (!name) return title;
+  const containsName = text => (' ' + norm(text) + ' ').includes(' ' + name + ' ');
+  const afterName = before => containsName(before) && !/(?:[+&/|]|\b(?:and|plus|with))\s*[(\[]?\s*$/i.test(before);
+  title = title.replace(FLOOR_FEATURE_COPY, (phrase, i) =>
+    afterName(title.slice(0,i)) && !norm(product['product-name']).includes(norm(phrase)) ? ' ' : phrase);
+  return title.replace(FLOOR_PUBLISHER_CREDIT, (publisher, i) => {
+    if ((' ' + norm(product['product-name']) + ' ').includes(' ' + norm(publisher) + ' ')) return publisher;
+    const rest = norm(title.slice(i + publisher.length));
+    if ((rest + ' ').startsWith(name + ' ')) return ' ';
+    // Restrict trailing credits to metadata positions. Preserve a studio
+    // name introducing a different game, compilation or named edition.
+    return afterName(title.slice(0,i)) && (!rest || /^(?:ntsc|pal|usa|cib|complete|tested|preowned|multiplayer|sealed|new|used|rare|ps[1-5]|playstation|xbox|nintendo|switch|gamecube|wii|\d{4})\b/.test(rest))
+      ? ' ' : publisher;
+  });
+}
+
 // Whole seller/compatibility phrases are metadata, not extra titles. Normalize
 // before both bundle and identity checks, while retaining original sale text,
 // conditions and region evidence. Never erase a phrase in the selected title.
@@ -9081,14 +9121,6 @@ function floorListingMetadataTitle(title, product) {
   // sequel or edition must still pass all the usual comparison checks.
   if (/\byears\s+\d+\s*[-\u2013]\s*\d+\b/i.test(name))
     title = title.replace(/\byear\s+(\d+)\s*[-\u2013]\s*(\d+)\b/gi,'Years $1-$2');
-  // Only strip a publisher credit that directly introduces the full
-  // game name. Never erase it from a named compilation or another game.
-  if (!/\b(?:acclaim|capcom|electronic arts|sony interactive entertainment|namco|xseed)\b/i.test(name))
-    title = title.replace(/\b(?:acclaim|capcom|electronic arts|sony interactive entertainment|(?:bandai )?namco|xseed games)\b[\s:\-\u2013]+/gi,
-      (credit, offset, original) => {
-        const rest = norm(original.slice(offset + credit.length)) + ' ';
-        return rest.startsWith(norm(name) + ' ') ? ' ' : credit;
-      });
   if (floorGamePlatform(product) === 'nintendo switch 2' && !/\bkey[ -]?card\b/i.test(name))
     title = title.replace(/(?<!game[ -])\bkey[ -]card\b/gi, 'Game-Key Card');
   if (!/\b(?:capcom|electronic arts)\b/i.test(name))
@@ -9223,6 +9255,7 @@ function floorListingMetadataTitle(title, product) {
       .replace(/\b(ps4|playstation 4|edition)\s+hits\b/gi, '$1 PlayStation Hits');
   }
   for (const re of phrases) if (!new RegExp(re.source, 'i').test(name)) title = String(title).replace(re, ' ');
+  title = floorGameCredits(title, product);
   // The sale check already requires generation evidence. Expand shorthand
   // for the identity check without creating a match on a conflicting system.
   if (floorGamePlatform(product) === 'xbox 360' && /\b(?:xbox|xb|x)?360\b/i.test(title)
@@ -10506,8 +10539,9 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
     const count = sales.filter(s => s.verification?.state === state).length;
     if (count) checks.push(`${count} eBay listing${count === 1 ? '' : 's'} excluded: ${FLOOR_EBAY_LABELS[state]}`);
   }
-  const mismatches = sales.filter((s) => s.mismatch);
-  if (mismatches.length) checks.push(`${mismatches.length} eBay listing${mismatches.length === 1 ? '' : 's'} excluded from automatic pricing for title/variant mismatch; review the marked rows${picked?.mismatch ? `. Manually included listing: ${picked.mismatch}` : ''}`);
+  const mismatches = sales.filter(s => s.mismatch && !s.unrelatedSuggestion);
+  if (mismatches.length) checks.push(`${mismatches.length} eBay listing${mismatches.length === 1 ? '' : 's'} excluded from automatic pricing for title/variant mismatch or other listing issues. Review the marked rows`);
+  if (picked?.mismatch) checks.push(`Manually included listing: ${picked.mismatch}`);
   const amazonMismatch = floorAmazonMismatch(cur);
   if (amazonMismatch) checks.push(`Amazon excluded from pricing: ${amazonMismatch}. Review the linked listing`);
   for (const s of sales.filter((s) => s.outlier)) {
@@ -11469,7 +11503,8 @@ function renderFloorPricer() {
   const pcMarket = floorGuideCents(p, condition);
   const showTyped = (!!b.need && !b.ownerReview) || cur.typed != null;
   const reviewNotes = [...new Set(b.checks)];
-  const excluded = quick ? 0 : sales.filter((s) => s.mismatch && !s.unrelatedSuggestion).length + (cur.amazon?.rejected?.length || 0);
+  const excluded = quick ? 0 : sales.filter(s => s.mismatch && !s.unrelatedSuggestion).length;
+  const amazonExcluded = quick ? 0 : cur.amazon?.rejected?.length || 0;
   const outliers = sales.filter((s) => s.outlier).length;
   const incomplete = !quick && !!(cur.marketWindow?.expired || floorAmazonIdentityUnavailable(cur.amazon) || cur.fullError || cur.salesError || cur.amazon?.error || cur.amazon?.incomplete || cur.amazon?.standard?.error || cur.amazon?.standard?.incomplete);
   recordFloorDecision(cur, b, result, sales, incomplete);
@@ -11524,7 +11559,8 @@ function renderFloorPricer() {
           ${b.renewedReference ? '<span class="badge info">Renewed reference</span>' : ''}
           ${b.renewedReferenceOnly ? '<span class="badge info">Renewed above 2× PriceCharting + $2 · reference only</span>' : ''}
           ${b.expensiveGameBasis ? '<span class="badge info">$500+ game · Amazon reference only</span>' : ''}
-          ${excluded ? `<span class="badge info">${excluded} mismatched listing${excluded === 1 ? '' : 's'} excluded</span>` : ''}
+          ${excluded ? `<span class="badge info">${excluded} eBay mismatch${excluded === 1 ? '' : 'es'}</span>` : ''}
+          ${amazonExcluded ? `<span class="badge info">${amazonExcluded} Amazon mismatch${amazonExcluded === 1 ? '' : 'es'}</span>` : ''}
           ${outliers ? `<span class="badge warn">${outliers} possible outlier${outliers === 1 ? '' : 's'} · review notes</span>` : ''}
           ${incomplete ? '<span class="badge warn">Source check incomplete · review notes</span>' : ''}
           ${result && result.price >= FLOOR_REVIEW ? `<span class="badge warn">Review $${FLOOR_REVIEW / 100}+ price</span>` : ''}
