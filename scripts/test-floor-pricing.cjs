@@ -3279,6 +3279,32 @@ test('Initials cannot override release, platform, condition, catalog or transact
   assert.ok(invoke('floorListingMismatch','GTA V Xbox 360',{'product-name':'Grand Theft Auto IV','console-name':'Xbox 360'},'',true));
   assert.ok(invoke('floorListingMismatch','Sonic Adv 3 Dreamcast',{'product-name':'Sonic Adventure 2','console-name':'Dreamcast'},'',true));
 });
+test('Short series names retain installment, subtitle and separate release checks during review', () => {
+  const p = { 'product-name':"Crash Bandicoot 4: It's About Time", 'console-name':'Playstation 4' };
+  for (const title of ["Crash 4: It's About Time PS4", 'PS4 Crash4 Its About Time', 'Crash IV: It’s About Time PS4']) {
+    const reason = invoke('floorListingMismatch',title,p);
+    assert.match(reason,/needs confirmation/,title);
+    assert.equal(invoke('floorUnrelatedSuggestion',title,p,reason),false);
+    assert.equal(invoke('floorListingMismatch',title,p,'',true),null,title);
+  }
+  for (const title of ["Crash 5: It's About Time", "Crash: It's About Time", "Crash 4: It's About Time PAL",
+    "Crash 4: It's About Time PS5", "Crash 4: It's About Time PS4 / Xbox One", "Crash 4: It's About Time Limited Edition"])
+    assert.ok(invoke('floorListingMismatch',title,p,'',true),title);
+  assert.match(invoke('floorListingMismatch',"Crash 4: It's About Time PS4",
+    {...p,otherCatalogTitles:['crash 4 it about time']},'',true),/listed separately/);
+  assert.ok(invoke('floorAmazonCandidateMismatch',{title:"Crash 4: It's About Time",platforms:['PlayStation 4']},
+    p,'cib',true),'unreviewed publisher and MSRP references must stay excluded');
+  const product = { ...p, 'gamestop-price':2999, 'cib-price':1740, 'release-date':'2020-10-02' };
+  const image = { decision:'match', source:'image', coverPlatform:'PlayStation 4' };
+  for (const [price,amazonIdentity,expected] of [[2291,image,3000],[3299,image,3500],[3299,null,3000]]) {
+    const result = invoke('floorResult',cur(product,{
+      gamestopStock:{state:'in',title:p['product-name']+' - PlayStation 4'},
+      sales:{cib:[{title:p['product-name']+' PS4 CIB',price:2482}]},
+      amazon:{found:true,title:"Crash 4: It's About Time",platforms:['PlayStation 4'],offers:[{price}],amazonIdentity}
+    }));
+    assert.equal(result.r.price,expected);
+  }
+});
 test('Ambiguous initials stay reviewable without establishing a sale', () => {
   for (const [name,system,title] of [['God of War III','Playstation 3','GOW3 PS3'],
     ['Mortal Kombat X','Xbox One','MKX Xbox One'],['The Legend of Zelda Breath of the Wild','Nintendo Switch','BOTW Switch']]) {

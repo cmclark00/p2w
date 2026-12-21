@@ -5203,8 +5203,8 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
       // review. A named conflicting console still fails the catalog check.
       function previewIssue(item, targetCondition, fallback) {
         if (reviewAmazon && floorAmazonNeutralPlatform(item))
-          return floorAmazonCandidateMismatch({ ...item, platforms:[] }, product, targetCondition, false);
-        return floorAmazonCandidateMismatch(item, product, targetCondition, fallback);
+          return floorAmazonCandidateMismatch({ ...item, platforms:[] }, product, targetCondition, false, true);
+        return floorAmazonCandidateMismatch(item, product, targetCondition, fallback, reviewAmazon);
       }
       // Offer requests overlap later catalog pages. A new contradiction
       // must invalidate every reference from that ASIN, including offers
@@ -5582,8 +5582,8 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
   return floorAmazonCache.get(key).pending;
 }
 
-function floorAmazonCandidateMismatch(candidate, product, condition, requirePlatform) {
-  const mismatch = floorAmazonMismatch({ product, condition, amazon: { ...candidate, found: true } }, true);
+function floorAmazonCandidateMismatch(candidate, product, condition, requirePlatform, pendingCover = false) {
+  const mismatch = floorAmazonMismatch({ product, condition, pendingCover, amazon: { ...candidate, found: true } }, true);
   if (mismatch) return mismatch;
   if (requirePlatform && !floorAmazonPlatformConfirmed(candidate, product)) return 'Search result does not confirm the selected platform';
   return null;
@@ -9084,6 +9084,43 @@ const FLOOR_NUMBERED_SERIES = new Set(['grand theft auto','final fantasy','metal
 const FLOOR_SHORT_WORDS = { gen:'generation', adv:'adventure', advs:'adventures', bros:'brothers',
   vol:'volume', ep:'episode', btl:'battle', anniv:'anniversary', coll:'collection', rev:'revolution' };
 const FLOOR_ABBREVIATION_REVIEW = 'Abbreviated game title needs confirmation';
+// Sellers sometimes use only part of a series name before the installment
+// and subtitle. Require a contiguous series fragment and the entire subtitle.
+// Reconstruct the phrase for normal exclusion checks, never as identity proof.
+function floorShortenedSeries(title, name, distinctive) {
+  const parts = name.match(/^(.+?)(?:\s+(\d{1,2}|[ivx]{1,5})\b[\s:.-]+|\s*:\s+)(.+)$/i);
+  if (!parts || /\d/.test(parts[1]) || /\b(?:collection|trilogy|anthology|compilation)\b/i.test(name)) return null;
+  const tokens = text => [...text.matchAll(/\p{L}+(?:['’]\p{L}+)*|\d+/gu)];
+  const key = m => norm(m[0].replace(/['’]/g,''));
+  const series = tokens(parts[1]).map(key);
+  const subtitle = tokens(parts[3]).map(key);
+  if (series.length < 2 || !series.every(Boolean) || !subtitle.every(Boolean)
+    || new Set(subtitle.filter(distinctive)).size < 2) return null;
+  const listing = tokens(title), words = listing.map(key);
+  const installment = parts[2] && floorTitleWords(parts[2])[0];
+  for (let start = 1; start < words.length; start++) {
+    if (!subtitle.every((w,j) => words[start+j] === w)) continue;
+    const number = installment && floorTitleWords(words[start-1])[0];
+    const i = start - (/^\d+$/.test(number) ? 1 : 0);
+    for (let n = Math.min(i,series.length-1); n > 0; n--) {
+      const kept = words.slice(i-n,i);
+      if (!kept.some(distinctive)) continue;
+      const offset = series.findIndex((_,j) => kept.every((w,k) => series[j+k] === w));
+      if (offset < 0 || !series.some((w,j) => (j < offset || j >= offset+n) && distinctive(w) && !words.includes(w))) continue;
+      const from = listing[i-n].index, last = listing[start+subtitle.length-1], end = last.index + last[0].length;
+      // Do not erase bundle separators or split tokens inside a longer word.
+      if (/[^\p{L}\d\s'’™®:.,–—-]/u.test(title.slice(from,end))
+        || /[\p{L}\d]/u.test(title[from-1] || '') || /[\p{L}\d]/u.test(title[end] || '')) continue;
+      if (installment && number !== installment) return { expanded:title, conflict:'Different or missing game installment' };
+      const before = title.slice(0,from), after = title.slice(end);
+      const systems = norm(before + ' ' + after);
+      if (FLOOR_PLATFORMS.filter(re => re.test(systems)).length > 1)
+        return { expanded:title, conflict:'Multiple platforms on abbreviated listing' };
+      return { expanded:before + name + after, review:true };
+    }
+  }
+  return null;
+}
 // Expand only words actually in the catalog name. An abbreviation needs
 // another distinctive title word, or a known series + installment + system.
 // Standalone initials can reach title/photo review but never prove identity.
@@ -9156,7 +9193,7 @@ function floorGameAbbreviation(title, product) {
       }
     }
   }
-  return null;
+  return floorShortenedSeries(title, name, distinctive);
 }
 function floorListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
   title = floorCatalogPossessives(title, product);
@@ -10508,7 +10545,14 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
       && !namedJewel && pictured !== 'jewel_case') return 'Amazon PS1 case format unconfirmed for this edition';
   }
   const mismatch = floorListingMismatch(matchingTitle, cur.product, `${regionEvidence} ${floorAmazonRegionTitle(cur.amazon)}`);
-  if (mismatch) return mismatch;
+  // Let a reviewable abbreviation reach the independent cover check. The
+  // server only returns an image match after checking game, system and release.
+  // Never promote an ASIN, barcode, text-only decision or unreviewed cache hit.
+  if (mismatch === FLOOR_ABBREVIATION_REVIEW) {
+    if (!(catalogPreview && cur.pendingCover && !identity)
+      && !(identity?.decision === 'match' && identity.source === 'image' && identity.coverPlatform))
+      return mismatch;
+  } else if (mismatch) return mismatch;
   if ((cur.amazon.platforms?.length || identity?.source === 'title')
     && !floorAmazonPlatformConfirmed({ ...cur.amazon, title:'' }, cur.product)) {
     // A title-only review with no catalog system must quote the whole

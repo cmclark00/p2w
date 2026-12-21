@@ -23,6 +23,47 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Short series names reach cover review, but only matching physical releases can supply offers', async () => {
+    const cases = [
+      ["Crash Bandicoot 4: It's About Time", 'Playstation 4', "Crash 4: It's About Time", 'B08BMDZBK8'],
+      ['Metal Gear Solid 3: Snake Eater', 'Playstation 2', 'Metal Gear 3 Snake Eater', 'B000000231'],
+      ['The Legend of Zelda: Breath of the Wild', 'Nintendo Switch', 'Zelda: Breath of the Wild', 'B000000232']
+    ];
+    for (const [game,system,title,asin] of cases) {
+      const p = { ...product, 'product-name':game, 'console-name':system, asin,
+        upc:asin === 'B08BMDZBK8' ? '047875785465' : product.upc };
+      const c = { ...candidate(asin,title,[system]), barcodes:[p.upc] };
+      const image = { decision:'match', source:'image', coverPlatform:system };
+      const lookup = async (review, item = c) => {
+        let reviews = 0;
+        const e = engine(async (route,params) => {
+          if (route === 'amazon/catalog') return { candidates:params.asin === asin ? [item] : [] };
+          if (route === 'floor/ai-amazon') { reviews++; return review; }
+          return offer(item,params.cond === 'used' ? 2291 : 3199);
+        });
+        e.run('floorAiSet=' + Boolean(review));
+        const result = await e.fetch(p,'cib');
+        return { result, reviews };
+      };
+      const {result,reviews} = await lookup(image);
+      assert.equal(reviews,1,title);
+      assert.equal(result.asin,asin,title);
+      assert.equal(result.title,title);
+      assert.equal(result.offers[0].price,2291);
+      for (const review of [null, {decision:'unclear'}, {...image,decision:'mismatch'}, {...image,coverPlatform:'Xbox One'},
+        {decision:'match',source:'title',evidence:title}, {decision:'match',source:'image'}])
+        assert.equal((await lookup(review)).result.found,false,title + JSON.stringify(review));
+      assert.equal((await lookup(image,{...c,platforms:['Xbox One']})).result.found,false);
+      if (asin !== 'B08BMDZBK8') continue;
+      for (const bad of ['Crash 4 PS4', "Crash 5: It's About Time", 'Crash Team Rumble Deluxe - PlayStation 4',
+        title+' PS5', title+' PEGI 12', title+' LATAM PS4', title+' Deluxe Edition', title+' + Crash Team Rumble',
+        title+' Digital Code', title+' PS4 / Xbox One']) {
+        const check = await lookup(image,{ ...c, title:bad });
+        assert.equal(check.result.found,false,bad);
+        assert.equal(check.reviews,0,bad);
+      }
+    }
+  });
   await test('PriceCharting ASIN recovers missing Switch and PlayStation listings with independent offer and image checks', async () => {
     for (const [game,platform,title,asin] of [
       ['Dragon Quest I & II HD-2D Remake','Nintendo Switch','DRAGON QUEST I & II HD-2D Remake (NSW)','B0F2NZ8LKV'],

@@ -794,6 +794,14 @@ The site's **only server-side code**. Everything else is static.
     Standard/platform editions and selected extras remain eligible; named
     collections can advertise their included games. These filters run before
     source selection and do not modify premium settings or rounding rules.
+    Shortened series names such as "Crash 4: It's About Time" can reach
+    identity review when a distinctive part of the series, the installment
+    (if present in the selected title) and the full distinctive subtitle match.
+    The shared matcher checks the reconstructed name and preserves the original
+    listing for review. Amazon needs an independent matching cover and platform
+    before an abbreviated title requiring review can supply pricing, publisher
+    or MSRP evidence. An ASIN or barcode alone cannot establish that match.
+    See `test-amazon-matching.cjs` and `test-floor-pricing.cjs`.
     Named content packs (e.g. Fighting Chance Pack) are different editions even
     after platform/year or "with" wording. They cannot price the standard copy
     in full research or Amazon comparisons. Quick mode deliberately trusts the
