@@ -7284,6 +7284,25 @@ function floorBasis(cur = floorCur) {
   }
   return { ...b, ebayReview: review, photoWarning: photoWarning || itemWarning || evidenceWarning, multiSoldReview: multiSold, searchReview, ebayChecking: checking, checks: [...checks, ...(state?.unavailable ? ['Automatic eBay verification was unavailable. Check the helper status above and retry sale checks.'] : [])] };
 }
+// A catalog check can finish before the direct card arrives, or a second
+// search can fill in postage. Reconsider the current merged card even when
+// neither search saw a previous direct row. Never transfer the old verdict.
+function floorChangedCards(item, direct, planned, retried) {
+  const proofs = planned.ebayChecks.results;
+  const changed = new Map();
+  if (!direct?.result || !Object.values(proofs).some(p => p?.saleCard)) return changed;
+  for (const row of floorMergedSales({ ...item, directEbay:direct }, [])) {
+    const key = floorSaleKey(row), proof = proofs[key], card = proof?.saleCard;
+    if (!card || retried?.has(key) || row.id !== key || row.searchVerification?.state !== 'search'
+      || row.shipping == null || proof.price !== row.itemPrice || !row.date || row.date !== card.date
+      || (proof.state !== 'sold' && !(proof.state === 'multi-sold' && card.awaitingDelivery))
+      || (card.direct && (row.title !== card.title || row.conditionText !== card.conditionText))
+      || !floorSaleEvidenceChanged(row, proof)) continue;
+    changed.set(key, proof);
+    delete proofs[key]; // planning copy only, still subject to all ordinary filters
+  }
+  return changed;
+}
 // Predict only the next possible driver if the current one is rejected. All
 // hypothetical exclusions stay in a copy, never in the actual pricing evidence.
 function floorEbayCandidates(cur, limit, early = false) {
@@ -7296,6 +7315,10 @@ function floorEbayCandidates(cur, limit, early = false) {
   for (const [key, verdict] of retry || []) {
     if (shadow.ebayChecks.results[key] === verdict) delete shadow.ebayChecks.results[key];
   }
+  const retried = cur.targetedEbay?.recheckedCards;
+  const changed = floorChangedCards(cur, cur.directEbay, shadow, retried);
+  const standardChanged = shadow.standardGame && floorChangedCards(
+    { ...cur.standardGame, condition:cur.condition }, cur.directEbay?.standard, shadow.standardGame, retried);
   if (floorAiSet && cur.quickPricingEnabled) {
     shadow.probeIsolated = true;
     if (shadow.standardGame) shadow.standardGame.probeIsolated = true;
@@ -7324,6 +7347,12 @@ function floorEbayCandidates(cur, limit, early = false) {
     // Unreadable archives can remain historical references under the slow-sale
     // policy, but must not be retried on every render or block later candidates.
     if (driver.sale.verification?.state === 'historical' && checked?.state === 'unknown') continue;
+    const stale = (driver.holder === shadow ? changed : standardChanged)?.get(key);
+    if (stale) {
+      if (!candidates.length) candidates.push({ ...driver, holder:driver.holder === shadow ? cur : cur.standardGame,
+        key, prior:stale, changedCard:true });
+      break;
+    }
     if (driver.holder === shadow && retry?.has(key) && retry.get(key) === cur.ebayChecks?.results?.[key]) {
       if (!candidates.length) candidates.push({ ...driver, holder:cur, key, prior:retry.get(key) });
       break;
@@ -7331,23 +7360,6 @@ function floorEbayCandidates(cur, limit, early = false) {
     candidates.push({ ...driver, holder: driver.holder === shadow ? cur : cur.standardGame, key });
   }
   return candidates;
-}
-// A shorter search can supply delivery during or after an original check.
-// Reuse the bounded changed-price check before trusting a higher total.
-// Only the same transaction can fill a gap, never a different item or fee.
-function floorPlanRecoveredDelivery(cur) {
-  const direct = cur.directEbay;
-  if (direct?.retriedChangedPrice || !direct?.shortSearch?.sales?.length || !cur.ebayChecks?.results) return;
-  const paid = direct.shortSearch.sales.filter(row => row.shipping > 0 && ['sold','multi-sold'].includes(cur.ebayChecks.results[row.id]?.state));
-  if (!paid.length) return;
-  const primary = new Map((direct.result?.sales || []).map(row => [row.id, row]));
-  for (const row of paid) {
-    const prior = primary.get(row.id);
-    if (!prior || prior.shipping != null || prior.state !== 'sold') continue;
-    const merged = floorMergeCurrentEvidence(prior, row);
-    if (merged.shipping > 0 && (floorSaleLocation(merged) !== 'outside-north-america' || floorAllowsOverseasSellers(cur.product)))
-      floorPlanChangedOriginal(cur, direct, merged, prior);
-  }
 }
 async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => false,
   helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null) {
@@ -7366,7 +7378,6 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
   const ready = () => cur.gamestopStock?.state !== 'loading';
   const next = () => {
     if (cur.targetedEbay?.attempts && !ready()) return [];
-    floorPlanRecoveredDelivery(cur);
     return floorEbayCandidates(cur, cur.targetedEbay?.attempts ? 2 : 1, true);
   };
   if (!next().length) return;
@@ -7384,8 +7395,11 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
       const candidates = next();
       if (!candidates.length) break;
       state.attempts += candidates.length;
-      for (const { holder, key, prior } of candidates) {
-        if (prior) {
+      for (const { holder, key, prior, changedCard } of candidates) {
+        if (changedCard) {
+          (state.recheckedCards ||= new Set()).add(key);
+          state.checked.delete(key);
+        } else if (prior) {
           const search = cur.directEbay;
           // If two verified amounts changed, allow one runner-up only
           // when it can still set the price after the first recheck.
@@ -7692,9 +7706,11 @@ function floorSales(cur = floorCur, previewMatches = false) {
     const proof = high.verification;
     if (proof?.state === 'sold' && proof.saleCard?.direct && (proof.photoMatched || proof.textSupport === 'seller')) {
       high.confirmedHigh = true;
+      high.amazonPeerPrice = high.outlier.nextPrice;
       delete high.outlier;
     } else if (cur.probeIsolated && proof?.state === 'search') {
       high.checkIsolated = true;
+      high.amazonPeerPrice = high.outlier.nextPrice;
       delete high.outlier;
     }
   }
@@ -10721,7 +10737,10 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (renewedReferenceOnly) checks.push(`Amazon Renewed ${money(floorAmazonLowest(cur))} is above 2× PriceCharting ${GAME_CONDITIONS[cur.condition]} ${money(Number(cur.product[PC_FIELDS.market[cur.condition]]))} plus the $2 buffer; reference only. Eligible sales, GameStop and specific premiums still apply`);
   const game = !floorToyFamily(cur.product) && !floorIsHardware(cur.product);
   const expensiveGameBasis = game && !!sale && Math.max(sale.price, amz || 0) > FLOOR_EXPENSIVE_GAME + FLOOR_PRICE_CUTOFF_BUFFER;
-  const reference = Math.max(sale?.price || 0, gs || 0);
+  // Original evidence can validate a lone high sale for the shelf. It
+  // cannot also validate an extreme Amazon ask. Use its eligible runner-up
+  // for that comparison, including while planning the original check.
+  const reference = Math.max(sale?.amazonPeerPrice ?? sale?.price ?? 0, gs || 0);
   const aboveMarket = floorAmazonAboveMarket(amz, reference);
   const amazonOutlier = game && !expensiveGameBasis && aboveMarket;
   const eligibleAmazon = expensiveGameBasis || amazonOutlier ? null : amz;
@@ -10758,7 +10777,8 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (expensiveGameBasis) {
     checks.push('High-value game: eligible sold evidence or the lowest verified Amazon offer is above $502 ($500 plus the $2 buffer). Amazon is reference-only; GameStop minimum, specific adjustments and final rounding still apply');
   } else if (amazonOutlier) {
-    checks.push(`Amazon outlier ${money(amz)} is reference only. It exceeds ${FLOOR_AMAZON_OUTLIER}× the highest eligible eBay or GameStop price (${money(reference)}) plus $2.`);
+    const comparison = sale?.amazonPeerPrice ? 'the higher of the next eligible eBay sale and GameStop, excluding the isolated high sale' : 'the highest eligible eBay or GameStop price';
+    checks.push(`Amazon outlier ${money(amz)} is reference only. It exceeds ${FLOOR_AMAZON_OUTLIER}× ${comparison} (${money(reference)}) plus $2.`);
   } else if (aboveMarket) {
     checks.push(`Amazon's lowest offer (${money(amz)}) is more than ${FLOOR_AMAZON_OUTLIER}× eBay/GameStop plus the $2 buffer; verify the match and asking price`);
   } else if (sale && amz && Math.abs(amz - reference) > FLOOR_STEP) {

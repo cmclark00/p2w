@@ -682,6 +682,64 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     assert.equal(invoke('floorSales',game)[0].odd,true,'Changed price lost its supporting evidence');
   }
   console.log('PASS GT6 $59.88 to $60 from gallery or seller proof, missing-photo controls and independent sales');
+  // A catalog or no-postage photo check may finish before the delivered
+  // search card. It must neither carry over nor suppress a fresh review.
+  for (const [name,system,tag] of [['Blazblue: Continuum Shift Extend','Playstation Vita','PS Vita'],
+    ['Sonic Riders','Gamecube','Gamecube']]) {
+    const p={...product,'product-name':name,'console-name':system,'cib-price':2200};
+    for (const mode of ['catalog','postage','offer','wrong','ended','relist','below','conflict']) {
+      const title=name+' '+tag+' CIB Complete Tested';
+      const rows=[3999,1899,1800,1999,1700].map((price,i)=>{
+        const id=String(317818303895+i);
+        return {...sale(price,id,title),id,date:recentDate,state:'sold',conditionText:'Pre-Owned',shipping:[635,664,500,0,0][i]};
+      });
+      const top=rows[0], c=cur(p,[]);
+      c.quickPricingEnabled=true;
+      c.directEbay={result:{state:'ready',sales:rows}};
+      c.amazon={found:true,title:name,offers:[{price:6995,sub:'very_good'}]};
+      const card={direct:mode!=='catalog',title,date:recentDate,conditionText:'Pre-Owned',total:3999};
+      if(mode==='relist') card.date='2020-01-01';
+      if(mode==='offer') top.state='offer';
+      const stale={state:'sold',price:3999,photoMatched:true,saleCard:card};
+      c.ebayChecks={results:{[top.id]:stale,[rows[1].id]:{state:'sold',price:1899}}};
+      if(mode==='below') c.product={...p,'gamestop-price':8000};
+      const reads=[],photos=[];
+      ctx.photoApi=async(route,{body})=>{
+        photos.push(body.item);
+        return mode==='conflict'?{photo:'mismatch',observation:'Wrong game'}:{photo:'consistent',observation:'Matching game and case'};
+      };
+      vm.runInContext('api=photoApi',ctx);
+      const helper={targetedAvailable:async()=>true,checkTargeted:async(url,signal,fresh)=>{
+        reads.push([url,fresh]);
+        return {...top,title:mode==='wrong'?'Unrelated game':title,state:mode==='ended'?'ended':'sold',photos:page.photos};
+      }};
+      assert.equal(result(c).r.price,mode==='below'?8000:2500,name+' before '+mode);
+      invoke('floorEbayCandidates',c,2);
+      assert.equal(c.ebayChecks.results[top.id],stale,'Planning cannot approve or discard prior evidence');
+      for(let i=0;i<2;i++) await invoke('runFloorTargetedEbay',c,()=>{},()=>false,helper);
+      const skip=['offer','relist','below'].includes(mode);
+      assert.deepEqual(reads,skip?[]:[[top.url,true]],name+' '+mode);
+      const ok=['catalog','postage'].includes(mode);
+      assert.equal(result(c).r.price,mode==='below'?8000:ok?4500:2500,name+' '+mode);
+      if(!ok) continue;
+      assert.deepEqual(photos,[top.id]);
+      const b=result(c).b;
+      assert.equal(b.sale.price,4634);
+      assert.equal(b.amazonOutlier,true);
+      assert.ok(b.checks.some(note=>/isolated high sale.*25\.63/.test(note)));
+      c.product={...p,'gamestop-price':3500};
+      assert.equal(result(c).b.from,'amazon','GameStop can independently support the offer');
+      c.product=p;
+      for(const [ask,expected] of [[5326,'amazon'],[5327,'sale']]){
+        c.amazon.offers[0].price=ask;
+        assert.equal(result(c).b.from,expected,'Strict 2x runner-up plus $2 boundary');
+      }
+      c.amazon.offers[0].price=6995;
+      rows[2].price=3800;
+      assert.equal(result(c).b.from,'amazon','An independent close sale supports the higher comparison');
+    }
+  }
+  console.log('PASS late direct cards, fresh verification, isolated Amazon comparisons and rejection controls');
   const capped=cur(product,[50,40,25].map((n,i)=>({...sale(n*100,String(111111111111+i)),date:recentDate})));
   capped.quickPricingEnabled=true;
   capped.ebayChecks={results:{'111111111113':{state:'sold'}}};
