@@ -6265,10 +6265,46 @@ function floorComparisonReader(cur, helper) {
 // Catalog rows in two grades can point to one original. Reuse the exact
 // URL and attempt only within this scan. Re-evaluate grade, item price,
 // photos and description separately. A manual read never uses this map.
-function floorComparisonItem(cur, helper, url, retry, fresh = false) {
-  return floorComparisonRead(cur, floorComparisonItems, [url, retry, fresh],
-    () => floorPacedEbayRead(helper, cur.marketWindow?.ebayController?.signal,
-      () => helper.checkTargeted(url, cur.marketWindow?.ebayController?.signal, fresh)),
+let floorItemCacheAvailable = false;
+function floorItemCacheKey(sale) {
+  if (!auth.enabled || !auth.role || !floorItemCacheAvailable || !sale?.date
+    || floorSaleDateProblem(sale.date, new Date().toISOString().slice(0, 10))) return null;
+  const item = floorOriginalSaleUrl(sale.url)?.match(/^https:\/\/www\.ebay\.com\/itm\/(\d{9,15})\?nordt=true&rt=nc$/)?.[1];
+  const price = sale.itemPrice ?? sale.price;
+  return item && Number.isSafeInteger(price) && price > 0 && price < 100000000
+    ? {item, date:sale.date, price:String(price)} : null;
+}
+function floorOriginalMatches(item, params, now) {
+  return item?.source === 'browser-helper' && item.state === 'sold' && item.id === params.item
+    && item.price === Number(params.price) && typeof item.title === 'string' && !!item.title.trim()
+    && Number.isSafeInteger(now) && Number.isSafeInteger(item.checkedAt)
+    && item.checkedAt <= now && item.checkedAt > now - 86400;
+}
+async function floorReadOriginal(cur, helper, url, retry, fresh, sale) {
+  const signal = cur.marketWindow?.ebayController?.signal;
+  const params = floorItemCacheKey(sale);
+  if (params && !fresh && !retry && !cur.forceRankedEbaySearch && !cur.directEbay?.refreshPages && !signal?.aborted) {
+    try {
+      const cached = await api('ebay/item-cache', {params, signal:AbortSignal.timeout(1500)});
+      if (signal?.aborted) return {state:'unknown', reason:'cancelled'};
+      if (floorOriginalMatches(cached?.item, params, cached?.now)) return {...cached.item, sharedOriginal:true};
+    } catch (_) { /* An unavailable cache cannot establish a sale. */ }
+  }
+  return floorPacedEbayRead(helper, signal, () => helper.checkTargeted(url, signal, fresh));
+}
+function floorSaveOriginal(sale, result, verdict) {
+  const params = floorItemCacheKey(sale);
+  if (!params || verdict?.state !== 'sold' || result?.sharedOriginal
+    || !floorOriginalMatches(result, params, Math.floor(Date.now() / 1000))) return;
+  // Do not wait on storage or forward status prose, AI decisions or staff data.
+  const {id, price, title, source, checkedAt, state, conditionText, sellerCountry, locationSource, photos} = result;
+  void api('ebay/item-cache', {method:'POST', params, signal:AbortSignal.timeout(4000),
+    body:{id, price, title, source, checkedAt, state, conditionText, sellerCountry, locationSource, photos}})
+    .catch(() => { /* A competing register may already have saved this listing. */ });
+}
+function floorComparisonItem(cur, helper, url, retry, fresh = false, sale = null) {
+  return floorComparisonRead(cur, floorComparisonItems, [url, retry, fresh, sale?.date, sale?.itemPrice ?? sale?.price],
+    () => floorReadOriginal(cur, helper, url, retry, fresh, sale),
     value => value?.reason === 'ebay-service-error' || !!value?.id);
 }
 async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => false,
@@ -6356,6 +6392,8 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     const readCheckpoint = () => checkpointRequest ||= lookup(params, FLOOR_EBAY_PROGRESS_ROUTE);
     const checkpointTimer = useCache ? setTimeout(() => { if (!stopped()) readCheckpoint(); }, 150) : null;
     const [cleanCache, reviewCache] = useCache ? await Promise.all([lookup(params), lookup(reviewParams)]) : [null, null];
+    // Older Ubuntu releases only understand searches. Avoid a failing round trip per original.
+    if (cleanCache && cacheRequest === api) floorItemCacheAvailable = cleanCache.itemCache === true;
     if (useCache) clearTimeout(checkpointTimer);
     if (stopped()) return;
     if (useCache && (!cleanCache || !reviewCache)) state.cacheNote = 'Shared cache lookup unavailable';
@@ -6731,7 +6769,8 @@ function floorDirectSearchHtml(cur) {
   if (!s) return '';
   const r = s.result;
   const warnings = s.loading ? [] : floorSearchReviewWarnings(cur);
-  const source = r?.sharedCache === 'fresh' ? 'Shared eBay cache' : r?.sharedCache === 'refreshed' ? 'Shared eBay cache · recent sales checked' : 'Direct eBay';
+  const checked = r?.sharedCache === 'fresh' && r.checkedAt ? ' · checked ' + new Date(r.checkedAt * 1000).toLocaleString() : '';
+  const source = r?.sharedCache === 'fresh' ? 'Shared eBay cache' + checked : r?.sharedCache === 'refreshed' ? 'Shared eBay cache · recent sales checked' : 'Direct eBay';
   const pageNote = r?.savedPages ? ` · saved progress through page ${r.savedPages}`
     : r?.resumedPages ? ` · resumed on page ${r.resumedPages + 1}` : '';
   const note = s.loading ? s.shortSearch?.pending ? 'Checking a shorter eBay search…' : s.retryPage ? `Retrying eBay page ${s.retryPage} once…`
@@ -7424,7 +7463,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
         try {
           if (!state.checked.has(key)) {
             // Same eBay item can appear under both the variant and standard page.
-            state.checked.set(key, sale.url ? Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, false, !!prior)).catch(() => null) : Promise.resolve(null));
+            state.checked.set(key, sale.url ? Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, false, !!prior, sale)).catch(() => null) : Promise.resolve(null));
           }
           let result = await state.checked.get(key);
           if (stopped()) return;
@@ -7463,6 +7502,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
             return;
           }
           value = await reviewFloorEbaySale(cur, target, sale, result, () => stopped() || superseded(), cur.marketWindow?.ebayController?.signal);
+          if (!stopped() && !superseded()) floorSaveOriginal(sale, result, value);
           if (!stopped() && value.state === 'unknown' && superseded()) { delete holder.ebayChecks.results[key]; return; }
           if (result?.source === 'browser-helper' && result.state === 'unknown' && !result.id && !result.reason)
             value = { ...value, retryUnreadable:true };
