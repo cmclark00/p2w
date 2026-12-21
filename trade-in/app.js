@@ -4083,8 +4083,18 @@ function floorSaleBundle(title, product) {
   if (!BUNDLE_RE.test(title)) return false;
   if (!product || floorIsHardware(product) || floorToyFamily(product)) return true;
   const head = title.match(/^(?:nintendo )?(?:3ds|game ?boy(?: advance| color)?|gba|psp|ps ?vita)\b/i);
+  if (!head) return true;
+  // "PSP ... game A + game B" can be the catalog pair itself. Keep
+  // hardware, chargers and any other plus signs in the bundle check.
+  const pair = floorGamePair(product);
+  if (pair) {
+    const spelled = floorPairSpelling(title, pair);
+    const label = norm(spelled.slice(head[0].length));
+    if (/^(?:umd )?(?:dual|double|twin) ?pack\b/.test(label) || pair.games.some(game => label.startsWith(norm(game) + ' ')))
+      return BUNDLE_RE.test(floorCatalogJoin(spelled, product));
+  }
   const name = norm(floorVariantName(product));
-  if (!head || !name || !(norm(title.slice(head[0].length))+' ').startsWith(name+' ')) return true;
+  if (!name || !(norm(title.slice(head[0].length))+' ').startsWith(name+' ')) return true;
   const stripped = title.replace(/(?:\bwith\b|\bw\/|\+)\s*(?=(?:(?:the|original|authentic|oem|instruction)\s+)*(?:manual|case|box|inserts?|booklet|poster|map|registration card|reg card)\b)/gi,' ');
   return BUNDLE_RE.test(stripped);
 }
@@ -4626,11 +4636,21 @@ function floorXboxReissuePlatformMatch(candidate, product) {
 const floorMarketSearchPlatform = product => floorXbox360Reissue(product)
   ? String(product['console-name']).replace(/xbox one(?:\s*(?:[/|&]|and)?\s*xbox 360)?/i, 'Xbox 360')
   : product['console-name'];
+// Only explicitly cataloged two-game editions have a pair to search for.
+// A conjunction alone may just be part of an individual game's name.
+function floorGamePair(product) {
+  const label = String(product?.['product-name'] || '').match(/[\[(]\s*(dual|double|twin)[ -]+pack\s*[\])]/i);
+  if (!label || floorToyFamily(product) || floorIsHardware(product)) return null;
+  const name = floorVariantName(product);
+  const games = name.split(/[+&/]/.test(name) ? /[+&/]/ : /\band\b/i).map(s => s.trim());
+  if (games.length !== 2 || games.some(s => !floorTitleWords(s).length)) return null;
+  return { games, kind:label[1].toLowerCase() };
+}
 function floorStandardGame(product) {
   if (floorToyFamily(product) || floorIsHardware(product) || rhythmKind(product['product-name']) === 'bundle') return null;
-  // Budget reprints use their own version at every price, including full
-  // research. Never inherit a standard-release floor or Amazon fallback.
-  if (floorBudgetReprint(product)) return null;
+  // Budget reprints and retail pairs use their own version at every price.
+  // Never inherit a standard-release floor or Amazon fallback.
+  if (floorBudgetReprint(product) || floorGamePair(product)) return null;
   // PS1/PS2 black-label and reprint editions have independent markets. Do not
   // borrow a standard edition's sales, Amazon fallback or minimum price.
   if (/^(?:playstation(?: [12])?|ps[12]|psx)$/.test(floorGamePlatform(product))) return null;
@@ -5845,7 +5865,11 @@ function floorEbaySearchQuery(product) {
   let title = product['product-name'] || '';
   if (!floorIsHardware(product) && !floorToyFamily(product)) {
     title = floorVariantName(product);
-    if (floorScarfaceXboxProduct(product)) title = 'Scarface';
+    const pair = floorGamePair(product);
+    if (pair) {
+      const stems = pair.games.map(game => game.split(/:\s*|\s+[–—]\s+/)[0].trim());
+      title = (norm(stems[0]) === norm(stems[1]) ? pair.games : stems).join(' ');
+    } else if (floorScarfaceXboxProduct(product)) title = 'Scarface';
     else {
       // A multiword or numbered main title remains a useful query. Preserve
       // short franchise-only prefixes such as "Halo: Reach" or "F1: 2026".
@@ -6040,6 +6064,8 @@ async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadab
 }
 
 function floorSearchTitleWords(product) {
+  // The pair query already uses both titles. Don't shorten it to one game.
+  if (floorGamePair(product)) return [];
   const query = floorEbaySearchQuery(product), suffix = ' ' + floorEbaySystem(product);
   if (!suffix.trim() || !query.endsWith(suffix)) return [];
   return query.slice(0, -suffix.length).split(/\s+/);
@@ -8268,7 +8294,7 @@ function floorIdentityPlatformTitle(title) {
 // Join only the conjunctions inside the selected name. Otherwise splitting
 // "A & B and C" loses the selected "A & B" and hides the extra game.
 function floorCatalogJoin(title, product) {
-  const parts = floorVariantName(product).split(/[+&]|\band\b/i).map(floorTitleWords);
+  const parts = (floorGamePair(product)?.games || floorVariantName(product).split(/[+&]|\band\b/i)).map(floorTitleWords);
   if (parts.length < 2 || parts.some(p => !p.length)) return title;
   return title.replace(/\+|&|\/|\b(?:and|plus)\b/gi, (separator, index, text) => {
     const before = floorTitleWords(text.slice(0, index)), after = floorTitleWords(text.slice(index + separator.length));
@@ -10018,6 +10044,40 @@ const FLOOR_GAME_SET_LABELS = [
   /\bdeluxe[ -]+(?:box[ -]*)?set\b/i,
   /\bcollector(?:['’]?s)?[ -]+(?:box[ -]*)?set\b/i,
 ];
+function floorPairSpelling(title, pair) {
+  // A seller may omit a possessive apostrophe in either game's name.
+  for (const match of pair.games.join(' ').matchAll(/\b([a-z]{3,})['’]s\b/gi))
+    title = title.replace(new RegExp('\\b' + match[1] + 's\\b', 'gi'), match[0]);
+  return title;
+}
+function floorPairListing(title, pair, product) {
+  const label = /\b(dual|double|twin)[\s-]*pack\b/i;
+  if (title.match(label)?.[1].toLowerCase() !== pair.kind) return { mismatch:'Different named edition' };
+  title = floorPairSpelling(title, pair);
+  // Require separate evidence for each game, in either order. Sellers
+  // sometimes write a common series just once ("Pokemon Sword and Shield").
+  const [a,b] = pair.games.map(floorTitleWords);
+  let shared = 0;
+  while (shared < Math.min(a.length,b.length)-1 && a[shared] === b[shared]) shared++;
+  const words = ' ' + floorTitleWords(title).join(' ') + ' ';
+  const both = (first,second) => {
+    const name = ' ' + first.join(' ') + ' ';
+    return words.includes(name) && words.replace(name,' ').includes(' ' + second.slice(shared).join(' ') + ' ');
+  };
+  if (!both(a,b) && !both(b,a)) return { mismatch:'Listing does not confirm both games in the selected pack' };
+  // Keep negations outside the game names (e.g. "No More Heroes").
+  const contents = words.replace(' ' + a.join(' ') + ' ', ' game ').replace(' ' + b.join(' ') + ' ', ' game ');
+  if (/\b(?:missing|incomplete|not (?:included|complete)|only)\b/.test(contents)
+    || [...contents.matchAll(/\b(?:no|not|without|minus) (\w+)/g)].some(([,w]) =>
+      w === pair.kind || a.includes(w) || b.includes(w) || /^(?:game|umd|dis[ck]|cart|cartridge)s?$/.test(w)))
+    return { mismatch:'Incomplete or unconfirmed game pack' };
+  // UMD describes the PSP format, not a named expansion. Preserve
+  // the pack label and every other content, region and edition cue.
+  title = title.replace(label, pair.kind + ' pack').replace(/^nice!+\s+/i, '');
+  if (/^(?:psp|playstation portable)$/.test(floorGamePlatform(product)))
+    title = title.replace(/\bumd[\s-]+(?=(?:dual|double|twin) pack\b)/i, '');
+  return { title:floorCatalogJoin(title, product) };
+}
 function floorComputeListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
   if (!String(title || '').trim()) return 'Missing listing title; match needs review';
   if (!floorToyFamily(product) && !floorIsHardware(product) && !/\bhack(?:ed)?\b/i.test(product?.['product-name'] || '')) {
@@ -10027,6 +10087,14 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   }
   if (!floorToyFamily(product) && !floorIsHardware(product)) {
     const selectedName = product?.['product-name'] || '';
+    const pair = floorGamePair(product);
+    if (pair) {
+      const listing = floorPairListing(title, pair, product);
+      if (listing.mismatch) return listing.mismatch;
+      title = listing.title;
+      // A generic identity review cannot vouch for extra or missing games.
+      reviewedIdentity = false;
+    }
     for (const label of FLOOR_GAME_SET_LABELS) {
       if (label.test(title) && !label.test(selectedName)) return 'Different special edition set';
       if (label.test(selectedName) && !label.test(title)) return 'Selected edition set unconfirmed';
@@ -10297,9 +10365,9 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
     && !/\b(?:compatible|works (?:on|with)|playable on|plays on)\b/.test(platformText))
     platformText = (' ' + platformText + ' ').replace(' ' + catalogTitle + ' ', ' ').trim();
   const listedPlatforms = FLOOR_PLATFORMS.filter((re) => re.test(platformText));
-  // A matching import label cannot resolve a listing for multiple systems.
+  // A matching pack or import label cannot resolve multiple systems.
   // Ignore platform words inside the actual name (e.g. "Generation Genesis").
-  if (listedPlatforms.length > 1 && (floorAsianEnglishRecord(product) || /^asian? english\b/.test(norm(product['console-name'])))) {
+  if (listedPlatforms.length > 1 && (floorGamePair(product) || floorAsianEnglishRecord(product) || /^asian? english\b/.test(norm(product['console-name'])))) {
     const labels = (' ' + platformText + ' ').replace(' ' + catalogTitle + ' ', ' ');
     if (listedPlatforms.some(re => !wantedPlatforms.includes(re) && re.test(labels))) return 'Different platform';
   }

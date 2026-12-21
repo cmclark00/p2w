@@ -3279,6 +3279,56 @@ test('Initials cannot override release, platform, condition, catalog or transact
   assert.ok(invoke('floorListingMismatch','GTA V Xbox 360',{'product-name':'Grand Theft Auto IV','console-name':'Xbox 360'},'',true));
   assert.ok(invoke('floorListingMismatch','Sonic Adv 3 Dreamcast',{'product-name':'Sonic Adventure 2','console-name':'Dreamcast'},'',true));
 });
+test('Retail pairs search both games once and keep UMD sale evidence intact', () => {
+  const p = {id:'53929', 'product-name':"Syphon Filter: Logan's Shadow & Killzone: Liberation [Dual Pack]", 'console-name':'PSP', 'cib-price':2133};
+  const games = "Syphon Filter: Logan's Shadow + Killzone: Liberation";
+  assert.equal(invoke('floorEbaySearchQuery',p),'Syphon Filter Killzone PSP');
+  assert.equal(invoke('floorShortQuery',p,[0,1]),'');
+  assert.equal(invoke('floorStandardGame',p),null);
+  const sold = {state:'sold',conditionText:'Pre-Owned',locationSource:'ebay-located-in',date:new Date().toISOString().slice(0,10)};
+  const sales = [
+    {...sold,id:'136213739033',sellerCountry:'Canada',title:'SONY PSP - UMD Dual Pack: '+games,price:1039,shipping:1181},
+    {...sold,id:'267816611612',sellerCountry:'United States',title:'UMD Dual Pack: '+games+' Sony PSP',price:1297,shipping:540}
+  ];
+  const state = cur(p,{sales:{cib:[]},directEbay:{result:{state:'ready',sales}}});
+  const rows = invoke('floorSales',state);
+  assert.equal(rows.length,2);
+  for (const [i,sale] of rows.entries()) {
+    assert.equal(sale.title,sales[i].title);
+    assert.equal(sale.price,sales[i].price + sales[i].shipping);
+    assert.equal(sale.verification.state,'search');
+    assert.equal(invoke('floorEbaySearchMatches',sale),true);
+    assert.equal(sale.mismatch,null);
+    assert.equal(sale.odd,false);
+  }
+  const r = invoke('floorResult',state).r;
+  assert.equal(r.premiumBasis,2220);
+  assert.equal(r.price,2000);
+  for (const [product,title] of [
+    [p,'PSP UMD Dual-Pack: '+games+' CIB'],
+    [p,'Nice! PSP Dual Pack: '+games+' (Sony)'],
+    [p,'Dual Pack: Killzone Liberation / Syphon Filter Logans Shadow - PSP'],
+    [{...p,'product-name':'Secret Agent Clank & Daxter [Dual Pack]'},'PSP UMD Dual Pack Daxter + Secret Agent Clank'],
+    [{...p,'product-name':'Secret Agent Clank / Daxter [Twin Pack]'},'PSP UMD TwinPack Daxter + Secret Agent Clank'],
+    [{...p,'product-name':'Syphon Filter: Dark Mirror & SOCOM Fireteam Bravo [Dual Pack]'},'UMD Dual Pack: Syphon Filter Dark Mirror & SOCOM Fireteam Bravo PSP'],
+    [{'product-name':'Pokemon Sword & Pokemon Shield [Double Pack]','console-name':'Nintendo Switch'},'Pokemon Sword and Shield Double Pack Nintendo Switch']
+  ]) {
+    assert.equal(invoke('floorListingMismatch',title,product),null,title);
+    assert.equal(invoke('floorOdd',{title},'cib',null,product),false,title);
+    assert.equal(invoke('floorStandardGame',product),null);
+  }
+  const pack = 'PSP UMD Dual Pack '+games;
+  for (const title of [games+' Sony PSP Complete Tested', 'Sony PSP Lot '+games+' CIB MINT',
+    "PSP UMD Dual Pack Syphon Filter Logan's Shadow", 'PSP UMD Dual Pack Syphon Filter + SOCOM',
+    'PSP Twin Pack '+games, 'PS Vita Dual Pack '+games, pack+' / Xbox One', pack+' PAL', pack+' Limited Edition',
+    games+' PSP not a dual pack', pack+' not complete', pack+' game 2 only', pack+' No UMD PSP',
+    pack+' + Daxter', pack+' + Camo Pack', pack+' DLC Expansion', pack+' No Killzone', pack+' disc 1 only', pack+' Killzone missing'])
+    assert.ok(invoke('floorListingMismatch',title,p,'',true),title);
+  for (const title of [pack+' + charger',pack+' + PSP console',pack+' lot of 2','PSP 3000 UMD Dual Pack '+games])
+    assert.equal(invoke('floorOdd',{title},'cib',null,p),true,title);
+  assert.ok(invoke('floorListingMismatch',pack,{...p,'product-name':"Syphon Filter: Logan's Shadow"},'',true));
+});
+
 test('Short series names retain installment, subtitle and separate release checks during review', () => {
   const p = { 'product-name':"Crash Bandicoot 4: It's About Time", 'console-name':'Playstation 4' };
   for (const title of ["Crash 4: It's About Time PS4", 'PS4 Crash4 Its About Time', 'Crash IV: It’s About Time PS4']) {

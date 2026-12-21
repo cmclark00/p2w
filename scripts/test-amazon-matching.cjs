@@ -23,6 +23,27 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('PSP UMD Dual Packs retain both games through Amazon catalog and offer checks', async () => {
+    const p = {id:'53929', 'product-name':"Syphon Filter: Logan's Shadow & Killzone: Liberation [Dual Pack]",
+      'console-name':'PSP', upc:'711719876328', asin:'B000059TMB'};
+    const title = "Killzone: Liberation and Syphon Filter: Logan's Shadow PSP UMD Dual Pack";
+    const lookup = async (name,decision='match') => {
+      const item = {...candidate(p.asin,name,['PSP']),barcodes:[p.upc]};
+      const e = engine(async (route,params) => {
+        if (route === 'amazon/catalog') return {candidates:params.asin === p.asin ? [item] : []};
+        if (route === 'floor/ai-amazon') return {decision,source:'image',coverPlatform:'PSP'};
+        return offer(item,2499);
+      });
+      e.run('floorAiSet=true');
+      return e.fetch(p,'cib');
+    };
+    const result = await lookup(title);
+    assert.equal(result.title,title);
+    assert.equal(result.offers[0].price,2499);
+    assert.equal((await lookup(title,'mismatch')).found,false);
+    for (const bad of [title+' PEGI 16',title+' + Daxter',title.replace('UMD Dual Pack',''),"Syphon Filter: Logan's Shadow PSP UMD Dual Pack"])
+      assert.equal((await lookup(bad)).found,false,bad);
+  });
   await test('Short series names reach cover review, but only matching physical releases can supply offers', async () => {
     const cases = [
       ["Crash Bandicoot 4: It's About Time", 'Playstation 4', "Crash 4: It's About Time", 'B08BMDZBK8'],

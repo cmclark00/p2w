@@ -794,6 +794,12 @@ The site's **only server-side code**. Everything else is static.
     Standard/platform editions and selected extras remain eligible; named
     collections can advertise their included games. These filters run before
     source selection and do not modify premium settings or rounding rules.
+    Cataloged two-game Dual, Double and Twin Packs search eBay using both
+    games and skip the single-game fallback and shortened retry. Require
+    both games and the selected pack label even after identity review.
+    On PSP, UMD immediately before the label describes the media. The
+    matching rules still check other content, platform, region, condition
+    and edition evidence. A pair of loose games cannot establish the pack.
     Shortened series names such as "Crash 4: It's About Time" can reach
     identity review when a distinctive part of the series, the installment
     (if present in the selected title) and the full distinctive subtitle match.
