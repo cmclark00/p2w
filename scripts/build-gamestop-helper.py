@@ -8,6 +8,7 @@ root = Path(__file__).resolve().parents[1]
 source = root / 'trade-in' / 'browser-helper'
 files = ['manifest.json', 'background.js', 'bridge.js', 'stock-reader.js', 'ebay-background.js', 'ebay-reader.js', 'ebay-search-background.js', 'ebay-search-reader.js', 'EBAY-UPDATE.txt']
 manifest = json.loads((source / 'manifest.json').read_text(encoding='utf-8'))
+files += ['diagnostics.js', 'diagnostics.html', 'diagnostics-popup.js']
 files += list(manifest['icons'].values())
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--store-output', type=Path, help='Also create a Chrome Web Store ZIP with manifest.json at its root.')

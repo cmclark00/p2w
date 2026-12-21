@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Play2Win eBay diagnostics</title>
+<style>
+body{width:420px;margin:16px;background:#15171e;color:#f6f7fb;font:13px/1.5 system-ui}
+header,footer{display:flex;align-items:center;gap:10px}
+h1{font-size:18px;margin:0 auto 0 0}h2{font-size:14px;margin:14px 0 6px}
+button,a{background:#282d3b;color:#b6d7ff;padding:6px 10px;border:1px solid #454c61;border-radius:6px;cursor:pointer;text-decoration:none;font:inherit}
+p{color:#bcc3d4;margin:8px 0}#summary{color:white;font-weight:600}
+article{background:#222530;padding:8px 12px;margin:6px 0;border-left:3px solid #ffca44}
+strong,.error{color:#ffca44}section{max-height:148px;overflow:auto}
+table{width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse}
+th,td{text-align:left;padding:4px;border-bottom:1px solid #343844}
+th{position:sticky;top:0;background:#222530}th:last-child,td:last-child{text-align:right}
+footer{margin-top:12px}
+</style>
+<script src="diagnostics.js" defer></script>
+<script src="diagnostics-popup.js" defer></script>
+</head>
+<body>
+<header><h1>eBay diagnostics</h1><button id="refresh">Refresh</button></header>
+<p id="summary" role="status">Loading…</p>
+<h2>eBay error pages</h2>
+<section id="incidents"></section>
+<p>Each gap ends at the next full read started after the first error on the same page type. Idle time counts. The cause and exact downtime are unknown.</p>
+<h2>Helper activity · local time</h2>
+<section>
+<table><thead><tr><th>Finished</th><th>Page</th><th>Result</th><th>Time</th></tr></thead>
+<tbody id="activity"></tbody></table>
+</section>
+<p>A read means the page was readable. It does not verify a sale. Unreadable includes timeouts.</p>
+<footer><a id="save" download="play2win-ebay.csv" hidden>Save CSV</a><button id="clear">Clear log</button></footer>
+<p>Local to this profile. Last 500 helper pages, trimmed to 7 days on access. No cached replies or personal browsing.</p>
+</body>
+</html>

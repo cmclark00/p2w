@@ -31,6 +31,9 @@ async function finishEbaySearch(job, result) {
   }
   else if (job.waiters.length) ebaySearchCache.set(job.key, value);
   if (ebaySearchCache.size > 40) ebaySearchCache.delete(ebaySearchCache.keys().next().value);
+  if (job.tabId != null) globalThis.recordEbayRead?.('search', job.startedAt,
+    !job.waiters.length ? 'cancelled' : value.serviceError ? 'error' :
+    !valid ? 'unreadable' : value.partial ? 'partial' : 'read');
   for (const w of job.waiters) w.respond(value);
   if (job.tabId != null) try { await chrome.tabs.remove(job.tabId); } catch (_) {}
   pumpEbaySearch();
@@ -51,6 +54,7 @@ function pumpEbaySearch() {
   const job = [...ebaySearchJobs.values()].find(j => !j.done);
   if (!job) return;
   job.running = true;
+  job.startedAt = Date.now();
   ebaySearchWatch(job, 26000);
   chrome.tabs.create({ url: ebaySearchUrl(job.query, job.page, job.order, job.worldwide), active: false }).then(tab => {
     job.tabId = tab.id;

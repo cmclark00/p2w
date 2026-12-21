@@ -1714,12 +1714,12 @@ async function checkScarfaceShortSearch() {
   assert.equal((await overseas).state,'ready');
   // Reproduce a green header immediately followed by an unanswered search.
   const client = pageWindow.P2WEbayHelper, statuses = [];
-  worker.chrome.runtime.getManifest = () => ({ version:'1.1.21' });
+  worker.chrome.runtime.getManifest = () => ({ version:'1.1.22' });
   client.onStatus = h => statuses.push(invoke(ctx,'floorHelperStatusInfo',h).state);
   messages.length=0;
   const [header,available]=await Promise.all([client.status(),client.targetedAvailable()]);
   assert.equal(client.northAmerica,true);
-  assert.equal(header.version,'1.1.21'); assert.ok(available);
+  assert.equal(header.version,'1.1.22'); assert.ok(available);
   assert.equal(messages.length,1,'Concurrent checks share one live handshake');
   offline=true;
   const lost=await client.search(query);

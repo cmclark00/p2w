@@ -10,7 +10,7 @@
 <body><main>
   <a href="helper.html">Play2Win Market Helper</a>
   <h1>Extension privacy</h1>
-  <p class="muted">Effective October 26, 2026 · Play2Win Games</p>
+  <p class="muted">Effective December 21, 2026 · Play2Win Games</p>
   <p>The Play2Win Market Helper extension checks market references for the Play2Win pricing tool. This notice covers the extension. The <a href="../privacy.html">website privacy policy</a> covers the website separately.</p>
   <h2>What the helper reads</h2>
   <p>The helper receives a public game title/platform search query, a GameStop product URL or an eBay item URL from a Play2Win trade-in page. It opens that listing or an eBay sold search in a temporary background tab and reads the product title, item identifier, visible stock or sale status, and, for a confirmed eBay sale, the displayed US-dollar item price. Sold searches also read sold dates, condition labels, shipping charges, the listing’s visible seller-location label, accepted-offer signals and whether more result pages exist. It also handles temporary tab identifiers and check timestamps to route results and close its own tabs.</p>
@@ -20,6 +20,7 @@
   <p>Results are passed locally to the requesting Play2Win page in your browser so that it can show market evidence and calculate recommendations. The extension does not upload results to an extension analytics service or a separate database, and includes no advertising or analytics SDKs. It does not sell this information or use it for advertising, creditworthiness, or lending decisions.</p>
   <p>Opening a listing or sending the public product search query makes a normal HTTPS browser request to GameStop or eBay. Those sites receive ordinary browser request information, such as your IP address and any existing site cookies, and apply their own privacy policies. The helper does not read your cookies, passwords, payment information, personal messages, or general browsing history. Its page access is limited to Play2Win trade-in pages, GameStop product pages, eBay item pages and eBay search pages.</p>
   <h2>Retention and control</h2>
+  <p>Starting with version 1.1.22, this Chrome profile keeps a separate local diagnostic log of helper eBay checks. It records only start and finish times, page type and outcome. It excludes searches you make yourself, search terms, URLs, listing details and account data. The helper never uploads this log. It keeps at most 500 entries and removes entries older than seven days when reading or writing the log. Click the helper icon to view, export or clear it. Any CSV files you save remain separate.</p>
   <p>The extension keeps a bounded cache in service-worker memory, not permanent extension storage. Cached GameStop results are reused for up to 10 minutes and confirmed eBay item results for up to 24 hours and search results for up to 5 minutes; inconclusive results have shorter reuse periods. Entries may remain in memory until evicted or the worker stops. The requesting page keeps check results for its current workflow. Any saved pricing records are handled by the Play2Win website, not an extension database.</p>
   <p>Disable or remove the helper in Chrome’s extensions settings to stop its checks. Reload open Play2Win pages to clear their current check state. The helper closes only tabs it created.</p>
   <h2>Contact</h2>
