@@ -285,6 +285,66 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
       }
     }
   });
+  await test('Pre-played software can supply Loose Used offers without qualifying for New or CIB', async () => {
+    for (const [name, system, title] of [
+      ['Kirby and the Amazing Mirror','GameBoy Advance','Kirby The Amazing Mirror (Gameboy Advance) (Pre-Played - Game Only)'],
+      ['Metroid Fusion','GameBoy Advance','Metroid Fusion (Preplayed - Cart Only)'],
+      ['Super Mario Land','GameBoy','Super Mario Land Pre Played - Cartridge Only'],
+      ['Pokemon Crystal','GameBoy Color','Pokemon Crystal (Game Only)'],
+      ['Kirby Mass Attack','Nintendo DS','Kirby Mass Attack Pre-Owned - Game Card Only'],
+      ['Animal Crossing New Leaf','Nintendo 3DS','Animal Crossing New Leaf (Pre-Played - Game Only)'],
+      ['Persona 4 Golden','Playstation Vita','Persona 4 Golden Used - Card Only'],
+      ['Final Fantasy X','Playstation 2','Final Fantasy X (Pre-Played - Disc Only)']
+    ]) {
+      const p = {id:'1','product-name':name,'console-name':system};
+      const item = candidate('B000000963',title,[system]), calls = [];
+      const e = engine(async (route,x) => {
+        if (route === 'amazon/catalog') return {candidates:[item]};
+        if (route === 'floor/ai-amazon') return {decision:'match',source:'image',coverPlatform:system};
+        calls.push(x.cond);
+        return {...offer(item,1000),offers:x.cond === 'new' ? [{price:1000,sub:'new'}] :
+          [{price:7997,sub:'very_good'},{price:6920,sub:'acceptable'},{price:7952,sub:'very_good'}]};
+      });
+      e.run('floorAiSet=true');
+      e.ctx.a = await e.fetch(p,'loose');
+      assert.equal(e.run('floorAmazonLowest({product:p,condition,amazon:a})'),6920,title);
+      assert.equal(e.ctx.a.references.new,null,title);
+      assert.deepEqual(calls,['used'],title);
+      for (const grade of ['cib','new']) assert.equal((await e.fetch(p,grade)).found,false,title);
+    }
+  });
+  await test('Catalog usage labels survive shorter offer titles and never establish game identity', async () => {
+    const p = {id:'1','product-name':'Metroid Fusion','console-name':'GameBoy Advance'};
+    const plain = candidate('B000000964','Metroid Fusion',['Game Boy Advance']);
+    const lookup = async (title, condition, platforms=plain.platforms) => {
+      const e = engine(async (route,x) => route === 'amazon/catalog'
+        ? {candidates:[{...plain,title,platforms}]} : offer(plain,x.cond === 'new' ? 1000 : 4000));
+      return e.fetch(p,condition);
+    };
+    for (const label of ['Pre-Played','Pre Played','Preplayed','Pre-Owned','Used']) {
+      const title = plain.title+' ('+label+')';
+      for (const grade of ['loose','cib']) assert.equal((await lookup(title,grade)).offers[0].price,4000,title);
+      assert.equal((await lookup(title,'new')).found,false,title);
+    }
+    for (const title of ['Metroid Zero Mission','Metroid Fusion Box Only','Metroid Fusion Reproduction',
+      'Metroid Fusion Disc Only','Metroid Fusion Download Code Only','Metroid Fusion + Mario Bundle'])
+      assert.equal((await lookup(title+' (Pre-Played - Game Only)','loose')).found,false,title);
+    assert.equal((await lookup('Metroid Fusion (Pre-Played - Game Only)','loose',['Nintendo DS'])).found,false);
+  });
+  await test('Late game-only evidence removes just that listing’s New reference', async () => {
+    const a = candidate('B000000965'), b = candidate('B000000966');
+    const e = engine(async (route,x) => {
+      if (route === 'amazon/catalog') return x.pageToken
+        ? {candidates:[{...a,title:a.title+' (Pre-Played - Game Only)'}]}
+        : {candidates:[a,b],more:true,nextToken:'next'};
+      if (x.asin === a.asin) return offer(a,x.cond === 'used' ? 4000 : 1000);
+      return offer(b,x.cond === 'used' ? 6000 : 5000);
+    });
+    const result = await e.fetch();
+    assert.equal(result.references.new.asin,b.asin);
+    assert.equal(result.references.used.asin,a.asin);
+    assert.equal(result.offers[0].price,4000);
+  });
   await test('Catalog Game Only qualifiers do not discard valid Amazon references for separate software', async () => {
     for(const [name,platform] of [['DJ Hero','Playstation 3'],['Donkey Konga','Gamecube']]){
       const title=name+' (Game Only)', p={...product,'product-name':title,'console-name':platform};

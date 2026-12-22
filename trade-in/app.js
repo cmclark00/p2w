@@ -5216,6 +5216,10 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
       const referenceErrors = {};
       const identityReviews = new Map(), untitled = new Map();
       const observations = new Map(), conflicts = new Map(), catalogCovers = new Map();
+      // A shared catalog title can rule out New without disqualifying Used.
+      // Keep that restriction even if the offer or a later page omits it.
+      const usedOnly = new Set();
+      const compareNew = (asin, renewed) => cond === 'used' && !renewed && !usedOnly.has(asin);
       let finishCatalog;
       const catalogReady = new Promise(resolve => { finishCatalog = resolve; });
       let identityUnavailable = false, apiLimit = null;
@@ -5233,6 +5237,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
       function observe(item, barcode = false) {
         const asin = item?.asin;
         if (!/^[A-Z0-9]{10}$/.test(asin) || conflicts.has(asin)) return;
+        if (cond === 'used' && floorAmazonTitleCondition(item.title, product)) usedOnly.add(asin);
         // A second page may add a cover to an otherwise identical record.
         // Never pass client images to the review endpoint. It obtains them
         // independently from the same US ASIN.
@@ -5248,7 +5253,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
         const renewed = AMAZON_RENEWED_RE.test(title);
         const issue = x => {
           const evidence = { ...x, title:named(x) ? x.title : title,
-            renewedFallback:renewed, newReference:cond === 'used' && !renewed };
+            renewedFallback:renewed, newReference:compareNew(asin, renewed) };
           const mismatch = previewIssue(evidence, condition, false);
           // An uncertain subtitle cannot overrule a verified barcode. Still
           // test that record's platform, description and manufacturer.
@@ -5372,7 +5377,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
           }
           if (renewedFallback && !AMAZON_RENEWED_RE.test(c.title)) return false;
           seen.add(c.asin);
-          const flags = { renewedFallback, newReference: cond === 'used' && !renewedFallback };
+          const flags = { renewedFallback, newReference: compareNew(c.asin, renewedFallback) };
           let reason = previewIssue({ ...c, ...flags }, condition, fallback);
           // Earlier fields may disqualify this ASIN, never establish a
           // match. The complete record has to pass independently above.
@@ -5385,7 +5390,10 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
           if (!reason && !renewedFallback) regularCandidates.set(c.asin, { ...c, matchMethod });
           return !reason;
         });
-        const tasks = matching.flatMap(c => (renewedFallback || cond === 'used' ? ['used', 'new'] : [cond]).map(offerCond => ({ c, offerCond })));
+        const tasks = matching.flatMap(c => {
+          const grades = renewedFallback || compareNew(c.asin, renewedFallback) ? ['used', 'new'] : [cond];
+          return grades.map(offerCond => ({ c, offerCond }));
+        });
         const results = await Promise.allSettled(tasks.map(async ({ c, offerCond }) => {
           // A renewed ASIN may carry New offers; that is still a renewed item,
           // never evidence for the original game's sealed condition.
@@ -5414,8 +5422,12 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
       const priced = () => {
         // Apply late conflicts before deciding whether fallback searches
         // are needed and before assembling prices, publishers and MSRP.
-        for (let i = verified.length - 1; i >= 0 && conflicts.size; i--) {
+        for (let i = verified.length - 1; i >= 0; i--) {
           const { asin, title } = verified[i], reason = conflicts.get(asin);
+          if (!reason && verified[i].newReference && usedOnly.has(asin)) {
+            verified.splice(i, 1);
+            continue;
+          }
           if (!reason) continue;
           verified.splice(i, 1);
           if (!rejected.some(r => r.asin === asin && r.reason === reason)) rejected.push({ asin, title, reason });
@@ -10606,6 +10618,14 @@ function floorAmazonConsoleAccessory(title, product) {
   return !!fit && floorAmazonPlatformConfirmed({title:fit[1]}, product)
     && !floorAmazonPlatformConfirmed({title:label.slice(0,fit.index)}, product);
 }
+function floorAmazonTitleCondition(title, product) {
+  if (!title || floorToyFamily(product) || floorIsHardware(product)) return '';
+  const media = floorMediaLabel(title, product);
+  // A separately cataloged "(Game Only)" release can exclude a controller.
+  const contents = FLOOR_GAME_ONLY_LABEL.test(product['product-name']) ? media.replace(FLOOR_GAME_ONLY_LABEL, ' ') : media;
+  if (floorExplicitLooseMedia(media, product) || NOT_COMPLETE_RE.test(contents)) return 'loose';
+  return /\b(?:pre ?(?:played|owned)|used)\b/.test(norm(title)) ? 'used' : '';
+}
 function floorAmazonMismatch(cur, catalogPreview = false) {
   if (!cur.amazon?.found) return null;
   if (floorAmazonStandaloneGuide(cur.amazon.title, cur.product)) return 'Standalone guide or manual';
@@ -10620,11 +10640,9 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
   if (!floorIsHardware(cur.product) && !floorToyFamily(cur.product)) {
     const grade = cur.amazon.newReference && !catalogPreview ? 'new' : cur.condition;
     const title = floorMediaLabel(cur.amazon.title, cur.product);
-    // A stock image or a high seller grade cannot turn a disc-only
-    // product into a boxed reference. Game-only can exclude a peripheral.
-    if (grade !== 'loose' && (floorExplicitLooseMedia(title,cur.product)
-      || /\b(?:dis[ck]s?|cart|cartridge|umd)[\s-]+only\b/i.test(title)))
-      return 'Amazon title identifies an incomplete copy';
+    const usage = floorAmazonTitleCondition(cur.amazon.title, cur.product);
+    if (grade !== 'loose' && usage === 'loose') return 'Amazon title identifies an incomplete copy';
+    if (grade === 'new' && usage === 'used') return 'Amazon title identifies a pre-owned copy';
     const issue = floorGameMediaMismatch(title, cur.product)
       || floorAmazonDescriptionMismatch(cur.amazon, cur.product, grade);
     if (issue) return issue;
@@ -10658,6 +10676,8 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
     ? title?.replace(/\s+\(NSW\)\s*$/i, '') : title;
   const baseTitle = floorAmazonPrintBonus(cur.amazon, cur.product) ? retailTitle.replace(AMAZON_EXCLUSIVE, ' ') : retailTitle;
   let matchingTitle = edition ? `${baseTitle} [${edition}]` : baseTitle;
+  if (!floorIsHardware(cur.product) && !floorToyFamily(cur.product))
+    matchingTitle = matchingTitle?.replace(/\bpreplayed\b/gi, 'pre-played');
   // A platform word in an exact title ("Wii Party U") can point to
   // another generation. Require the selected platform independently
   // from the catalog or cover. Extra seller wording still stands.
