@@ -3318,6 +3318,21 @@ test('Retail pairs search both games once and keep UMD sale evidence intact', ()
     assert.equal(invoke('floorStandardGame',product),null);
   }
   const pack = 'PSP UMD Dual Pack '+games;
+  for (const [product,title] of [
+    [p,'NEW UMD Dual Pack: '+games+' (Sony...'],
+    [{'product-name':'Miami Vice','console-name':'PSP'},'NEW Miami Vice PSP']
+  ]) {
+    const row = {...sales[0],title,price:2499,shipping:0};
+    const sample = cur(product,{sales:{cib:[]},directEbay:{result:{state:'ready',sales:[row]}}});
+    const excluded = invoke('floorSales',sample)[0];
+    assert.ok(excluded.odd);
+    assert.match(excluded.mismatch,/Condition conflict/,title);
+    assert.equal(invoke('floorSaleGroup',excluded),'condition');
+    row.title=title.replace(/^NEW /,'Like New ');
+    assert.equal(invoke('floorSales',sample)[0].odd,false,row.title);
+    row.title=title.replace(/^NEW /,'')+' Like New';
+    assert.equal(invoke('floorSales',sample)[0].odd,false,row.title);
+  }
   for (const title of [games+' Sony PSP Complete Tested', 'Sony PSP Lot '+games+' CIB MINT',
     "PSP UMD Dual Pack Syphon Filter Logan's Shadow", 'PSP UMD Dual Pack Syphon Filter + SOCOM',
     'PSP Twin Pack '+games, 'PS Vita Dual Pack '+games, pack+' / Xbox One', pack+' PAL', pack+' Limited Edition',
@@ -6539,7 +6554,6 @@ async function testAiListingReview() {
       ambiguous,
       {title:'SEALED Brain Age (Nintendo DS, 2005) 3DS BRAND NEW',price:1801},
       {title:'Nintendo DS Brain Age Game New Sealed',price:1499},
-      {title:'Brain Age 1 (Nintendo DS, 2006) Brand New Sealed',price:1499},
     ],cib:[]}}});
     const imageCalls = [];
     const confirmed = {photo:'consistent',photosRead:true,observation:'ESRB E, Nintendo DS, Brain Age, Train Your Brain in Minutes a Day!'};
@@ -6560,11 +6574,19 @@ async function testAiListingReview() {
     context.window.P2WEbayHelper = {checkTargeted:async () => original};
     const checked = await checkPhotos();
     assert.deepEqual(imageCalls,[['floor/ai-sale',original.id,false,true]]);
-    assert.ok(checked[0].odd && checked[1].titlePhoto.confirmed && checked[1].confirmedHigh);
+    assert.ok(checked[0].odd && checked[1].titlePhoto.confirmed && !checked[1].outlier);
     assert.equal(run('floorResult(testPhoto).r.price'),3000);
     assert.match(run('floorQuickSalesHtml(testPhoto, floorResult(testPhoto).b)'),/Title confirmed by photos/);
     await run('runFloorAi(testPhoto)');
     assert.equal(imageCalls.length,1,'redraw does not review the same item again');
+    const lower = {title:'Brain Age 1 (Nintendo DS, 2006) Brand New Sealed',price:1499};
+    context.testPhoto.quickSales.sales.new.push(lower);
+    assert.ok(run('floorQuickSales(testPhoto)[1].outlier'),'verified sale and photos cannot override the isolated gap');
+    assert.equal(run('floorResult(testPhoto).r.price'),2000);
+    const isolated = makeScan();
+    isolated.quickSales.sales.new.push(lower);
+    await checkPhotos(isolated);
+    assert.equal(imageCalls.length,0,'skip original photos for isolated prices');
     context.window.P2WEbayHelper = {checkTargeted:async () => ({...original,state:'ended'})};
     assert.equal((await checkPhotos())[1].odd,true);
     assert.equal(imageCalls.length,0,'ended originals cannot be recovered by a photo');
@@ -6584,11 +6606,11 @@ async function testAiListingReview() {
     delete context.AbortController;
     delete context.window.P2WEbayHelper;
     const noProof = await checkPhotos();
-    assert.ok(noProof[1].titlePhoto.confirmed && noProof[1].outlier,'photo alone cannot verify isolated price');
+    context.testPhoto.quickSales.sales.new.push(lower);
+    assert.ok(noProof[1].titlePhoto.confirmed && run('floorQuickSales(testPhoto)[1].outlier'),'photo alone cannot verify isolated price');
     assert.equal(run('floorResult(testPhoto).r.price'),2000);
     reply = body => body.retryPhoto ? confirmed : {photo:'unclear',photosRead:false};
     const ordinary = makeScan();
-    ordinary.quickSales.sales.new.pop();
     assert.equal((await checkPhotos(ordinary))[1].odd,false);
     assert.deepEqual(imageCalls.map(row => row[2]),[false,true]);
     assert.equal(run('floorResult(testPhoto).r.price'),3000);

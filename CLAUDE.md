@@ -604,9 +604,9 @@ The site's **only server-side code**. Everything else is static.
     an isolated high sale among at least four comparables (1.5× the next sale
     or $5 above it, whichever is greater, plus $2). With AI enabled, the
     highest unresolved title that could raise the price gets an original
-    photo check with one retry. A confirmed title still needs independent
-    helper verification of the exact sold amount to clear the isolated
-    gap in quick pricing. The 3× plus $2 ceiling always applies.
+    photo check with one retry. Skip isolated high prices in automatic
+    photo review. Even an exact sold amount and matching photos cannot
+    clear the price gap. The 3× plus $2 ceiling always applies.
     For Loose, automatically
     check the original seller descriptions of higher ambiguous candidates, two
     at a time, for explicit packaging evidence. On a live scan, also check the
@@ -800,6 +800,12 @@ The site's **only server-side code**. Everything else is static.
     On PSP, UMD immediately before the label describes the media. The
     matching rules still check other content, platform, region, condition
     and edition evidence. A pair of loose games cannot establish the pack.
+    A used eBay card rejected for a leading New claim is flagged under
+    Condition / packaging. Keep genuine game names containing New intact.
+    For Amazon covers, an optional trailing "The Game" requires matching
+    catalog wording, platform and release evidence. Preserve the entire
+    base title, numbers and edition. An Amazon grade alone cannot resolve
+    contradictory cover evidence.
     Shortened series names such as "Crash 4: It's About Time" can reach
     identity review when a distinctive part of the series, the installment
     (if present in the selected title) and the full distinctive subtitle match.
@@ -926,9 +932,11 @@ The site's **only server-side code**. Everything else is static.
     gap and median-group tests exclude only above that buffered limit. Toy
     thresholds, specific premiums, minimums, condition/date/identity checks,
     sports cutoff, MSRP and rounding tiers keep their explicit policies.
-    It then flags an isolated highest sale when
-    at least four comparable sales remain and it is at least 50% AND $5
-    above the next highest (`FLOOR_SALE_OUTLIER_MIN/RATIO/GAP`). Only that
+    With at least four comparable sales, the isolated high sale stays
+    reference only when it exceeds max(1.5 × next price, next price + $5)
+    plus $2. Photos, seller descriptions and sale confirmation cannot clear
+    the gap. A separate eligible sale can close it. This applies to quick
+    and full pricing, including standard-game comparisons. Only that
     single highest sale is excluded by the isolated-sale check. A separate
     small-group check catches two or three high sales when the group is a
     strict minority, at least three lower comparables remain, and its lowest

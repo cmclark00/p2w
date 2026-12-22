@@ -6851,9 +6851,9 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
   if (candidate.saleCard?.direct && sale.shipping == null && !floorIsHardware(target.product))
     candidate.saleCard.awaitingDelivery = true;
   const basis = floorBasis(cur);
-  const checkDescription = !!sale.checkIsolated || !floorShelfSettled(cur, basis);
+  const checkDescription = !floorShelfSettled(cur, basis);
   const photos = Array.isArray(result.photos) ? result.photos : [];
-  const requirePhoto = !floorIsHardware(target.product) && checkDescription && (sale.checkIsolated || floorSaleCouldRaisePrice(cur, target, sale));
+  const requirePhoto = !floorIsHardware(target.product) && checkDescription && floorSaleCouldRaisePrice(cur, target, sale);
   if (!ambiguous && !photos.length && !checkDescription) return original;
   let photoIssue, detail;
   // Do not start another paid photo request for a discarded scan. A
@@ -7231,13 +7231,10 @@ function floorQuickSales(cur, previewMatches = false) {
   const normal = sales.filter(s => !s.odd && !s.outlier);
   if (normal.length >= FLOOR_SALE_OUTLIER_MIN) {
     const [top, next] = normal;
-    // A matching photo alone cannot vouch for an isolated price.
+    // A verified transaction still needs independent price support.
     if (top.price > Math.max(next.price * FLOOR_SALE_OUTLIER_RATIO, next.price + FLOOR_SALE_OUTLIER_GAP) + FLOOR_PRICE_CUTOFF_BUFFER) {
-      if (top.aiTitleMatch && top.titlePhoto?.confirmed && top.titlePhoto.sold) top.confirmedHigh = true;
-      else {
-        top.outlier = { nextPrice: next.price, lowerCount: normal.length - 1 };
-        top.exclusion = `Isolated high sale; next comparable ${money(next.price)}`;
-      }
+      top.outlier = { nextPrice: next.price, lowerCount: normal.length - 1 };
+      top.exclusion = `Isolated high sale · reference only · next comparable ${money(next.price)}`;
     }
   }
   return sales;
@@ -7270,9 +7267,8 @@ function floorBasis(cur = floorCur) {
   const checkedSales = [cur, b.standardReference?.cur].filter(Boolean).flatMap(c => floorSales(c));
   const photoHolds = checkedSales.filter(s => s.verification?.state === 'photo-unclear');
   const textSupport = driver?.sale.verification?.textSupport;
-  const highSale = driver?.sale.confirmedHigh;
   const evidenceWarning = textSupport ? 'No original photos \u00b7 ' + (textSupport === 'seller' ? 'seller description matched' : 'comparable sale matched')
-    : highSale ? 'High sale confirmed with original photos' : '';
+    : '';
   const photoReview = photoHolds.length > 0 || !!evidenceWarning;
   const topHold = photoHolds.reduce((top, sale) => !top || top.price < sale.price ? sale : top, null);
   const photoWarning = topHold && (!b.basis || topHold.price > b.basis)
@@ -7302,7 +7298,6 @@ function floorBasis(cur = floorCur) {
     : historical ? 'Historical PriceCharting sale retained. Its date is highlighted; current eBay sold status is unavailable. Review the evidence or Product Research before labeling.'
     : 'Price needs review: some eBay evidence could not be verified. Recent unreadable checked listings are skipped, not treated as sold. Review the marked listings or Product Research before labeling.';
   const checks = [...b.checks, message];
-  if (highSale) checks.push('This sale is unusually high compared with the next match. The original sold price and listing evidence were checked.');
   if (interrupted && b.from === 'sale' && b.sale?.verification?.state === 'sold' && b.basis === b.sale.price) {
     const guide = Number(cur.product?.[PC_FIELDS.market[cur.condition]]);
     checks.push('The confirmed ' + money(b.basis) + ' sale sets the basis. Higher listings up to '
@@ -7345,10 +7340,6 @@ function floorEbayCandidates(cur, limit, early = false) {
   const changed = floorChangedCards(cur, cur.directEbay, shadow, retried);
   const standardChanged = shadow.standardGame && floorChangedCards(
     { ...cur.standardGame, condition:cur.condition }, cur.directEbay?.standard, shadow.standardGame, retried);
-  if (floorAiSet && cur.quickPricingEnabled) {
-    shadow.probeIsolated = true;
-    if (shadow.standardGame) shadow.standardGame.probeIsolated = true;
-  }
   // Plan from available evidence while stock/Amazon/siblings load.
   // These provisional changes never publish a price or alter real source status.
   if (early && floorUnverifiedBasis(cur).waiting) {
@@ -7444,7 +7435,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
         let value;
         // A source can finish while the helper is reading this item. Keep
         // the raw response for a later re-plan, never a half-reviewed sale.
-        const superseded = () => holder === cur && !prior && !sale.checkIsolated
+        const superseded = () => holder === cur && !prior
           && (sale.price < floorGs(cur.product) || sale.price < floorAmazonLowest(cur))
           && sale.price < floorResearchMinimum(cur, cur.amazon?.found && !floorGsFor(cur) ? floorSales(cur) : null);
         try {
@@ -7580,10 +7571,18 @@ function floorSales(cur = floorCur, previewMatches = false) {
     const titleIssue = floorSaleListingMismatch(s, cur.product);
     const aiTitleMatch = floorAiTitleMatch(cur, s, false, titleIssue);
     const reconsider = aiTitleMatch || previewMatches && FLOOR_AI_AMBIGUOUS.has(titleIssue);
-    const mismatch = floorSaleDateProblem(s.date, today)
+    let mismatch = floorSaleDateProblem(s.date, today)
       || (reconsider ? floorSaleListingMismatch(s, cur.product, s.title, true) : titleIssue) || floorLooseConditionMismatch(s.title, cur.condition, cur.product)
       || (s.conditionUnknown ? 'Packaging/condition unconfirmed — review' : null) || floorAiMismatch(cur, s, false);
-    const invalid = !!mismatch || floorOdd(s, cur.condition, rhythm, cur.product) || s.price > cap
+    const odd = !mismatch && floorOdd(s, cur.condition, rhythm, cur.product);
+    // Explain conflicting evidence without treating a used search grade
+    // as proof that an advertised new copy is open.
+    if (odd && s.directEbay && cur.condition !== 'new' && floorEbayUsedCondition(s.conditionText)
+      && !floorToyFamily(cur.product) && !floorIsHardware(cur.product)
+      && !/\bnew\b/i.test(cur.product['product-name']) && /^new\b/i.test(s.title.trim())
+      && !floorOdd({...s,title:s.title.trim().replace(/^new\b/i,'').trim()},cur.condition,rhythm,cur.product))
+      mismatch = 'Condition conflict — listed as used but advertised as new';
+    const invalid = !!mismatch || odd || s.price > cap
       || (!floorConsoleProduct(cur.product) && HOME_CONSOLE_RE.test(s.title));
     let checked = cur.ebayChecks?.results[floorSaleKey(s)];
     // Research must not revive the same ended or hidden-price transaction
@@ -7723,23 +7722,8 @@ function floorSales(cur = floorCur, previewMatches = false) {
       break;
     }
   }
-  // A single high sold card can merit an original check. Only the planning
-  // copy can probe it. Keep guide caps and median-group exclusions intact.
-  const high = normal[0];
-  if (high?.outlier && !high.outlier.groupCount && high.directEbay
-    && high.searchVerification?.state === 'search' && high.shipping != null
-    && high.date >= cutoff && high.date <= today && !floorToyFamily(cur.product) && !floorIsHardware(cur.product)) {
-    const proof = high.verification;
-    if (proof?.state === 'sold' && proof.saleCard?.direct && (proof.photoMatched || proof.textSupport === 'seller')) {
-      high.confirmedHigh = true;
-      high.amazonPeerPrice = high.outlier.nextPrice;
-      delete high.outlier;
-    } else if (cur.probeIsolated && proof?.state === 'search') {
-      high.checkIsolated = true;
-      high.amazonPeerPrice = high.outlier.nextPrice;
-      delete high.outlier;
-    }
-  }
+  // Evidence from this listing can confirm the sale, but only another
+  // eligible transaction can close the price gap on the next calculation.
   return sales;
 }
 
@@ -10087,6 +10071,10 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   }
   if (!floorToyFamily(product) && !floorIsHardware(product)) {
     const selectedName = product?.['product-name'] || '';
+    // Only remove a complete edge grade for identity. Condition checks
+    // still see the original title including any standalone New claim.
+    if (!/\blike[ -]+new\b/i.test(selectedName))
+      title = title.replace(/^\s*like[ -]+new\b[\s:!-]+|[\s:!-]+\blike[ -]+new[!\s]*$/gi, ' ').trim();
     const pair = floorGamePair(product);
     if (pair) {
       const listing = floorPairListing(title, pair, product);
@@ -10849,10 +10837,7 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (renewedReferenceOnly) checks.push(`Amazon Renewed ${money(floorAmazonLowest(cur))} is above 2× PriceCharting ${GAME_CONDITIONS[cur.condition]} ${money(Number(cur.product[PC_FIELDS.market[cur.condition]]))} plus the $2 buffer; reference only. Eligible sales, GameStop and specific premiums still apply`);
   const game = !floorToyFamily(cur.product) && !floorIsHardware(cur.product);
   const expensiveGameBasis = game && !!sale && Math.max(sale.price, amz || 0) > FLOOR_EXPENSIVE_GAME + FLOOR_PRICE_CUTOFF_BUFFER;
-  // Original evidence can validate a lone high sale for the shelf. It
-  // cannot also validate an extreme Amazon ask. Use its eligible runner-up
-  // for that comparison, including while planning the original check.
-  const reference = Math.max(sale?.amazonPeerPrice ?? sale?.price ?? 0, gs || 0);
+  const reference = Math.max(sale?.price ?? 0, gs || 0);
   const aboveMarket = floorAmazonAboveMarket(amz, reference);
   const amazonOutlier = game && !expensiveGameBasis && aboveMarket;
   const eligibleAmazon = expensiveGameBasis || amazonOutlier ? null : amz;
@@ -10889,7 +10874,7 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (expensiveGameBasis) {
     checks.push('High-value game: eligible sold evidence or the lowest verified Amazon offer is above $502 ($500 plus the $2 buffer). Amazon is reference-only; GameStop minimum, specific adjustments and final rounding still apply');
   } else if (amazonOutlier) {
-    const comparison = sale?.amazonPeerPrice ? 'the higher of the next eligible eBay sale and GameStop, excluding the isolated high sale' : 'the highest eligible eBay or GameStop price';
+    const comparison = 'the highest eligible eBay or GameStop price';
     checks.push(`Amazon outlier ${money(amz)} is reference only. It exceeds ${FLOOR_AMAZON_OUTLIER}× ${comparison} (${money(reference)}) plus $2.`);
   } else if (aboveMarket) {
     checks.push(`Amazon's lowest offer (${money(amz)}) is more than ${FLOOR_AMAZON_OUTLIER}× eBay/GameStop plus the $2 buffer; verify the match and asking price`);
@@ -11275,14 +11260,12 @@ function runFloorAi(cur, owner = cur) {
   if (contenders.size) {
     // Run the complete eligibility pipeline hypothetically. An identity decision
     // cannot cure an ended sale, a condition mismatch, a price outlier, etc.
-    const preview = quick ? floorQuickSales(raw, true) : floorSales({ ...raw, probeIsolated:true }, true);
-    // An isolated quick sale also needs independent proof of the sold
-    // amount. Never inspect a hard price cap or a group of high outliers.
-    photoLeader = preview.find(s => !s.odd && (!s.outlier || quick && s.outlier.nextPrice)
+    const preview = quick ? floorQuickSales(raw, true) : floorSales(raw, true);
+    photoLeader = preview.find(s => !s.odd && !s.outlier
       && s.price > best && contenders.has(floorAiListingKey(s)) && !state.checked.has(floorAiListingKey(s))
       && /^\d{9,15}$/.test(floorSaleKey(s))
       && (!s.directEbay || contenders.get(floorAiListingKey(s)) !== 'Listing does not confirm the selected game or product'));
-    const candidates = preview.filter(s => !s.odd && !s.outlier && !s.checkIsolated && contenders.has(floorAiListingKey(s))
+    const candidates = preview.filter(s => !s.odd && !s.outlier && contenders.has(floorAiListingKey(s))
       && !state.checked.has(floorAiListingKey(s)));
     // A full series and subtitle around an extra number are stronger evidence
     // than one shared franchise word. Keep the same bounded review request.
@@ -11958,7 +11941,7 @@ function renderFloorPricer() {
             <li>Outside the recent Switch fixed-price rule, specific premiums and deductions take priority. PriceCharting is the last fallback.</li>
             <li>General high-sale outlier filters do not apply when a specific pricing rule matches. Invalid listings remain excluded.</li>
             <li>If the original photos are still missing after one retry, a confirmed sale needs an exact title plus seller evidence or another independently verified sale within 20% of the higher total. Review these prices. A conflicting or inconclusive photo cannot use this fallback.</li>
-            <li>A single unusually high direct sale needs matching original photos or supporting seller text before it can qualify for review. PriceCharting caps and group exclusions still apply.</li>
+            <li>With at least four comparable sales, an isolated high sale stays reference only until another eligible sale supports the price. Photos and seller text can confirm the item but cannot establish the market price.</li>
             <li>General rounding (except toy steps): through $80, nearest $5 ($22 → $20; $22.50 → $25; $27.99 → $30). Over $80 through $500, nearest $10 or $25. Above $500, nearest $50. Round once after adjustments; ties up.</li>
           </ul>` : ''}
         </details>

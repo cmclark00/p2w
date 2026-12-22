@@ -226,6 +226,26 @@ function floor_ai_same_cover_title(string $cover, string $wanted, string $catalo
       && floor_ai_cover_platform(substr($listed, strlen($name) + 1)) === floor_ai_cover_platform($platform)));
   };
   if ($read === $target) return $corroborates($read);
+  // A movie tie-in can print "The Game" on the box while the guide and
+  // Amazon use the short name. Compare literal words before the colon
+  // normalizer can turn "The Game" into a generic "Game" suffix.
+  $box = $full(str_replace(':', ' ', $plainCover));
+  $guide = $full(str_replace(':', ' ', $plainWanted));
+  if ($box === $guide . ' the game' || $guide === $box . ' the game') {
+    $base = strlen($box) < strlen($guide) ? $box : $guide;
+    if (!preg_match('/\p{L}{3}/u', $base)) return false;
+    $entry = $full(str_replace(':', ' ', $possessive($catalog)));
+    // When the guide alone has the subtitle, require it in the catalog.
+    foreach (array_unique([$guide, $box]) as $name) {
+      if ($name === $base && $guide !== $base) continue;
+      if ($entry === $name) return true;
+      if (!str_starts_with($entry, $name . ' ')) continue;
+      $suffix = substr($entry, strlen($name) + 1);
+      $suffix = preg_replace('/^(?:sony (?=ps|playstation)|microsoft (?=xbox))/', '', $suffix);
+      if (floor_ai_cover_platform($suffix) === floor_ai_cover_platform($platform)) return true;
+    }
+    return false;
+  }
   // A single league label may identify a season only when the full
   // catalog agrees with the box or the requested game. The caller still
   // requires the matching platform banner and consistent release context.
@@ -380,7 +400,7 @@ function floor_ai_amazon(array $raw, string $key): void {
     $format['required'][] = 'ps1Case';
     $request['instructions'] .= ' For PS1 identify the photographed retail packaging separately from the title. A visibly tall original PlayStation retail case with its full outline is long_box, including tall plastic jewel longboxes. The ordinary nearly square CD jewel case is jewel_case. A cropped artwork scan, loose disc, indeterminate perspective, unrelated image or conflicting pictured case formats is unclear. Use the physical case edges, not the image dimensions or the presence of PlayStation lettering. A matching game name or barcode cannot override a different case format.';
   }
-  floor_ai_cached(hash('sha256', 'amazon-identity-v8|' . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
+  floor_ai_cached(hash('sha256', 'amazon-identity-v9|' . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
     $response = floor_ai_request($request, $key);
     if (($response['status'] ?? '') === 'completed') foreach ($response['output'] ?? [] as $message) {
       foreach ($message['content'] ?? [] as $part) {

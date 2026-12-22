@@ -609,9 +609,9 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     assert.equal(result(game).r.price,retry==='consistent'?6000:1500);
     if(retry==='unclear') assert.match(invoke('floorBasis',game).photoWarning,/\$59\.88 excluded/);
   }
-  // Screenshot-shaped pool: the $59.88 original is an isolated high
-  // before the helper even gets to see the photos. Prices in cents.
-  for (const mode of ['gallery','seller','conflict','inconclusive','ended','bare','image mismatch','guide cap']) {
+  // A nearby second sale allows original checks. Isolated prices stay
+  // reference only, even after a manual original check.
+  for (const mode of ['isolated','gallery','seller','conflict','inconclusive','ended','bare','image mismatch','guide cap']) {
     const highPrice=mode==='guide cap'?9000:5988;
     const rows=[gtTitle,'** Clean Disc ** Ps3 Gran Turismo 6 Anniversary Ed. PlayStation 3, 2014 PS3',
       'Gran Turismo 6 Anniversary Edition PS3 PlayStation 3 Tested CIB Free Shipping',
@@ -621,6 +621,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
         return {...sale([highPrice,2799,2999,2299,2197][i],id,title),id,state:'sold',date:recentDate,
           shipping:[0,599,0,645,699][i],conditionText:i?'Pre-Owned':'New (Other)'};
       });
+    if(mode!=='isolated') rows[2].price=4200;
     const game=cur(gt,[sale(1500,'407413124036','Gran Turismo 6 Anniversary Edition Sony PlayStation 3, 2013')]);
     game.quickPricingEnabled=true;
     game.directEbay={result:{state:'ready',sales:rows}};
@@ -644,12 +645,11 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     if (['gallery','seller'].includes(mode)) {
       assert.equal(b.basis,5988,mode);
       assert.equal(r.price,6000,mode);
-      assert.equal(b.ebayReview,true);
-      assert.match(b.photoWarning,mode==='gallery'?/original photos/:/seller description matched/);
+      if(mode==='seller') assert.match(b.photoWarning,/seller description matched/);
       assert.deepEqual(calls,mode==='gallery'?[false]:[false,true]);
     } else {
-      assert.equal(r.price,3500,mode);
-      if (['ended','guide cap'].includes(mode)) assert.equal(calls.length,0);
+      assert.equal(r.price,mode==='isolated'?3500:4000,mode);
+      if (['isolated','ended','guide cap'].includes(mode)) assert.equal(calls.length,0);
     }
   }
   // A title can rely on a second independently verified sale, never
@@ -681,7 +681,39 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     game.sales.cib[0].price=4588;
     assert.equal(invoke('floorSales',game)[0].odd,true,'Changed price lost its supporting evidence');
   }
-  console.log('PASS GT6 $59.88 to $60 from gallery or seller proof, missing-photo controls and independent sales');
+  console.log('PASS GT6 isolated sale held, supported prices, missing-photo controls and independent sales');
+  // An original check confirms a transaction, not independent price support.
+  {
+    const item = {'product-name':'Miami Vice','console-name':'PSP','cib-price':1675};
+    const c=cur(item,[]);
+    const rows=[[4000,623],[1795,721],[1660,692],[1599,500]].map(([price,shipping],i)=>{
+      const id=String(318931294235+i);
+      return {...sale(price,id,i?'Miami Vice: The Game (Sony PSP) Complete W/ Manual':'Miami Vice - PlayStation Portable (Psp)'),
+        id,shipping,date:recentDate,state:'sold',conditionText:i<2?'New (Other)':'Pre-Owned'};
+    });
+    c.directEbay={result:{state:'ready',sales:rows}};
+    c.quickPricingEnabled=true;
+    c.amazon={found:true,title:'Miami Vice - Sony PSP',platforms:['Sony PSP'],offers:[{price:1857,sub:'very_good'}],
+      amazonIdentity:{decision:'match',source:'image',coverPlatform:'PSP'}};
+    const checked=c.ebayChecks={results:{}};
+    for(const row of invoke('floorSales',c).slice(0,2))
+      checked.results[row.id]={...invoke('floorEbayResult',row,item,rows.find(r=>r.id===row.id),'cib'),photoMatched:true};
+    const high=checked.results[rows[0].id];
+    assert.equal(high.state,'sold');
+    for(const proof of [high,{...high,photoMatched:false,textSupport:'seller'}]){
+      checked.results[rows[0].id]=proof;
+      assert.equal(invoke('floorSales',c)[0].outlier.nextPrice,2516);
+      assert.equal(result(c).b.sale.price,2516);
+      assert.equal(result(c).r.price,2500);
+    }
+    rows.push({...rows[0]});
+    assert.equal(result(c).r.price,2500,'duplicate sale cannot support itself');
+    rows.pop();
+    rows.push({...rows[1],id:'222333444555',url:'https://www.ebay.com/itm/222333444555',price:3400});
+    assert.equal(result(c).r.price,4500,'another eligible transaction closes the price gap');
+    rows.at(-1).state='offer';
+    assert.equal(result(c).r.price,2500,'hidden offers cannot support a high sale');
+  }
   // A catalog or no-postage photo check may finish before the delivered
   // search card. It must neither carry over nor suppress a fresh review.
   for (const [name,system,tag] of [['Blazblue: Continuum Shift Extend','Playstation Vita','PS Vita'],
@@ -694,6 +726,8 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
         return {...sale(price,id,title),id,date:recentDate,state:'sold',conditionText:'Pre-Owned',shipping:[635,664,500,0,0][i]};
       });
       const top=rows[0], c=cur(p,[]);
+      const isolated=mode==='catalog'||mode==='postage';
+      if(!isolated) rows.splice(3);
       c.quickPricingEnabled=true;
       c.directEbay={result:{state:'ready',sales:rows}};
       c.amazon={found:true,title:name,offers:[{price:6995,sub:'very_good'}]};
@@ -717,16 +751,15 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
       invoke('floorEbayCandidates',c,2);
       assert.equal(c.ebayChecks.results[top.id],stale,'Planning cannot approve or discard prior evidence');
       for(let i=0;i<2;i++) await invoke('runFloorTargetedEbay',c,()=>{},()=>false,helper);
-      const skip=['offer','relist','below'].includes(mode);
+      const skip=isolated||['offer','relist','below'].includes(mode);
       assert.deepEqual(reads,skip?[]:[[top.url,true]],name+' '+mode);
-      const ok=['catalog','postage'].includes(mode);
-      assert.equal(result(c).r.price,mode==='below'?8000:ok?4500:2500,name+' '+mode);
-      if(!ok) continue;
-      assert.deepEqual(photos,[top.id]);
+      assert.equal(result(c).r.price,mode==='below'?8000:2500,name+' '+mode);
+      if(!isolated) continue;
+      assert.deepEqual(photos,[]);
       const b=result(c).b;
-      assert.equal(b.sale.price,4634);
+      assert.equal(b.sale.price,2563);
       assert.equal(b.amazonOutlier,true);
-      assert.ok(b.checks.some(note=>/isolated high sale.*25\.63/.test(note)));
+      assert.equal(invoke('floorSales',c)[0].verification.state,'changed');
       c.product={...p,'gamestop-price':3500};
       assert.equal(result(c).b.from,'amazon','GameStop can independently support the offer');
       c.product=p;
@@ -736,7 +769,16 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
       }
       c.amazon.offers[0].price=6995;
       rows[2].price=3800;
+      c.ebayChecks.results[rows[2].id]={state:'sold',price:3800};
+      assert.equal(result(c).b.sale.price,2563,'$43 delivered is itself isolated while the top card is stale');
+      rows[2].price=3300;
+      c.ebayChecks.results[rows[2].id]={state:'sold',price:3300};
       assert.equal(result(c).b.from,'amazon','An independent close sale supports the higher comparison');
+      c.amazon={found:false};
+      await invoke('runFloorTargetedEbay',c,()=>{},()=>false,helper);
+      assert.deepEqual(reads,[[top.url,true]],'recheck fresh delivery once another sale supports the price');
+      assert.deepEqual(photos,[top.id]);
+      assert.equal(result(c).r.price,4500);
     }
   }
   console.log('PASS late direct cards, fresh verification, isolated Amazon comparisons and rejection controls');

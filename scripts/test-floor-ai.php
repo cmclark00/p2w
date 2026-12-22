@@ -192,6 +192,28 @@ try {
     if ($actual['decision'] !== $expected || ($expected === 'match' && (!str_contains($actual['evidence'],'MADDEN NFL 27')
         || !str_contains($actual['evidence'],'PS5') || $actual['source'] !== 'image'))) throw new RuntimeException('Cover verification regression ' . $i);
   }
+  foreach ([
+    ['Miami Vice','Miami Vice: The Game','Miami Vice - Sony PSP','PSP','PSP','match'],
+    ['Miami Vice','Miami Vice The Game','Miami Vice - Sony PSP (Renewed)','PSP','PlayStation Portable','match'],
+    ['The Simpsons','The Simpsons: The Game','The Simpsons - Xbox 360','Xbox 360','Xbox 360','match'],
+    ['Transformers: The Game','Transformers','Transformers: The Game - Wii','Wii','Wii','match'],
+    ['Transformers: The Game','Transformers','Transformers - Wii','Wii','Wii','unclear'],
+    ['Miami Vice','Miami Vice: The Game','Miami Vice - Sony PSP PAL','PSP','PSP','unclear'],
+    ['Miami Vice','Miami Vice: The Game','Miami Vice - Sony PSP','PSP','PS Vita','unclear'],
+    ['Miami Vice','Miami Vice: The Game','Miami Vice - Sony PS Vita','PSP','PSP','unclear'],
+    ['Miami Vice','Miami Vice: The Game','Miami Vice - UMD Movie','PSP','PSP','unclear'],
+    ['Miami Vice','Miami Vice: The Game 2','Miami Vice - PSP','PSP','PSP','unclear'],
+    ['Miami Vice','Miami Vice: The Game Deluxe','Miami Vice - PSP','PSP','PSP','unclear'],
+    ['Miami Vice','Miami Vice: Game','Miami Vice - PSP','PSP','PSP','unclear'],
+  ] as [$wanted,$read,$catalog,$system,$banner,$expected]) {
+    $row = array_replace($cover, ['coverGame'=>$read,'coverPlatform'=>$banner]);
+    $target = ['game'=>$wanted,'platform'=>$system];
+    $decision = floor_ai_amazon_decision($row, ['title'=>$catalog], $amazonPhotos, $target);
+    if ($decision['decision'] !== $expected) throw new RuntimeException("Game suffix failed for $read / $catalog / $banner");
+    $row['releaseContext'] = 'unclear';
+    if (floor_ai_amazon_decision($row, ['title'=>$catalog], $amazonPhotos, $target)['decision'] === 'match')
+      throw new RuntimeException("Unclear release was accepted for $read");
+  }
   // A condition tag may follow the catalog title even when the printed title
   // needs independent corroboration (for example, "&" versus "and").
   foreach ([
