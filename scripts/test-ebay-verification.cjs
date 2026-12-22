@@ -55,11 +55,30 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     await get(dated,{},false,true);
     assert.equal(tabs,7,'Price, date and explicit rechecks bypass the old original');
     assert.equal(reads,4);
+    const unreadable = {source:'browser-helper',state:'unknown',checkedAt:now};
+    invoke('floorRememberOriginal',dated,unreadable);
+    assert.equal((await get()).sharedOriginal,true,'A verified shared original wins over a local failure');
     store.values().next().value.checkedAt = now - 86400;
+    assert.equal((await get()).recentlyUnreadable,true);
+    await get({...dated,itemPrice:3100});
+    await get({...dated,title:'A new listing'});
+    await get({...dated,date:new Date(Date.now()-86400000).toISOString().slice(0,10)});
+    await get(dated,{directEbay:{refreshPages:true}});
+    await get(dated,{},true);
+    await get(dated,{},false,true);
+    assert.equal(tabs,13,'A different transaction or an explicit check still reads the original');
+    invoke('floorRememberOriginal',dated,{...unreadable,checkedAt:now-300});
     await get();
+    assert.equal(tabs,14,'The pause expires five minutes after the failed read');
+    for (const reason of ['cancelled','ebay-service-error','helper-disconnected']) {
+      invoke('floorRememberOriginal',dated,{...unreadable,reason});
+      assert.equal((await get()).state,'sold',reason);
+    }
+    invoke('floorRememberOriginal',dated,unreadable);
+    invoke('floorRememberOriginal',dated,raw);
     ctx.api=async()=>{throw new Error('Cache unreachable');};
     await get();
-    assert.equal(tabs,9,'Expired data and cache outages fall back');
+    assert.equal(tabs,18,'A recovered original clears the pause even during a cache outage');
     vm.runInContext('auth.enabled=false; auth.role=null; floorItemCacheAvailable=false',ctx);
     ctx.api = originalApi;
   }
@@ -129,6 +148,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   // Do not retry automatically, or revive offers or a different transaction.
   for (const [name,system] of [['Sonic Riders','Gamecube'],['Ico','Playstation 2']]) {
     for (const mode of ['recover','offer','changed','offline','wrong','outage','cancel','unclear']) {
+      vm.runInContext('floorUnreadableItems.clear()',ctx); // Each independent scenario reuses the same synthetic IDs.
       const game={...product,id:'987','product-name':name,'console-name':system};
       const c=cur(game,[]),calls=[];
       const cards=[4400,4100,3200].map((price,i)=>{

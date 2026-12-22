@@ -1198,6 +1198,55 @@ async function checkScarfaceShortSearch() {
     assert.ok(!invoke(ctx,'floorSales',game).some(row => row.id === pair[0].id && !row.odd && !row.outlier && !row.exclusion),name);
   }
 
+  // A second scan can reuse the other cards from the same ranked pages.
+  // An unreadable original is never a verified transaction or a final rejection.
+  for (const [name, system, tag, high, low, guide] of [
+    ['Mario Kart 8 Deluxe', 'Nintendo Switch', 'Switch', 8491, 5900, 3800],
+    ['Burnout 3 Takedown', 'Xbox', 'Xbox', 3795, 3199, 1564],
+  ]) {
+    const create = () => ({...searchCur(), product:{id:'37433', 'product-name':name, 'console-name':system, 'cib-price':guide}});
+    const title = name+' '+tag+' Complete CIB Tested';
+    const first = {...comp(301,'Pre-Owned',title),price:high,date:day(-3)};
+    const bundle = {...comp(302,'Pre-Owned',title+' Bundle Lot of 4 Games'),price:high-1,date:day(-2)};
+    const second = {...comp(303,'Pre-Owned',title),price:low,date:day(-1)};
+    const record = {checkedAt:now,fullAt:now,more:true,coverageId:first.id,sales:[first,bundle,second]};
+    const request = async (route,{params,method}) => method === 'POST' ? {} : {now,fresh:true,
+      entry:route === 'ebay/sales-cache' && params.query.startsWith('[unreadable cards] ') ? record : null};
+    const calls = [];
+    let searches = 0;
+    const helper = {
+      search:async()=>{ searches++; return {...ready([second]),more:false}; },
+      targetedAvailable:async()=>true,
+      checkTargeted:async url=>{
+        calls.push(url);
+        return url === first.url ? {state:'unknown',source:'browser-helper'}
+          : {...second,state:'sold',source:'browser-helper'};
+      }
+    };
+    for (let scan=0; scan<2; scan++) {
+      const game = create();
+      await cachedScan(game,helper,request);
+      await invoke(ctx,'runFloorTargetedEbay',game,()=>{},()=>false,helper);
+      await cachedScan(game,helper,request);
+      assert.equal(searches,0,name+' reuses the ranked pages');
+      assert.equal(game.ebayChecks.results[first.id].recentlyUnreadable,!!scan);
+      assert.equal(game.ebayChecks.results[second.id].state,'sold');
+      assert.equal(result(game).b.basis,low);
+      assert.equal(result(game).b.ebayReview,true);
+      if (scan) assert.match(result(game).b.photoWarning,/last 5 minutes/);
+      assert.equal(game.directEbay.result.partial,true);
+      assert.equal(game.directEbay.result.coverageId,first.id);
+      assert.ok(rows(game).find(row=>row.id===bundle.id)?.odd);
+      const snapshot = game.directEbay.result;
+      const remains = (changes, list=rows(game)) => invoke(ctx,'floorRankedMatchRemains',{...snapshot,...changes},list);
+      assert.equal(remains({originalRankedRows:false}),false,'Cheaper recent-only evidence cannot replace ranked coverage');
+      assert.equal(remains({originalRankedRows:false,more:false}),true);
+      assert.equal(remains({},rows(game).map(row=>row.id===second.id ? {...row,shipping:null} : row)),false);
+      assert.equal(remains({},rows(game).filter(row=>row.id!==second.id)),false);
+    }
+    assert.deepEqual(calls,[first.url,second.url,second.url],name+' checks the next original on both scans');
+  }
+
   const offlineCache = searchCur();
   await cachedScan(offlineCache, cacheHelper, async () => { throw Error('cache offline'); });
   assert.deepEqual(ranked, [1, 1, 1, 1, 1, 1], 'A cache outage falls back to the ordinary helper');
