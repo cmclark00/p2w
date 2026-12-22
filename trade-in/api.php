@@ -25,6 +25,7 @@
  *   GET  history (of=settings|hardware)  manager: saved versions, newest first
  *   GET  pc/sales (id)           recent sold listings from a game's PriceCharting page (floor pricing)
  *   GET/POST ebay/sales-cache    shared sold-search data by product, query and condition (floor pricing)
+ *   GET/POST ebay/item-cache     shared single-sale originals by listing, date and price
  *   GET  floor/ai-usage          manager: uncached OpenAI request count for the current UTC day
  *   POST floor/history (staff) / GET floor/history (manager)   floor price decisions
  *   GET  floor-sessions (id)     saved floor-pricing sessions: list, or one session with its items
@@ -1340,6 +1341,13 @@ switch ("$method $route") {
     if (($_GET['store'] ?? '') === 'site') ebay_sales_cache_request($method, $_GET);
     require_once __DIR__ . '/ebay-cache-upstream.php';
     ebay_sales_cache_upstream($method, $_GET);
+
+  case 'GET ebay/item-cache':
+  case 'POST ebay/item-cache':
+    require_role('staff');
+    require_once __DIR__ . '/ebay-sales-cache.php';
+    require_once __DIR__ . '/ebay-cache-upstream.php';
+    ebay_sales_cache_upstream($method, $_GET, true);
 
   case 'GET ebay/search-progress':
   case 'POST ebay/search-progress':

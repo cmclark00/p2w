@@ -1,6 +1,7 @@
 <?php
-// Staff-only cache of normalized search cards. Original item checks still run in the browser.
+// Staff-only cache. Incomplete scans and original listings have separate lifetimes.
 const EBAY_SALES_FRESH_SECONDS = 300;
+const EBAY_CONFIRMED_SECONDS = 86400;
 // Completed snapshots use newest-first revalidation and bounded capacity, without a time limit.
 const EBAY_SALES_MAX_ROWS = 1000;
 const EBAY_SALES_MAX_BYTES = 1250000;
@@ -29,16 +30,103 @@ function ebay_sales_cache_body(): string {
   return $raw;
 }
 
+// Only clean, anchored searches qualify for the longer window. The staff site
+// applies this using the cache host's clock, including during a rolling upgrade.
+function ebay_sales_cache_fresh(array $params, ?array $entry, int $now): bool {
+  if (!$entry || !is_int($entry['checkedAt'] ?? null) || $entry['checkedAt'] > $now) return false;
+  $age = $now - $entry['checkedAt'];
+  if ($age < EBAY_SALES_FRESH_SECONDS) return true;
+  if ($age >= EBAY_CONFIRMED_SECONDS || isset($entry['pages']) || empty($entry['coverageId'])
+    || str_starts_with($params['query'], '[unreadable cards] ')) return false;
+  foreach ($entry['sales'] ?? [] as $sale) {
+    if ($sale['id'] === $entry['coverageId']) {
+      return $sale['state'] === 'sold' && isset($sale['shipping']) && !empty($sale['sellerCountry']);
+    }
+  }
+  return false;
+}
+
 function ebay_sales_cache_request(string $method, array $params, bool $progress = false): void {
+  if (!$progress && isset($params['item'])) {
+    ebay_item_cache_request($method, $params);
+    return;
+  }
   $file = ebay_sales_cache_file($params, $progress);
   $now = time();
   if ($method === 'GET') {
     $entry = ebay_sales_cache_read($file, $now);
-    respond(200, ['now' => $now, 'fresh' => $entry !== null && $entry['checkedAt'] > $now - EBAY_SALES_FRESH_SECONDS, 'entry' => $entry]);
+    respond(200, ['now' => $now, 'fresh' => ebay_sales_cache_fresh($params, $entry, $now), 'entry' => $entry,
+      'itemCache' => true]);
   }
   $input = json_decode(ebay_sales_cache_body(), true);
   if (!is_array($input)) fail(400, 'Expected a JSON object.');
   ebay_sales_cache_write($file, $input, $now, $progress);
+}
+
+// One item number can cover more than one sale. Bind the raw original to
+// the exact sale date and price (excluding shipping). Never share decisions.
+function ebay_item_cache_file(array $params): string {
+  $item = $params['item'] ?? null;
+  $date = $params['date'] ?? null;
+  $price = $params['price'] ?? null;
+  if (!is_string($item) || !preg_match('/^\d{9,15}$/D', $item)
+    || !is_string($date) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/D', $date, $d)
+    || !checkdate((int)$d[2], (int)$d[3], (int)$d[1])
+    || !is_string($price) || !preg_match('/^[1-9]\d{0,7}$/D', $price)) fail(400, 'Invalid original listing key.');
+  return data_path('ebay-originals-v1') . '/' . hash('sha256', "$item|$date|$price") . '.json';
+}
+
+function ebay_item_cache_normalize(array $params, array $input, int $now): array {
+  $checked = $input['checkedAt'] ?? null;
+  if (($input['state'] ?? '') !== 'sold' || ($input['source'] ?? '') !== 'browser-helper'
+    || ($input['id'] ?? '') !== $params['item'] || ($input['price'] ?? null) !== (int)$params['price']
+    || !is_int($checked) || $checked > $now || $checked <= $now - EBAY_CONFIRMED_SECONDS
+    || !is_string($input['title'] ?? null) || trim($input['title']) === '' || strlen($input['title']) > 2000) {
+    fail(400, 'Invalid original sale.');
+  }
+  $item = array_intersect_key($input, array_flip(['id', 'price', 'title', 'state', 'source', 'checkedAt']));
+  foreach (['conditionText' => 400, 'sellerCountry' => 480] as $field => $limit) {
+    if (!array_key_exists($field, $input)) continue;
+    if (!is_string($input[$field]) || strlen($input[$field]) > $limit) fail(400, 'Invalid listing field.');
+    $item[$field] = $input[$field];
+  }
+  if (isset($item['sellerCountry'])) {
+    if (($input['locationSource'] ?? null) !== 'ebay-located-in') fail(400, 'Invalid listing location.');
+    $item['locationSource'] = 'ebay-located-in';
+  }
+  $photos = $input['photos'] ?? [];
+  if (!is_array($photos) || count($photos) > 3) fail(400, 'Invalid listing photos.');
+  foreach ($photos as $photo) {
+    if (!is_string($photo) || !preg_match('#^https://i\.ebayimg\.com/images/g/[\w~-]{1,160}/s-l\d{2,4}\.(?:jpe?g|png|webp)$#iD', $photo)) {
+      fail(400, 'Invalid listing photo.');
+    }
+  }
+  $item['photos'] = array_values($photos);
+  return $item;
+}
+
+function ebay_item_cache_read(string $file, int $now): ?array {
+  $item = json_decode((string)@file_get_contents($file, false, null, 0, 16384), true);
+  $checked = $item['checkedAt'] ?? null;
+  return is_int($checked) && $checked <= $now && $checked > $now - EBAY_CONFIRMED_SECONDS ? $item : null;
+}
+
+function ebay_item_cache_request(string $method, array $params): void {
+  $file = ebay_item_cache_file($params);
+  $now = time();
+  if ($method === 'GET') respond(200, ['now' => $now, 'item' => ebay_item_cache_read($file, $now)]);
+  $input = json_decode(ebay_sales_cache_body(), true);
+  if (!is_array($input)) fail(400, 'Expected an original listing.');
+  ebay_item_cache_write($file, $params, $input, $now);
+}
+
+function ebay_item_cache_write(string $file, array $params, array $input, int $now): void {
+  $item = ebay_item_cache_normalize($params, $input, $now);
+  ebay_cache_store($file, $now, false, function () use ($file, $item, $now) {
+    $prior = ebay_item_cache_read($file, $now);
+    if ($prior && $prior['checkedAt'] >= $item['checkedAt']) fail(409, 'Newer listing already cached.');
+    return $item;
+  });
 }
 
 function ebay_sales_cache_read(string $file, int $now): ?array {
@@ -120,6 +208,22 @@ function ebay_sales_cache_write(string $file, array $input, int $now, bool $prog
   $progressFields = $progress ? ebay_search_progress_fields($input) : [];
   if ($coverageId !== null && ($sales[$coverageId]['state'] ?? null) !== 'sold') fail(400, 'Missing eBay sale used for search coverage.');
 
+  ebay_cache_store($file, $now, $progress, function () use ($file, $now, $revision, $startedAt, $mode, $more, $coverageId, $sales, $progressFields) {
+    $previous = ebay_sales_cache_read($file, $now);
+    if (($previous['revision'] ?? null) !== $revision || $startedAt < ($previous['checkedAt'] ?? 0)
+      || ($mode === 'recent' && (!$previous || $more !== $previous['more'] || $coverageId !== $previous['coverageId']))) {
+      fail(409, 'Shared eBay cache changed during the search.');
+    }
+    return [
+      'revision' => bin2hex(random_bytes(12)),
+      'checkedAt' => $startedAt,
+      'fullAt' => $mode === 'full' ? $startedAt : $previous['fullAt'],
+      'coverageId' => $coverageId, 'more' => $more, 'sales' => array_values($sales),
+    ] + $progressFields;
+  });
+}
+
+function ebay_cache_store(string $file, int $now, bool $progress, callable $makeEntry): void {
   $dir = dirname($file);
   if (!is_dir($dir) && !@mkdir($dir, 0700) && !is_dir($dir)) fail(503, 'Shared eBay cache unavailable.');
   $lock = @fopen($dir . '/write.lock', 'c');
@@ -129,18 +233,8 @@ function ebay_sales_cache_write(string $file, array $input, int $now, bool $prog
     fail(503, 'Shared eBay cache busy.');
   }
   try {
-    // Compare against the version read before searching. Slow scans cannot overwrite newer evidence.
-    $previous = ebay_sales_cache_read($file, $now);
-    if (($previous['revision'] ?? null) !== $revision || $startedAt < ($previous['checkedAt'] ?? 0)
-      || ($mode === 'recent' && (!$previous || $more !== $previous['more'] || $coverageId !== $previous['coverageId']))) {
-      fail(409, 'Shared eBay cache changed during the search.');
-    }
-    $entry = [
-      'revision' => bin2hex(random_bytes(12)),
-      'checkedAt' => $startedAt,
-      'fullAt' => $mode === 'full' ? $startedAt : $previous['fullAt'],
-      'coverageId' => $coverageId, 'more' => $more, 'sales' => array_values($sales),
-    ] + $progressFields;
+    // Check for competing writes while holding the directory lock.
+    $entry = $makeEntry();
     $json = json_encode($entry, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
     if ($json === false || strlen($json) > EBAY_SALES_MAX_BYTES) fail(413, 'Shared eBay cache entry is too large.');
     $temp = $file . '.tmp';

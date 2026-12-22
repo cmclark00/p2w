@@ -981,7 +981,7 @@ async function checkScarfaceShortSearch() {
     await new Promise(resolve=>setTimeout(resolve,220));
     assert.equal(lookupSignals.length,3);
     assert.equal(new Set(lookupSignals).size,1);
-    assert.equal(timeoutSignals[0].ms,1500);
+    assert.equal(timeoutSignals[0].ms,4000);
     assert.equal(rankedStarts,0);
     timeoutSignals[0].timer.abort();
     await lookupRun;
@@ -1167,6 +1167,36 @@ async function checkScarfaceShortSearch() {
   });
   assert.deepEqual(ranked, [1, 1, 1, 1, 1], 'Rejected cached coverage starts a ranked search at page one');
   assert.equal(rejectedCache.directEbay.result.sharedCache, undefined);
+  assert.match(invoke(ctx, 'floorDirectSearchHtml', rejectedCache), /Direct eBay .*rechecked after shared cache match failed verification/);
+
+  // A shared match must still survive original-item verification. The register
+  // should explain why it switched back to a ranked read, even with skipped cards.
+  for (const [name, system, tag, high, low, freight, guide] of [
+    ['Kuon', 'Playstation 2', 'PS2', 230000, 220000, 728, 202498],
+    ['Burnout 3 Takedown', 'Xbox', 'Xbox', 3795, 3199, 0, 1564],
+    ['Mario Kart 8 Deluxe', 'Nintendo Switch', 'Switch', 10880, 4227, 3051, 3800],
+  ]) {
+    const game = {...searchCur(), product:{id:'987654', 'product-name':name, 'console-name':system, 'cib-price':guide}};
+    const pair = [high, low].map((price, i) => ({
+      ...comp(200+i, 'Pre-Owned', name+' '+tag+' Complete CIB Tested'), price, shipping:i ? freight : 0, date:day(-2-i)
+    }));
+    const record = {checkedAt:now, more:true, coverageId:pair[0].id, sales:pair};
+    const request = async (route, {params, method}) => {
+      if (method === 'POST') return {};
+      return {now, fresh:true, entry:route === 'ebay/sales-cache' && params.query.startsWith('[unreadable cards] ') ? record : null};
+    };
+    let reads = 0;
+    const reader = {search:async () => { reads++; return {...ready(pair), more:true}; }};
+    await cachedScan(game, reader, request);
+    assert.equal(game.directEbay.result.sharedCache,'fresh',name);
+    assert.equal(reads,0);
+    assert.match(invoke(ctx, 'floorDirectSearchHtml', game), /Shared eBay cache .*checked/);
+    game.ebayChecks = {results:{[pair[0].id]:{state:'unknown', skipped:true, price:high}}};
+    await cachedScan(game, reader, request);
+    assert.ok(reads > 0,name);
+    assert.match(invoke(ctx, 'floorDirectSearchHtml', game), /rechecked after shared cache match failed verification/);
+    assert.ok(!invoke(ctx,'floorSales',game).some(row => row.id === pair[0].id && !row.odd && !row.outlier && !row.exclusion),name);
+  }
 
   const offlineCache = searchCur();
   await cachedScan(offlineCache, cacheHelper, async () => { throw Error('cache offline'); });

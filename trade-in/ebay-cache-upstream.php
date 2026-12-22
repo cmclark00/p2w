@@ -1,6 +1,6 @@
 <?php
 // The browser uses the normal staff API. Only this server sees the upstream credential.
-function ebay_sales_cache_upstream(string $method, array $query): void {
+function ebay_sales_cache_upstream(string $method, array $query, bool $original = false): void {
   $config = read_json('ebay-cache-upstream.json');
   $url = $config['url'] ?? '';
   $token = $config['token'] ?? '';
@@ -10,10 +10,16 @@ function ebay_sales_cache_upstream(string $method, array $query): void {
     || !is_string($token) || !preg_match('/^[a-f0-9]{64}$/D', $token)) {
     fail(503, 'Shared eBay cache is unavailable.');
   }
-  $params = array_intersect_key($query, array_flip(['id', 'query', 'condition']));
-  ebay_sales_cache_key($params); // Validate before forwarding to the cache host.
+  $params = array_intersect_key($query, array_flip($original ? ['item', 'date', 'price'] : ['id', 'query', 'condition']));
+  if ($original) ebay_item_cache_file($params);
+  else ebay_sales_cache_key($params);
   $url .= '?' . http_build_query($params, '', '&', PHP_QUERY_RFC3986);
   $body = $method === 'POST' ? ebay_sales_cache_body() : '';
+  if ($original && $method === 'POST') {
+    $input = json_decode($body, true);
+    if (!is_array($input)) fail(400, 'Expected an original listing.');
+    $body = json_encode(ebay_item_cache_normalize($params, $input, time()), JSON_UNESCAPED_SLASHES);
+  }
   $headers = ["Authorization: Bearer $token", 'Content-Type: application/json', 'Accept: application/json'];
   $responseLimit = EBAY_SALES_MAX_BYTES + 8192;
   if (function_exists('curl_init')) {
@@ -22,8 +28,8 @@ function ebay_sales_cache_upstream(string $method, array $query): void {
     curl_setopt_array($ch, [
       CURLOPT_CUSTOMREQUEST => $method,
       CURLOPT_HTTPHEADER => $headers,
-      CURLOPT_CONNECTTIMEOUT_MS => 1000,
-      CURLOPT_TIMEOUT_MS => 1400,
+      CURLOPT_CONNECTTIMEOUT_MS => 2000,
+      CURLOPT_TIMEOUT_MS => 3200,
       CURLOPT_FOLLOWLOCATION => false,
       CURLOPT_WRITEFUNCTION => static function ($ch, string $chunk) use (&$raw, $responseLimit): int {
         if (strlen($raw) + strlen($chunk) > $responseLimit) return 0;
@@ -35,7 +41,7 @@ function ebay_sales_cache_upstream(string $method, array $query): void {
     $status = curl_exec($ch) ? (int)curl_getinfo($ch, CURLINFO_HTTP_CODE) : 0;
   } else {
     $context = stream_context_create(['http' => [
-      'method' => $method, 'timeout' => 1.4, 'ignore_errors' => true, 'follow_location' => 0,
+      'method' => $method, 'timeout' => 3.2, 'ignore_errors' => true, 'follow_location' => 0,
       'header' => implode("\r\n", [...$headers, 'Connection: close']),
       'content' => $body,
     ]]);
@@ -46,5 +52,8 @@ function ebay_sales_cache_upstream(string $method, array $query): void {
   }
   $data = json_decode($raw, true);
   if (!in_array($status, [200, 400, 409, 413], true) || !is_array($data)) fail(503, 'Shared eBay cache is unavailable.');
+  if (!$original && $method === 'GET' && $status === 200 && is_int($data['now'] ?? null)) {
+    $data['fresh'] = ebay_sales_cache_fresh($params, $data['entry'] ?? null, $data['now']);
+  }
   respond($status, $data);
 }

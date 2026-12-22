@@ -35,6 +35,28 @@ try {
   expect_status(400, fn() => ebay_sales_cache_write($file, array_replace($full, ['sales' => []]), $now));
   expect_status(200, fn() => ebay_sales_cache_write($file, $full, $now));
   $saved = ebay_sales_cache_read($file, $now);
+  check(ebay_sales_cache_fresh($key, $saved, $now + 86399), 'Clean completed scan lasts one day');
+  check(!ebay_sales_cache_fresh($key, $saved, $now + 86400), 'Revalidate at exactly one day');
+  check(!ebay_sales_cache_fresh($key, $saved, $now - 1), 'Do not trust future snapshots');
+  check(!ebay_sales_cache_fresh(array_replace($key, ['query' => '[unreadable cards] test']), $saved, $now + 300),
+    'Incomplete searches keep the five-minute window');
+  check(!ebay_sales_cache_fresh($key, array_replace($saved, ['coverageId' => null]), $now + 300), 'No anchored sale');
+  $original = ['item' => $sale['id'], 'date' => $sale['date'], 'price' => '3000'];
+  $path = ebay_item_cache_file($original);
+  check($path !== ebay_item_cache_file(array_replace($original, ['price' => '3001'])), 'Price isolation');
+  check($path !== ebay_item_cache_file(array_replace($original, ['date' => '2020-01-01'])), 'Date isolation');
+  expect_status(400, fn() => ebay_item_cache_file(array_replace($original, ['item' => '../bad'])));
+  $raw = $sale + ['checkedAt' => $now, 'source' => 'browser-helper', 'photos' => ['https://i.ebayimg.com/images/g/X-1/s-l500.jpg']];
+  foreach ([['id' => '100000000002'], ['price' => 3100], ['state' => 'multi-sold'], ['state' => 'unknown'],
+    ['state' => 'offer'], ['photos' => ['https://example.com/photo.jpg']], ['checkedAt' => $now + 1],
+    ['checkedAt' => $now - 86400]] as $bad) {
+    expect_status(400, fn() => ebay_item_cache_write($path, $original, array_replace($raw, $bad), $now));
+  }
+  expect_status(200, fn() => ebay_item_cache_write($path, $original, $raw, $now));
+  $hit = ebay_item_cache_read($path, $now + 86399);
+  check($hit['id'] === $sale['id'] && $hit['photos'] === $raw['photos'] && !isset($hit['extra']), 'Raw evidence only');
+  expect_status(409, fn() => ebay_item_cache_write($path, $original, array_replace($raw, ['checkedAt' => $now - 1]), $now));
+  check(ebay_item_cache_read($path, $now + 86400) === null, 'Do not renew on cache hits');
   check($saved['sales'][0]['url'] === 'https://www.ebay.com/itm/100000000001', 'Canonical item URL');
   check($saved['sales'][0]['shipping'] === 400 && !isset($saved['sales'][0]['extra']), 'Only normalized listing fields persist');
   $later = $now + EBAY_SALES_FRESH_SECONDS + 1;
@@ -61,7 +83,7 @@ try {
   check(ebay_sales_cache_read($progressFile, $now + 300) === null, 'Incomplete pagination expires after five minutes');
   echo "Shared eBay sales cache validation, isolation, revisions and expiry passed.\n";
 } finally {
-  foreach (['ebay-sales-v1', 'ebay-search-progress-v1'] as $name) {
+  foreach (['ebay-sales-v1', 'ebay-search-progress-v1', 'ebay-originals-v1'] as $name) {
     foreach (glob(data_path($name) . '/*') ?: [] as $path) unlink($path);
     if (is_dir(data_path($name))) rmdir(data_path($name));
   }

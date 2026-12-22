@@ -1322,7 +1322,15 @@ The site's **only server-side code**. Everything else is static.
     unreachable configuration falls back to the existing ranked search.
     The cache service stores normalized cards under its own private data
     directory in ebay-sales-v1/, keyed by product ID, query and condition.
-    Price-ranked searches seed shared snapshots with a five-minute recheck interval. Completed evidence
+    Clean ranked searches with a matching sold card, shipping and seller
+    country can be reused for up to 24 hours from the search start. Empty,
+    unanchored and unreadable searches retain a five-minute recheck interval.
+    The website enforces these intervals even on older Ubuntu releases.
+    Foreground reads have a four-second budget including the 3.2-second
+    GoDaddy upstream timeout. A failed match triggers a visible direct recheck.
+    When Ubuntu advertises itemCache, the staff ebay/item-cache route shares
+    confirmed single-sale evidence for up to 24 hours by listing ID, sale date
+    and item price. All pricing filters still apply. Completed evidence
     goes to original-item verification while the shared snapshot is saving.
     Slow snapshot reads overlap the independent pagination-checkpoint lookup.
     When skipped cards
@@ -1340,7 +1348,9 @@ The site's **only server-side code**. Everything else is static.
     overlap, then replace that date range by item ID. Wrong order, duplicate
     pages, partial reads of a previously clean search, or missing or weakened ranked
     coverage trigger a ranked search. Completed snapshots have no fixed expiry.
-    Update the Ubuntu release copy of ebay-sales-cache.php separately from the site.
+    Enable shared originals on Ubuntu by running scripts/ebay-cache-server/update-engine.sh
+    as the cache owner with the full deployed commit ID. It backs up the previous
+    engine, checks both local endpoints and rolls back on failed checks.
     Run full search bypasses the shared cache on demand. The PHP server stores
     only listing fields, caps entries and rows, and checks revisions under a
     lock so concurrent registers cannot overwrite newer results. The helper
@@ -1350,8 +1360,9 @@ The site's **only server-side code**. Everything else is static.
     in scripts/ebay-cache-server/ and use the shared trade-in/ebay-sales-cache.php
     engine. FrankenPHP listens on 127.0.0.1:8787 under the server account. The
     service home is ~/.local/share/p2w-ebay-cache, where current points at the
-    active release and private/token holds the service credential. The user
-    crontab starts it at boot and retries each minute if it exits. Use an
+    active release and private/token holds the service credential. Restored installations use
+    systemd user units p2w-ebay-cache and p2w-ebay-tunnel with lingering enabled.
+    Older installations use the user crontab. Do not enable both. Use an
     authenticated HTTPS tunnel to its loopback endpoint for GoDaddy.
     The ngrok scripts in the same folder run it as the server user. They
     use a dedicated private config file and disable local request inspection.

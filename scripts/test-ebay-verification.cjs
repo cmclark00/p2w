@@ -15,6 +15,54 @@ const check = (c, index, helper, progress = () => {}, cancel = () => false) => i
 const result = c => invoke('floorResult', c);
 const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => ({ id, price, title, state });
 (async () => {
+  {
+    const originalApi = ctx.api, store = new Map();
+    const now = Math.floor(Date.now()/1000);
+    const dated = {...sale(3500, '123456789000'), itemPrice:3000, date:new Date().toISOString().slice(0,10)};
+    const raw = {...verified('123456789000', 3000), source:'browser-helper', checkedAt:now, statusText:'private',
+      conditionText:'Good', photos:['https://i.ebayimg.com/images/g/OK/s-l500.jpg']};
+    let reads = 0, writes = 0, tabs = 0;
+    ctx.api = async (route, {params,method,body}) => {
+      assert.equal(route,'ebay/item-cache');
+      const key = JSON.stringify(params);
+      if (method === 'POST') { writes++; store.set(key,body); return {}; }
+      reads++;
+      return {now,item:store.get(key)};
+    };
+    const helper = {checkTargeted:async()=>{tabs++; return raw;}};
+    const get = (row=dated, c={}, retry=false, fresh=false) =>
+      invoke('floorComparisonItem', c, helper, row.url, retry, fresh, row);
+    vm.runInContext("auth.enabled=true; auth.role='staff'",ctx);
+    await get();
+    assert.equal(reads,0,'Older cache service receives no item requests');
+    vm.runInContext('floorItemCacheAvailable=true',ctx);
+    const first = await get();
+    invoke('floorSaveOriginal',dated,first,{state:'sold'});
+    const second = await get();
+    assert.equal(second.sharedOriginal,true);
+    assert.equal(second.statusText,undefined);
+    assert.equal(second.photos[0],raw.photos[0]);
+    assert.equal(tabs,2,'Second register reuses the listing');
+    assert.equal(invoke('floorEbayResult',dated,product,second,'new').state,'mismatch');
+    invoke('floorSaveOriginal',dated,second,{state:'sold'});
+    invoke('floorSaveOriginal',dated,raw,{state:'mismatch'});
+    invoke('floorSaveOriginal',dated,{...raw,state:'multi-sold'},{state:'sold'});
+    assert.equal(writes,1);
+    await get({...dated,itemPrice:3100});
+    await get({...dated,date:'2025-01-01'});
+    await get(dated,{directEbay:{refreshPages:true}});
+    await get(dated,{},true);
+    await get(dated,{},false,true);
+    assert.equal(tabs,7,'Price, date and explicit rechecks bypass the old original');
+    assert.equal(reads,4);
+    store.values().next().value.checkedAt = now - 86400;
+    await get();
+    ctx.api=async()=>{throw new Error('Cache unreachable');};
+    await get();
+    assert.equal(tabs,9,'Expired data and cache outages fall back');
+    vm.runInContext('auth.enabled=false; auth.role=null; floorItemCacheAvailable=false',ctx);
+    ctx.api = originalApi;
+  }
   const errorPage={state:'unknown',reason:'ebay-service-error'};
   {
     const c=cur({...product,'product-name':'Attack on Titan','cib-price':2624},[]);
