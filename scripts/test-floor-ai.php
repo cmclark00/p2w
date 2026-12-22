@@ -214,6 +214,27 @@ try {
     if (floor_ai_amazon_decision($row, ['title'=>$catalog], $amazonPhotos, $target)['decision'] === 'match')
       throw new RuntimeException("Unclear release was accepted for $read");
   }
+  // Condition words describe inventory. Still require the whole printed
+  // name, the right platform banner and a consistent release.
+  foreach ([
+    ['Kirby and the Amazing Mirror','Kirby & The Amazing Mirror','Kirby The Amazing Mirror (Gameboy Advance) (Pre-Played - Game Only)','GameBoy Advance','Game Boy Advance','match'],
+    ['Yoshi Touch and Go','Yoshi Touch & Go','Yoshi Touch Go (Nintendo DS) (Preplayed - Card Only)','Nintendo DS','Nintendo DS','match'],
+    ['Ratchet and Clank','Ratchet & Clank','Ratchet and Clank - PS2 (Pre Owned - Disc Only)','Playstation 2','PS2','match'],
+    ['Kirby and the Amazing Mirror','Kirby & The Amazing Mirror','Kirby The Amazing Mirror (GBA) (Pre-Played - Game Only)','GameBoy Advance','Game Boy Color','unclear'],
+    ['Yoshi Touch and Go','Yoshi Touch & Go','Yoshi Touch Go 2 (Nintendo DS) (Pre-Played - Game Only)','Nintendo DS','Nintendo DS','unclear'],
+    ['Yoshi Touch and Go','Yoshi Touch & Go','Yoshi Touch Go (Nintendo 3DS) (Pre-Played - Game Only)','Nintendo DS','Nintendo DS','unclear'],
+    ['Yoshi Touch and Go','Yoshi Touch & Go','Yoshi Touch Go (Pre-Played - Game Only) PAL','Nintendo DS','Nintendo DS','unclear'],
+    ['Yoshi Touch and Go','Yoshi Touch & Go','Yoshi Touch Go (Pre-Played - Case Only)','Nintendo DS','Nintendo DS','unclear'],
+    ['Yoshi Touch and Go','Yoshi Touch & Go','Yoshi Touch Go Deluxe (Pre-Played)','Nintendo DS','Nintendo DS','unclear'],
+  ] as [$wanted,$read,$catalog,$system,$banner,$expected]) {
+    $row = array_replace($cover, ['coverGame'=>$read,'coverPlatform'=>$banner]);
+    $target = ['game'=>$wanted,'platform'=>$system];
+    $result = floor_ai_amazon_decision($row, ['title'=>$catalog], $amazonPhotos, $target);
+    if ($result['decision'] !== $expected) throw new RuntimeException("Used cover check failed for $catalog / $banner");
+    $row['releaseContext'] = 'unresolved';
+    if (floor_ai_amazon_decision($row, ['title'=>$catalog], $amazonPhotos, $target)['decision'] === 'match')
+      throw new RuntimeException("Used label overrode an unresolved release for $catalog");
+  }
   // A condition tag may follow the catalog title even when the printed title
   // needs independent corroboration (for example, "&" versus "and").
   foreach ([
