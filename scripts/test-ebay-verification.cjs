@@ -439,6 +439,40 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   const originalApi = vm.runInContext('api',ctx);
   vm.runInContext('floorAiSet=true; api=async()=>answer',ctx);
   const recentDate = new Date().toISOString().slice(0,10);
+  for (const [game,title] of [
+    ['Final Fantasy V Advance','Final Fantasy V Advance (Nintendo Game Boy Advance, 2006) - Authentic & Tested'],
+    ['Final Fantasy V Advance','Final Fantasy V GBA - Authentic, Tested, Saves'],
+    ['Metroid Fusion','Metroid Fusion GBA Authentic Cartridge TESTED']
+  ]) {
+    const p={'product-name':game,'console-name':'GameBoy Advance','loose-price':3399};
+    const id='222222222222', card={...sale(5999,id,title),id,shipping:623,date:recentDate,state:'sold',conditionText:'Pre-Owned',sellerCountry:'United States'};
+    const c={...cur(p,[]),condition:'loose',quickPricingEnabled:true,researchRequested:true,
+      directEbay:{result:{state:'ready',sales:[card]}},ebayChecks:{results:{}}};
+    const current=()=>invoke('floorSales',c)[0];
+    assert.equal(current().odd,true);
+    const planned=invoke('floorEbayCandidates',c,1,true)[0];
+    assert.ok(planned?.sale.inspectCartridge,title);
+    const inspect=extra=>invoke('reviewFloorEbaySale',c,c,planned.sale,{...page,...card,photos:page.photos,...extra});
+    ctx.answer={photo:'consistent',photosRead:true,observation:'US cartridge',looseCartridge:false};
+    assert.notEqual((await inspect({})).state,'sold');
+    ctx.answer.looseCartridge=true;
+    for (const extra of [{state:'offer'},{state:'multi-sold',unitsSold:5},{price:5900},{title:title+' with manual'}])
+      assert.notEqual((await inspect(extra)).state,'sold');
+    ctx.answer.descriptionConflict='Includes box and manual';
+    assert.notEqual((await inspect({})).state,'sold');
+    delete ctx.answer.descriptionConflict;
+    c.ebayChecks.results[id]=await inspect({});
+    assert.equal(current().odd,false);
+    assert.equal(result(c).r.price,6500);
+    card.shipping++;
+    assert.equal(current().odd,true);
+    delete c.ebayChecks.results[id];
+    card.state='offer';
+    assert.equal(invoke('floorLoosePhotoCandidate',c),null);
+    card.state='sold';
+    p['gamestop-price']=7500;
+    assert.equal(invoke('floorLoosePhotoCandidate',c),null);
+  }
   // The first check didn't require a picture at $19.99. A second
   // search now makes it $32.98 delivered. Check again before raising it.
   for(const [game,system] of [['Viva Pinata','Xbox 360'],['Battalion Wars','Gamecube']])

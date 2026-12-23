@@ -716,14 +716,68 @@ function shitboxReason(line, g) {
 // The shop's premium for a game on the shelf ({ phrase, system?, pct }), or null. The longest matching phrase
 // wins; for the same phrase, a line naming the game's system beats one without (system = PriceCharting console).
 // A negative pct lowers the price; 0 exempts the game from shorter lines.
+// Only whole system labels are aliases. Leave the actual rule list intact.
+function floorGbSystem(value) {
+  const label = norm(value);
+  return label.replace(/^(?:(pal|jp|asian english|asian|korean) )?(?:nintendo )?(game ?boy(?: advance| color)?|gb[ac]?)$/,
+    (_, region, system) => (region ? region + ' ' : '') +
+      (/advance|^gba$/.test(system) ? 'gameboy advance' : /color|^gbc$/.test(system) ? 'gameboy color' : 'gameboy'));
+}
+function floorGbGame(product) {
+  const game = floorGbSystem(floorGamePlatform(product));
+  return /^gameboy(?: color| advance)?$/.test(game) && !floorIsHardware(product) && !floorToyFamily(product) ? game : '';
+}
+function floorGbEvidence(value) {
+  // A capacity such as 32 GB does not establish the original Game Boy.
+  const label = norm(value).replace(/\b\d+ gb\b/g,' ');
+  const signals = new Set();
+  for (const m of label.matchAll(/\b(?:game ?boy(?: advance| color)?|gb(?: color)?|gba|gbc)\b/g)) {
+    signals.add(floorGbSystem(m[0] === 'gb color' ? 'gbc' : m[0]));
+  }
+  return signals;
+}
+function floorGbCheck(value, system, product) {
+  const title = String(value || '');
+  const parts = title.split(/\b(?:works (?:on|with)|compatible with|playable on|plays on|for use with)\s+/i);
+  // "Game Boy blue ... cart" can describe the cartridge under an
+  // explicit GBC or GBA release. A second GB platform label still conflicts.
+  const release = system !== 'gameboy' && floorGbEvidence(parts[0]).has(system)
+    ? norm(parts[0]).replace(/\bgame ?boy (?=(?:blue|red|green|yellow|black|gray|grey|clear|gold|silver) (?:[a-z]+ )?(?:cart|cartridge)\b)/g,' ')
+    : parts[0];
+  // A labeled protector identifies packaging, not another cartridge.
+  const identifiers = norm(release).replace(/\b(?:with|w) (?:a )?(?:nintendo )?(?:game ?boy(?: color| advance)?|gb[ac]?) (?:box|case) protector\b/g, ' ');
+  const tags = floorGbEvidence(identifiers);
+  const stem = norm(floorVariantName(product));
+  const primary = (' '+norm(parts[0])+' ').replace(' '+stem+' ',' ');
+  const foreign = FLOOR_PLATFORMS.some(re=>re.test(primary) && !re.test('gameboy gameboy advance gameboy color'));
+  if (foreign) return {conflict:true};
+  if ([...tags].some(tag=>tag!==system)) return {conflict:true};
+  if (parts.length>1 && !tags.size && floorGbEvidence(parts.slice(1).join(' ')).size) return {conflict:true};
+  // Strip an explicit compatibility note only after the release system.
+  const cleaned=tags.has(system) ? title.replace(/\b(?:works (?:on|with)|compatible with|playable on|plays on|for use with)\s+(?:the\s+)?(?:nintendo\s+)?(?:game\s*boy(?:\s+(?:advance(?:\s+sp)?|color))?|gba(?:\s+sp)?|gbc|gb)\b(?=\s*(?:[.,)!-]*\s*(?:$|cib\b|complete\b|tested\b|cartridge only\b|loose\b)))/gi,' ') : title;
+  if (parts.length>1 && cleaned===title && [...floorGbEvidence(parts.slice(1).join(' '))].some(tag=>tag!==system)) return {conflict:true};
+  return {title:cleaned, confirmed:tags.has(system)};
+}
+function floorGbAmazon(candidate, product) {
+  const system = floorGbGame(product);
+  if (!system) return null;
+  const signals = [candidate.title,...(Array.isArray(candidate.platforms)?candidate.platforms:[])].map(s=>floorGbCheck(s,system,product));
+  return {conflict:signals.some(x=>x.conflict),confirmed:signals.some(x=>x.confirmed),title:signals[0].title};
+}
+
 function floorPricingRule(name, system = '', s = settings) {
   const text = norm(name);
-  const sys = norm(system);
+  const sys = norm(system), gbSystem = floorGbSystem(system);
   const rank = (pr) => norm(pr.phrase).length * 2 + (pr.system ? 1 : 0);
-  let best = null;
+  let best = null, byAlias = false;
   for (const pr of s.floorPremiums || []) {
-    if (!hasPhrase(text, pr.phrase) || (pr.system && !hasPhrase(sys, pr.system))) continue;
-    if (!best || rank(pr) > rank(best)) best = pr;
+    if (!hasPhrase(text, pr.phrase)) continue;
+    const alias = !!pr.system && !hasPhrase(sys, pr.system);
+    if (alias && !hasPhrase(gbSystem, floorGbSystem(pr.system))) continue;
+    if (!best || rank(pr) > rank(best) || (rank(pr) === rank(best) && byAlias && !alias)) {
+      best = pr;
+      byAlias = alias;
+    }
   }
   return best;
 }
@@ -3870,11 +3924,19 @@ function floorSaleAgeWindow(now = Date.now()) {
 }
 // Only explicit listing location is evidence of origin; shipping cost and
 // language alone cannot establish where a seller is located.
+function floorOriginLabel(text){
+  return String(text||'')
+    .replace(/(?:^|[,|•·\s]+)(?:(?:ships?|shipping|delivery|deliver(?:s)?)\s*:\s*|(?:ships?|shipping)\s+from\s+[^|•·]{1,60}?\s+to\b).*$/i,'')
+    .trim().replace(/[\s|,•·-]+$/,'')
+    .replace(/\b(Puerto Rico|US Virgin Islands)\s+\d{5}(?:-\d{4})?$/i,'$1')
+    .replace(/\b(Canada)\s*\(CA\)$/i,'$1');
+}
+
 function floorOriginCountry(sale) {
   // A cached location can include the destination on the same line.
   // Use only the explicit origin preceding it. City and postal details
   // do not make Toronto, Canada a different country from Canada.
-  const location = String(sale.sellerCountry || '').replace(/(?:^|[,|•·\s]+)(?:ships?|shipping|deliver(?:y|s)?)\s+to\b.*$/i,'').trim();
+  const location = floorOriginLabel(sale.sellerCountry).replace(/(?:^|[,|•·\s]+)(?:ships?|shipping|deliver(?:y|s)?)\s+to\b.*$/i,'').trim();
   return norm(location.split(',').filter(part => part.trim()).at(-1))
     .replace(/\b(united states(?: of america)?|usa|us|u s a|u s) \d{5}(?: \d{4})?$/, '$1')
     .replace(/\b(canada) [a-z]\d[a-z] ?\d[a-z]\d$/, '$1')
@@ -4080,6 +4142,9 @@ const CONSOLE_BUNDLE_SRC = String.raw`\b(charger|charging cable|power (cord|supp
 // resemble "DS Lite with <game>". Only excuse the packaging connector
 // when the selected game follows the plain platform, without a model.
 function floorSaleBundle(title, product) {
+  title = floorGameInventoryTitle(title, product);
+  title=floorSellerWording(title,product);
+  title=floorPostagePlus(title,product,true);
   if (!BUNDLE_RE.test(title)) return false;
   if (!product || floorIsHardware(product) || floorToyFamily(product)) return true;
   const head = title.match(/^(?:nintendo )?(?:3ds|game ?boy(?: advance| color)?|gba|psp|ps ?vita)\b/i);
@@ -4224,6 +4289,8 @@ function floorLooseCard(title, product) {
 // "Cross-Gen Bundle". Remove just that label for a Series X game.
 // Leave every other bundle, format, edition and platform check in place.
 function floorXboxDiscLabel(title, product) {
+  if (floorGamePlatform(product)==='xbox series x' && /\bcross[ -]?gen(?:eration)?\s+bundle\b/i.test(title))
+    title=title.replace(/\bxbox\s+series\s+x\s*[/|&]\s*one\b/i,'Xbox Series X / Xbox One');
   if (!/\bcross[ -]?gen(?:eration)?\s+bundle\b/i.test(title)
     || floorGamePlatform(product) !== 'xbox series x'
     || !/\bxbox\s+(?:one[\s/&|,-]+)?series\s+x\b/i.test(title)
@@ -4247,7 +4314,7 @@ function floorMediaLabel(title, product) {
 function floorAudioOnly(text) {
   return /\b(?:(?:sound[ -]?track|music|audio|bonus|sampler|demo|ost)\s+(?:cd|dis[ck])|sound[ -]?track|ost)[ -]+only\b/i.test(text);
 }
-const floorCartridgeGame = product => /^(?:pal |jp )?(?:playstation vita|ps vita|vita|sega genesis|sega mega drive|(?:sega )?game ?gear|nes|super nintendo|nintendo 64|gameboy(?: color| advance)?|nintendo (?:ds|3ds|switch(?: 2)?)|atari (?:2600|5200|7800)|neo geo)$/i.test(norm(product?.['console-name']));
+const floorCartridgeGame = product => !(product && /^(?:sega 32x|atari jaguar)$/.test(floorGamePlatform(product)) && /\bcd\b/i.test(product?.['product-name'])) && /^(?:pal |jp )?(?:playstation vita|ps vita|vita|sega genesis|sega mega drive|(?:sega )?game ?gear|nes|super nintendo|nintendo 64|gameboy(?: color| advance)?|nintendo (?:ds|3ds|switch(?: 2)?)|atari (?:2600|5200|7800|lynx|jaguar)|sega (?:master system|32x)|coleco ?vision|intellivision|neo geo)$/i.test(norm(product?.['console-name']));
 function floorLooseConditionMismatch(title, condition, product) {
   const packaging = floorLoosePackagingMismatch(title, condition, product);
   if (packaging || condition !== 'loose' || !product || floorToyFamily(product) || floorIsHardware(product)) return packaging;
@@ -4380,11 +4447,11 @@ function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging
     // A seller's New condition can precede a genre, publisher or
     // platform in the middle. Preserve open copies, replacement parts,
     // cosmetic comparisons, new save data and game/system names.
-    if (/\bnew\b/.test(text) && !/\bnew\b/.test(norm(product['product-name']))) {
+    if (/\bnew\b/.test(text)) {
       const unqualified = text
         .replace(/\b(?:box|case|cover|shell|manual|battery|artwork)(?: itself)? (?:is |looks )?new\b/g,' ')
         .replace(/\bnew (?:jewel case|long ?box|hang ?tab|(?:save )?batt(?:ery|eries)?|save (?:data|file)|sleeve|replacement|plastic|protective|open(?:ed)? (?:package|box)|in open box|(?:mint|pristine|condition)|game (?:case|cover|box|manual|battery|save|file|mode|sleeve|shell|artwork|plus))\b/g,' ');
-      if (/\bnew\b/.test(unqualified) && !/\bnew game\s*\+/i.test(sale.title)) return true;
+      if ((unqualified.match(/\bnew\b/g)||[]).length > (norm(product['product-name']).match(/\bnew\b/g)||[]).length && !/\bnew game\s*\+/i.test(sale.title)) return true;
     }
     if (/\b(?:bnib|unopened|never (?:been )?opened|shrink wrapped)\b/.test(text) || (!/\bnew\b/.test(norm(product['product-name']))
       && /(?:^new\b|\bnew$)/.test(text))) return true;
@@ -4471,7 +4538,7 @@ const floorAmazonProgress = new Map(); // successful request results retained on
 const amazonCond = (condition) => (condition === 'new' ? 'new' : 'used');
 const AMZ_SUB = { new: 'New', mint: 'Mint', like_new: 'Like new', very_good: 'Very good', good: 'Good', acceptable: 'Acceptable', poor: 'Poor', club: 'Club', oem: 'OEM', warranty: 'Warranty', refurbished_warranty: 'Refurbished', refurbished: 'Refurbished', open_box: 'Open box', other: 'Other' };
 
-const FLOOR_HELPER_RECOMMENDED = '1.1.22';
+const FLOOR_HELPER_RECOMMENDED = '1.1.23';
 function floorHelperStatusInfo(helper) {
   if (!helper?.available) return { state: 'missing', text: 'Not connected', hint: 'Enable the helper in this Chrome profile, then refresh the page. No response does not prove it is uninstalled.' };
   const version = typeof helper.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(helper.version) ? helper.version : null;
@@ -5578,6 +5645,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
         const value = a => floorAmazonLowest({ product, condition: kind === 'new' || a.newLikeNewFallback ? 'new' : condition === 'new' ? 'cib' : condition, amazon: { ...a, displayOnly: false } });
         references[kind] = matches.filter(a => value(a) > 0).sort((a,b) => value(a) - value(b) || a.asin.localeCompare(b.asin))[0] || matches[0] || null;
       }
+      if (condition === 'new' && selected?.newLikeNewFallback) references.used = selected;
       const msrpCandidates = verified.filter(a => !a.renewedFallback && !AMAZON_RENEWED_RE.test(a.title || '')
         && a.msrpSource === 'amazon-list-price' && Number.isSafeInteger(a.msrp) && a.msrp > 500)
         .map(a => ({ asin: a.asin, title: a.title, platforms: a.platforms, regionDetails: a.regionDetails, amazonIdentity: a.amazonIdentity, msrp: a.msrp, msrpSource: a.msrpSource, url: a.url }));
@@ -5699,7 +5767,7 @@ async function fetchFloorGameSales(product, request) {
     if (!data) continue;
     const own = String(page.id) === String(product.id), baseOwn = standard && String(page.id) === String(standard.id);
     if (own) {
-      gamestopUrl = data.gamestopUrl || null;
+      gamestopUrl = floorStockLink(product, data.gamestopUrl);
       product.catalogBarcodes = data.barcodes || [];
       product.catalogAsin = data.asin;
       product.discContents = data.discContents || null;
@@ -5760,7 +5828,7 @@ async function fetchFloorProductSales(product, request = pcReadRequest) {
     if (!data) continue;
     try {
       // Related Skylander entries can contribute sales, never another variant's store link.
-      if (String(page.id) === String(product.id)) gamestopUrl = data?.gamestopUrl || null;
+      if (String(page.id) === String(product.id)) gamestopUrl = floorStockLink(product, data?.gamestopUrl);
       sources.push({ id: String(page.id), name: page['product-name'] });
       for (const condition of conditions) {
         for (const sale of data?.sales?.[condition] || []) {
@@ -5823,7 +5891,7 @@ async function loadFloorSales(product) {
     if (amazonSet && !cur.fullLoading && (previousCodes !== floorCatalogBarcodes(product).join(',')
       || previousAsin !== floorCatalogAsin(product))) loadFloorAmazon();
     cur.sales = data.sales;
-    cur.gamestopUrl = data.gamestopUrl || null;
+    cur.gamestopUrl = floorStockLink(product, data.gamestopUrl);
     loadFloorGameStopStock(cur);
     renderFloorPricer();
   }).catch(() => {}); // The full lookup below records/retries primary failures.
@@ -5877,6 +5945,9 @@ function floorEbaySearchQuery(product) {
   let title = product['product-name'] || '';
   if (!floorIsHardware(product) && !floorToyFamily(product)) {
     title = floorVariantName(product);
+    // The numbered GBA series is more selective than the port's original name.
+    const numbered = floorMarioAdvanceName(product);
+    if (numbered) title = numbered;
     const pair = floorGamePair(product);
     if (pair) {
       const stems = pair.games.map(game => game.split(/:\s*|\s+[–—]\s+/)[0].trim());
@@ -5977,10 +6048,166 @@ function floorRankedEvidence(result, shortSearch) {
   const ids = new Set(result.sales.map(s => s.id));
   return { result, shortSearch: { sales: shortSearch.sales.filter(s => ids.has(s.id)) } };
 }
+// The other page can finish while the original or its photos are in
+// flight. A search row uses item price, a displayed row includes postage.
+function floorNewOfferEvidence(cur, sale) {
+  if (!sale.directEbay || !sale.id || !sale.date || !sale.title || !(sale.itemPrice > 0)) return false;
+  const raw = { ...sale, price:sale.itemPrice };
+  for (const page of [cur.directEbay, cur.directEbay?.standard]) {
+    if (page?.result?.state !== 'ready') continue;
+    for (const rows of [page.result.sales, page.shortSearch?.sales]) {
+      if (rows?.some(row => row.state === 'offer' && floorSameSearchTransaction(row, raw))) return true;
+    }
+  }
+  return false;
+}
+
+// A variant and its standard game have separate searches. Only a hidden
+// accepted price for the same transaction travels between them. Never
+// import a second sale, its shipping, seller, grade, or approval.
+function floorComparisonOffers(search) {
+  const marks = new Map();
+  if (search?.result?.state !== 'ready') return marks;
+  for (const sales of [search.result.sales, search.shortSearch?.sales]) {
+    for (const row of sales || []) {
+      if (row.state !== 'offer' || !row.id || !row.date || !row.title || !(row.price > 0)) continue;
+      if (!marks.has(row.id)) marks.set(row.id, []);
+      marks.get(row.id).push(row);
+    }
+  }
+  return marks;
+}
+function floorComparisonEvidence(search, other) {
+  if (!other || search?.result?.state !== 'ready') return search;
+  const marks = floorComparisonOffers(other);
+  if (!marks.size) return search;
+  const protect = part => part?.sales ? { ...part, sales: floorProtectOffers(part.sales, marks) } : part;
+  return { ...search, result: protect(search.result), shortSearch: protect(search.shortSearch) };
+}
+
+// Per-query negative evidence only. Keep the current title, amount, date,
+// delivery and seller. Never copy a cached sale into new search results.
+function floorOfferMemory(previous){
+ const offers=new Map();
+ const take=rows=>{
+  if(!Array.isArray(rows))return;
+  for(const r of rows){
+   if(r?.state!=='offer'||!r.id||!r.date||!Number.isSafeInteger(r.price)||!r.title)continue;
+   const group=offers.get(r.id)||[];
+   if(!group.some(x=>floorSameSearchTransaction(r,x))){
+     group.push({id:r.id,date:r.date,title:r.title,conditionText:r.conditionText,price:r.price});
+     offers.set(r.id,group);
+   }
+  }
+ };
+ if(previous)for(const vals of previous.values())take(vals);
+ const snapshot=value=>{
+   const e=value?.entry;
+   if(!Number.isSafeInteger(e?.checkedAt)||e.checkedAt<=0||e.checkedAt>value.now
+       ||!Array.isArray(e.sales)||e.sales.length>FLOOR_EBAY_CACHE_MAX_ROWS)return;
+   take(e.sales);
+ };
+ const protect=rows=>floorProtectOffers(rows,offers);
+ return {take,snapshot,protect};
+}
+
+// Independent client bounds for cached responses. A local check can only
+// shorten the server's freshness flag. Never start an expiry window at read time.
+function floorReadSnapshot(value,progress,review){
+ const e=value?.entry,now=value?.now;
+ if(e==null)return value;
+ if(!Number.isSafeInteger(now)||now<=0||now>8640000000000
+  ||!Number.isSafeInteger(e.checkedAt)||e.checkedAt<=0||e.checkedAt>now
+  ||(e.fullAt!==undefined&&(!Number.isSafeInteger(e.fullAt)||e.fullAt<=0||e.fullAt>e.checkedAt))
+  ||!Array.isArray(e.sales)||e.sales.length>FLOOR_EBAY_CACHE_MAX_ROWS
+  ||typeof e.more!=='boolean')return null;
+ const age=now-e.checkedAt;
+ if(progress){
+  const page=n=>Number.isInteger(n)&&n>=1&&n<=e.pages;
+  if(e.fullAt!==e.checkedAt||!e.more||e.coverageId!=null||!e.sales.length||!Number.isInteger(e.pages)||e.pages<1||e.pages>=50
+    ||!Array.isArray(e.issues)||e.issues.length>150||!e.issues.every(w=>page(w?.page)&&['unreadable','unspecified','page-failed','page-unverified','helper'].includes(w.code))
+    ||!Array.isArray(e.retriedPages)||e.retriedPages.length>e.pages||!e.retriedPages.every(page))return null;
+ }else if(e.pages!==undefined||e.more&&!e.coverageId)return null;
+ const seen=new Set(),today=new Date(now*1000).toISOString().slice(0,10);
+ let anchor;
+ for(const s of e.sales){
+  if(!s||typeof s.id!=='string'||!/^\d{9,15}$/.test(s.id)||seen.has(s.id)
+   ||typeof s.url!=='string'||!/^https:\/\/(?:www\.)?ebay\.com\/itm\//.test(s.url)||floorSaleKey(s)!==s.id
+   ||typeof s.title!=='string'||!s.title.trim()||s.title.length>1800
+   ||typeof s.date!=='string'||floorSaleDateProblem(s.date,today)
+   ||!Number.isSafeInteger(s.price)||s.price<=0||s.price>=100000000
+   ||s.shipping!=null&&(!Number.isSafeInteger(s.shipping)||s.shipping<0||!Number.isSafeInteger(s.price+s.shipping))
+   ||s.conditionText!=null&&typeof s.conditionText!=='string'
+   ||s.sellerCountry!=null&&typeof s.sellerCountry!=='string'
+   ||!['sold','offer'].includes(s.state))return null;
+  seen.add(s.id);
+  if(s.id===e.coverageId)anchor=s;
+ }
+ const long=!progress&&!review&&age<86400&&anchor?.state==='sold'&&anchor.shipping!=null&&!!anchor.sellerCountry?.trim();
+ return {...value,fresh:value.fresh===true&&(age<300||!!long)};
+}
+
+// A local retry can omit a row before the next query rediscovers it.
+// Do not add omitted items to active sales or extend negative evidence on inference.
+const floorOfferCards = new WeakMap();
+function floorOpenOffers(cur, product, prior) {
+ const scope=JSON.stringify([floorSearchEvidenceKey(cur),product.id,product['product-name'],product['console-name'],floorEbaySearchQuery(product)]);
+ let slot=floorOfferCards.get(cur);
+ const own=product===cur.product;
+ const name=own?'primary':'comparison';
+ if(!slot){slot={};floorOfferCards.set(cur,slot);}
+ const previous=slot[name]?.scope===scope?slot[name]:null;
+ const log=slot[name]={scope,rows:new Map()};
+ const start=Date.now();
+ const active=t=>Number.isSafeInteger(t)&&start>=t&&start-t<300000;
+ if(previous)for(const [k,v] of previous.rows)if(active(v.at))log.rows.set(k,v);
+ const local=floorOfferMemory(previous?null:prior);
+ local.take([...log.rows.values()].map(v=>v.row));
+ const take=(rows,at=Date.now())=>{
+   local.take(rows);
+   if(!Array.isArray(rows)||!Number.isSafeInteger(at)||at>Date.now()||Date.now()-at>=300000)return;
+   for(const s of rows){
+     if(s?.state!=='offer'||!s.id||!s.title||!s.date||!Number.isSafeInteger(s.price))continue;
+     const {id,date,price,title,conditionText}=s;
+     const k=JSON.stringify([id,date,price,title,conditionText]);
+     if(log.rows.get(k)?.at>=at)continue;
+     log.rows.set(k,{row:{id,date,price,title,conditionText,state:'offer'},at});
+     if(log.rows.size>FLOOR_EBAY_CACHE_MAX_ROWS)log.rows.delete(log.rows.keys().next().value);
+   }
+ };
+ const snapshot=value=>{
+   const e=value?.entry;
+   if(!Number.isSafeInteger(e?.checkedAt)||e.checkedAt<=0||e.checkedAt>value.now
+        ||!Array.isArray(e.sales)||e.sales.length>FLOOR_EBAY_CACHE_MAX_ROWS)return;
+   // The host, not the client wall clock, supplies the age.
+   take(e.sales,Date.now()-(value.now-e.checkedAt)*1000);
+ };
+ const page=value=>{
+   const rows=floorEbayPageSales(value);
+   take(rows,Number.isSafeInteger(value.checkedAt)?value.checkedAt*1000:Date.now());
+   return local.protect(rows);
+ };
+ return {take,snapshot,page,protect:local.protect};
+}
+
+const floorWaitingWrites=new WeakMap();
+const floorPendingHistory=c=>c.fullLoading||c.salesLoading||(!c.sales&&!c.salesError);
+async function floorReleaseWrites(cur,state,cancelled){
+ const slot=floorWaitingWrites.get(state);
+ if(!slot)return;
+ floorWaitingWrites.delete(state);
+ const elapsed=Date.now()-slot.at;
+ if(cancelled()||elapsed<0||elapsed>=300000||state!==cur.directEbay||
+    cur.marketWindow?.expired||cur.typed!=null||cur.pick!=null||floorQuickPricing(cur)||
+    slot.key!==floorSearchEvidenceKey(cur))return;
+ await Promise.all(slot.jobs.map(commit=>commit()));
+}
+
 function floorMergedSales(cur, pool) {
-  const result = cur.directEbay?.result;
+  const compared = floorComparisonEvidence(cur.directEbay, cur.directEbay?.standard);
+  const result = compared?.result;
   if (result?.state !== 'ready') return pool;
-  const extra = cur.directEbay.shortSearch?.sales || [];
+  const extra = compared.shortSearch?.sales || [];
   if (!result.sales?.length && !extra.length) return pool;
   const merged = new Map(pool.map(s => [floorSaleKey(s), s]));
   // Primary evidence wins duplicates, and a hidden accepted offer always stays hidden.
@@ -6066,7 +6293,7 @@ function floorRefreshLostLeader(previous, update, driver, evidence) {
   return floorSales({...evidence, directEbay:{result}}).some(s =>
     s.directEbay && missing.has(s.id) && floorEbaySearchMatches(s));
 }
-async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadable, signal) {
+async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadable, signal, rememberOffers) {
   // Sold cards have day precision. Overlap two days and read through the entire cutoff day.
   const cutoff = new Date((since - 2 * 86400) * 1000).toISOString().slice(0, 10);
   const sales = new Map();
@@ -6076,6 +6303,7 @@ async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadab
     let value;
     try { value = await helper.searchRecent(query, page, signal); } catch (_) { return null; }
     if (value?.state === 'unknown' && value.serviceError === true) return value;
+    if (!stopped() && rememberOffers && floorEbayPageReady(value,page) && value.order === 'recent') rememberOffers(floorEbayPageSales(value), Number.isSafeInteger(value.checkedAt)?value.checkedAt*1000:Date.now());
     if (stopped() || !floorEbayPageReady(value, page) || value.order !== 'recent'
       || ((value.partial || value.skipped) && !(allowUnreadable && value.skipped > 0))
       || typeof value.more !== 'boolean') return null;
@@ -6108,6 +6336,10 @@ function floorShortQuery(product, indexes) {
     || !indexes.every((v,i) => Number.isInteger(v) && v >= 0 && v < words.length && (!i || v > indexes[i-1]))) return '';
   if (words.some((w,i) => (/\d/.test(w) || /^(?:[ivx]+)$/i.test(w)) && !indexes.includes(i))) return '';
   const kept = indexes.map(i => words[i]);
+  // "Advance" in Advance Wars is part of the name. A platform synonym
+  // cannot be dropped from a short numbered series to leave "Wars 2".
+  if (floorGbGame(product) === 'gameboy advance' &&
+      words.some((word,i) => /^advance$/i.test(word) && i < words.length - 1 && !indexes.includes(i))) return '';
   // A title word can itself be the console. A platform-only suggestion
   // provides no game evidence and wastes the one supplemental page.
   const system = floorEbaySystem(product);
@@ -6178,6 +6410,7 @@ function floorPlanChangedOriginal(cur, state, row, prior) {
 }
 // A temporary error isn't evidence that the query was too specific.
 const floorSearchServiceError = result => result?.issues?.some(issue => issue.code === 'service-error');
+const floorMarksBySearch = new WeakMap();
 async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   const state = cur.directEbay;
   if ([state.result, state.standard?.result].some(r => r?.interruptedAt || floorSearchServiceError(r))) return;
@@ -6228,6 +6461,8 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
     attempt.readAt = Number.isSafeInteger(page.checkedAt) && page.checkedAt > 0
       ? Math.min(Date.now(), page.checkedAt * 1000) : Date.now();
     attempt.sales = floorProtectOffers(floorEbayPageSales(page), prior?.offered);
+    const offerMarks=floorMarksBySearch.get(state);
+    if(offerMarks)attempt.sales=offerMarks.page(page);
     attempt.partial = !!(page.partial || page.skipped || attempt.sales.length !== page.sales.length);
     if (state.refreshPages && prior?.query === query && prior.confirmed.length) {
       const earlier = new Map(prior.confirmed.map(row => [row.id, row]));
@@ -6266,6 +6501,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
     }
     if (stopped()) delete state.shortSearch;
     state.loading = false;
+    floorReleaseComparisonOriginals(cur, state, stopped);
     if (cur.directEbay === state && !cancelled()) progress();
   }
 }
@@ -6383,6 +6619,45 @@ async function floorReadOriginal(cur, helper, url, retry, fresh, sale) {
   }
   return floorPacedEbayRead(helper, signal, () => helper.checkTargeted(url, signal, fresh));
 }
+// Original checks can complete before the second search returns. Defer
+// publishing the raw result, never the price calculation, on this scan.
+const floorComparisonWrites = new WeakMap();
+function floorStageComparisonOriginal(cur, holder, sale, result, verdict) {
+  const search = cur.directEbay;
+  if (verdict?.state !== 'sold' || !sale.directEbay || !search?.loading) {
+    floorSaveOriginal(sale, result, verdict);
+    return;
+  }
+  if (!floorComparisonWrites.has(search)) floorComparisonWrites.set(search, new Map());
+  floorComparisonWrites.get(search).set(floorSaleKey(sale), {
+    holder, sale, result, verdict, run:cur.targetedEbay, condition:cur.condition
+  });
+}
+function floorReleaseComparisonOriginals(cur, search, stopped) {
+  const jobs = floorComparisonWrites.get(search);
+  if (!jobs) return;
+  floorComparisonWrites.delete(search);
+  if (stopped() || cur.directEbay !== search || search.loading || search.timedOut || cur.marketWindow?.expired) return;
+  for (const [key,{holder,sale,result,verdict,run,condition}] of jobs) {
+    if (cur.targetedEbay !== run || cur.condition !== condition || cur.typed != null
+      || (holder !== cur && holder !== cur.standardGame)
+      || holder.ebayChecks?.results?.[key] !== verdict) continue;
+    if (floorNewOfferEvidence(cur, sale)) {
+      delete holder.ebayChecks.results[key];
+      run.checked.delete(key);
+      continue;
+    }
+    const directEbay = holder === cur ? search : search.standard;
+    const current = floorMergedSales({ ...holder, condition, directEbay }, [])
+      .find(s => floorSaleKey(s) === key);
+    if (current?.searchVerification?.state !== 'search' || current.itemPrice !== sale.itemPrice
+      || current.shipping !== sale.shipping || floorSaleEvidenceChanged(current, verdict)
+      || floorSaleLocation(current) !== floorSaleLocation(sale)
+      || floorOriginCountry(current) !== floorOriginCountry(sale)) continue;
+    floorSaveOriginal(sale, result, verdict);
+  }
+}
+
 function floorSaveOriginal(sale, result, verdict) {
   const params = floorItemCacheKey(sale);
   if (!params || verdict?.state !== 'sold' || result?.sharedOriginal
@@ -6406,7 +6681,8 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     && (result.stoppedBelow ? floorRankedMinimum(evidence) < result.stoppedBelow : result.stoppedAtMatch)
     && !previous?.shortSearch?.serviceError && (result.more || result.sharedCache)
     && !floorRankedMatchRemains(result, floorSales({ ...evidence, condition: cur.condition,
-      directEbay: floorRankedEvidence(result, evidence === cur ? previous.shortSearch : null) }));
+      directEbay: floorComparisonEvidence(floorRankedEvidence(result, evidence === cur ? previous.shortSearch : null),
+        evidence === cur ? previous.standard : previous) }));
   const same = !previous?.retryInterrupted && previous?.condition === cur.condition;
   const resumeOwn = same && !previous.loading && resume(previous.result, cur);
   const resumeStandard = same && !previous.loading && cur.standardGame && resume(previous.standard?.result, cur.standardGame);
@@ -6415,7 +6691,11 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   // worldwide page offsets with a filtered search from another register.
   if (helper?.northAmerica === false && !floorAllowsOverseasSellers(cur.product)) cacheRequest = null;
   helper = floorComparisonReader(cur, helper);
-  if (same && !resumeOwn && !resumeStandard) return floorTryShortSearch(cur, progress, cancelled, helper, aiRequest);
+  if (same && !resumeOwn && !resumeStandard) {
+    await floorTryShortSearch(cur, progress, cancelled, helper, aiRequest);
+    if (!previous.loading && !floorPendingHistory(cur)) await floorReleaseWrites(cur, previous, cancelled);
+    return;
+  }
   const pending = previous?.retryInterrupted && previous.condition === cur.condition ? previous.prefix : null;
   const keyFor = p => JSON.stringify([String(p.id), floorEbaySearchQuery(p), cur.condition]);
   const ownKey = keyFor(cur.product);
@@ -6456,6 +6736,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     const cacheQuery = floorAllowsOverseasSellers(cur.product) ? query : query + ' [NA]';
     const params = { id: String(product.id), query:cacheQuery, condition };
     const scanKey = product === cur.product ? ownKey : keyFor(product);
+    const compared = search => floorComparisonEvidence(search, product === cur.product ? state.standard : state);
     // Keep coverage that depended on an alternate query local to this card.
     const supplemental = product === cur.product && state.shortSearch?.sales?.length ? state.shortSearch : null;
     let rankedStart = seed?.rankedStart ?? Date.now();
@@ -6472,7 +6753,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       try {
         const value = await cacheRequest(route, { params: key, signal: lookupWindow || AbortSignal.timeout(5000) });
         if (lookupWindow?.aborted) return null;
-        if (Number.isSafeInteger(value?.now) && value.now > 0) return value;
+        if (Number.isSafeInteger(value?.now) && value.now > 0) return floorReadSnapshot(value,route===FLOOR_EBAY_PROGRESS_ROUTE,key===reviewParams);
       } catch (_) { /* A cache miss or outage never blocks the ranked search. */ }
       return null;
     };
@@ -6487,11 +6768,32 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     if (useCache) clearTimeout(checkpointTimer);
     if (stopped()) return;
     if (useCache && (!cleanCache || !reviewCache)) state.cacheNote = 'Shared cache lookup unavailable';
+    const offerMarks=floorOpenOffers(cur, product, product === cur.product ? state.shortRetry?.offered : null);
+    offerMarks.snapshot(cleanCache); offerMarks.snapshot(reviewCache);
+    if(product===cur.product)floorMarksBySearch.set(state,offerMarks);
     const needsReview = !!reviewCache?.entry && (!cleanCache?.entry || reviewCache.entry.checkedAt >= cleanCache.entry.checkedAt);
     const cache = needsReview ? reviewCache : cleanCache;
     let startAt = seed?.searchStartedAt ?? cache?.now ?? reviewCache?.now;
     const save = async (sales, coverageId, more, mode, unreadable = false) => {
       const destination = unreadable ? reviewCache : cleanCache;
+      if (standard && product === cur.product && state.standard) {
+        const guarded = floorProtectOffers(sales, floorComparisonOffers(state.standard));
+        if (guarded.some((row, i) => row !== sales[i] && row.id === coverageId)) {
+          if (more || mode !== 'full') return;
+          coverageId = null;
+        }
+        sales = guarded;
+      }
+      if(product===cur.product && state.shortSearch?.sales?.length){
+        const hits=new Map(state.shortSearch.sales.filter(s=>s.state==="offer").map(s=>[s.id,s]));
+        if(sales.some(s=>s.state==="sold"&&hits.has(s.id)&&!floorSameSearchTransaction(s,hits.get(s.id))))return;
+        if(hits.has(coverageId)){
+          if(more||mode!=="full")return;
+          // Only an exhausted, newly ranked search can stand without an anchor.
+          coverageId=null;
+        }
+        sales=offerMarks.protect(sales);
+      }
       if (supplemental || seed?.localResume || !destination || stopped() || sales.length > FLOOR_EBAY_CACHE_MAX_ROWS || startAt == null) return;
       try {
         await cacheRequest(FLOOR_EBAY_CACHE_ROUTE, { method: 'POST', params: unreadable ? reviewParams : params, signal: AbortSignal.timeout(5000),
@@ -6506,15 +6808,16 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     const url = floorEbaySearchUrl(query, condition, product);
     if (!stopped() && !seed && !forceRankedSearch && Array.isArray(entry?.sales)
       && Number.isSafeInteger(entry.checkedAt) && entry.checkedAt > 0 && entry.checkedAt <= cache.now) {
-      let sales = entry.sales;
+      let sales = offerMarks.protect(entry.sales);
       let refreshed = null;
       if (!cache.fresh && helper.searchRecent) {
         state.phase = 'recent'; progress();
-        const update = await floorEbayRecentSales(helper, query, entry.checkedAt, stopped, needsReview, cur.marketWindow?.ebayController?.signal);
+        const update = await floorEbayRecentSales(helper, query, entry.checkedAt, stopped, needsReview, cur.marketWindow?.ebayController?.signal, offerMarks.take);
         if (update?.serviceError) recentOutage = update;
         else if (update) {
           // Rows missing from the covered date range may have disappeared or changed.
           floorReconcileSearchRead(update.sales, sales, false);
+          for(const row of offerMarks.protect([...update.sales.values()]))update.sales.set(row.id,row);
           recentCards = update.sales;
           sales = sales.filter(sale => sale.date < update.cutoff && !update.sales.has(sale.id)).concat([...update.sales.values()]);
           refreshed = update;
@@ -6526,7 +6829,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         const cached = { state: 'ready', sales, more: entry.more, partial: needsReview, issues: needsReview ? [{ code: 'unreadable' }] : [], url, coverageId: entry.coverageId,
           originalRankedRows: !refreshed && entry.fullAt === entry.checkedAt,
           checkedAt: entry.checkedAt, sharedCache: refreshed ? 'refreshed' : 'fresh', stoppedAtMatch: entry.coverageId !== null };
-        const candidates = floorSales({ ...evidence, product, condition, directEbay: { result: cached } });
+        const candidates = floorSales({ ...evidence, product, condition, directEbay: compared({ result: cached }) });
         const priorAnchor = entry.sales.find(s => s.id === entry.coverageId);
         // A lower delivered price shrinks the ranked range proved by the original search.
         const covered = entry.coverageId === null ? !entry.more
@@ -6537,7 +6840,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         const pending = candidates.some(s => s.ageInfo?.pending || s.historicalInfo?.pending);
         if (covered && !pending && (!driver || (driver.shipping != null && floorSaleLocation(driver) !== 'unknown'))
           && !(refreshed && floorRefreshLostLeader(entry.sales, refreshed, driver, {...evidence, product, condition}))) {
-          if (refreshed) cacheWrites.push(save(sales, entry.coverageId, entry.more, 'recent', needsReview));
+          if (refreshed) cacheWrites.push(()=>save(sales, entry.coverageId, entry.more, 'recent', needsReview));
           return cached;
         }
       }
@@ -6547,6 +6850,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     const checkpoint = useCache ? await readCheckpoint() : null;
     if (stopped()) return;
     const saved = checkpoint?.entry;
+    if(checkpoint?.fresh===true)offerMarks.snapshot(checkpoint);
     let progressStartedAt = seed?.progressStartedAt ?? checkpoint?.now;
     if (!seed && !forceRankedSearch && checkpoint?.fresh && saved?.pages >= 1 && saved.pages < 50
       && Array.isArray(saved.sales) && saved.more === true) {
@@ -6579,7 +6883,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     }
     state.phase = 'ranked'; state.page = (seed?.pages || 0) + 1;
     if (useCache && !stopped()) progress();
-    const rows = new Map((seed?.sales || []).map(s => [s.id, s])); let partial = !!seed?.partial;
+    const rows = new Map(offerMarks.protect(seed?.sales || []).map(s => [s.id, s])); let partial = !!seed?.partial;
     const result = { state: 'ready', sales: [], pages: 0, issues: [], retriedPages: [], url,
       ...seed, rankedStart, searchStartedAt: startAt, progressStartedAt, issues: [...(seed?.issues || [])], retriedPages: [...(seed?.retriedPages || [])] };
     if (state.resumedPages) result.resumedPages = state.resumedPages;
@@ -6594,8 +6898,8 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     const validPage = (value, page) => floorEbayPageReady(value, page) && (value.order ?? 'price') === 'price';
     // Retain current newest-first evidence on the same transaction if the
     // ranked fallback omits the offer marker, postage or seller location.
-    const previousOffers = product === cur.product ? state.shortRetry?.offered : null;
-    const validSales = value => floorProtectOffers(floorEbayPageSales(value), previousOffers).map(card => {
+
+    const validSales = value => offerMarks.page(value).map(card => {
       const recent = recentCards?.get(card.id);
       return recent ? floorMergeCurrentEvidence(card, recent) : card;
     });
@@ -6712,7 +7016,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         return { ...result, interruptedAt: page, partial: true, reason: 'eBay returned an error on retry. Earlier results retained.' };
       // Use the same identity, condition, offer and outlier rules as pricing.
       // Do not stop for a mismatched bundle, hidden offer, or unreadable condition.
-      const candidates = floorSales({ ...evidence, product, condition, directEbay: floorRankedEvidence(result, supplemental) });
+      const candidates = floorSales({ ...evidence, product, condition, directEbay: compared(floorRankedEvidence(result, supplemental)) });
       const matched = candidates.find(s => !s.odd && !s.outlier && ['search', 'sold', 'multi-sold'].includes(s.verification?.state));
       // Do not infer a slow seller just because its first, highest-price page
       // has old listings. Continue until recent evidence or pagination resolves it.
@@ -6721,7 +7025,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         if (matched.shipping == null) result.issues.push({ code: 'shipping' });
         if (floorSaleLocation(matched) === 'unknown') result.issues.push({ code: 'location' });
         if (matched.directEbay && result.issues.every(issue => issue.code === 'unreadable')) {
-          cacheWrites.push(save(result.sales, matched.id, result.more, 'full', partial));
+          cacheWrites.push(()=>save(result.sales, matched.id, result.more, 'full', partial));
         }
         return { ...result, stoppedAtMatch: true,
         partial: partial || matched.shipping == null || floorSaleLocation(matched) === 'unknown',
@@ -6740,7 +7044,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       }
       if (!value.more) {
         if (!olderPending && result.issues.every(issue => issue.code === 'unreadable')) {
-          cacheWrites.push(save(result.sales, null, false, 'full', partial));
+          cacheWrites.push(()=>save(result.sales, null, false, 'full', partial));
         }
         return { ...result, reason: `Checked ${page} page${page === 1 ? '' : 's'}; no eligible ${GAME_CONDITIONS[condition]} sale found.` };
       }
@@ -6803,11 +7107,14 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     delete state.backup;
     state.loading = false;
     if (!stopped()) await floorTryShortSearch(cur, progress, cancelled, helper, aiRequest);
+    floorReleaseComparisonOriginals(cur, state, stopped);
     if (!stopped()) progress();
     // Staff and the original-item checker can use the completed evidence while
     // the shared snapshot is saving. Surface any late write failure on this item.
     if (cacheWrites.length) {
-      await Promise.all(cacheWrites);
+      if(!stopped() && aiRequest && helper?.search && floorAiGame(cur) && !state.shortSearch && floorPendingHistory(cur) && floorSearchTitleWords(cur.product).length>=2){
+        floorWaitingWrites.set(state,{at:Date.now(),key:floorSearchEvidenceKey(cur),jobs:cacheWrites});
+      }else if(!stopped())await Promise.all(cacheWrites.map(commit=>commit()));
       if (state.cacheNote && !stopped()) progress();
     }
   }
@@ -6898,7 +7205,7 @@ function floorSaleEvidenceChanged(sale, checked) {
   return card.direct === !!sale.directEbay && (card.date !== sale.date
     || card.title !== sale.title || card.conditionText !== sale.conditionText);
 }
-function floorEbayResult(sale, product, result, condition) {
+function floorEbayResult(sale, product, result, condition, inspect = false) {
   const id = floorSaleKey(sale);
   if (!result || result.id !== id || !['sold', 'multi-sold', 'ended', 'offer'].includes(result.state)) return { state: 'unknown' };
   // A catalog item can finish before its direct search card arrives. Remember
@@ -6918,7 +7225,8 @@ function floorEbayResult(sale, product, result, condition) {
   } else if (condition === 'new' && !SEALED_RE.test(result.title)) return { state: 'unknown' };
   if (condition && (floorOdd({ ...sale, title: result.title }, condition, rhythmKind(product['product-name']), product)
     || floorToyFamily(product) && floorFigureSaleCondition({ title: result.title }, condition) !== condition)) return { state: 'mismatch' };
-  if (floorLooseConditionMismatch(result.title, condition, product)) return { state: 'unknown' };
+  const issue = floorLooseConditionMismatch(result.title, condition, product);
+  if (issue && !(inspect && issue === 'Loose condition unconfirmed — review')) return { state: 'unknown' };
   if (['sold', 'multi-sold'].includes(result.state) && (!Number.isSafeInteger(result.price) || result.price !== (sale.itemPrice ?? sale.price))) return { state: 'price', ...awaitingSearch };
   return { state: result.state, price: result.price, checkedAt: result.checkedAt,
     ...(['sold', 'multi-sold'].includes(result.state) ? { saleCard: {
@@ -6947,7 +7255,10 @@ function floorSaleCouldRaisePrice(cur, target, sale) {
 }
 async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => false, signal = null) {
   const condition = floorCondition(target.product, target.condition);
-  const original = floorEbayResult(sale, target.product, result, condition);
+  const inspect = sale.inspectCartridge && condition === 'loose';
+  const original = floorEbayResult(sale, target.product, result, condition, inspect);
+  if (inspect && (original.state !== 'sold' || !floorAiGame(cur) || floorQuickPricing(cur)
+      || !floorLoosePhotoTitle(result.title, target.product))) return { state:'unknown' };
   if (!floorAiSet || !cur.quickPricingEnabled || cur.typed != null || floorQuickPricing(cur)
     || floorToyFamily(target.product) || !result) return original;
   const ambiguous = result.state === 'unknown' && !!result.statusText && sale.directEbay && sale.searchVerification?.state === 'search';
@@ -6960,9 +7271,9 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
   if (candidate.saleCard?.direct && sale.shipping == null && !floorIsHardware(target.product))
     candidate.saleCard.awaitingDelivery = true;
   const basis = floorBasis(cur);
-  const checkDescription = !floorShelfSettled(cur, basis);
+  const checkDescription = inspect || !floorShelfSettled(cur, basis);
   const photos = Array.isArray(result.photos) ? result.photos : [];
-  const requirePhoto = !floorIsHardware(target.product) && checkDescription && floorSaleCouldRaisePrice(cur, target, sale);
+  const requirePhoto = inspect || (!floorIsHardware(target.product) && checkDescription && floorSaleCouldRaisePrice(cur, target, sale));
   if (!ambiguous && !photos.length && !checkDescription) return original;
   let photoIssue, detail;
   // Do not start another paid photo request for a discarded scan. A
@@ -6975,15 +7286,21 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
         item: result.id, title: result.title, price: result.price, state: result.state, statusText: result.statusText || '', photos, checkDescription, retryPhoto: attempt === 1 };
       cur.marketWindow?.activity?.();
       const timeout = AbortSignal.timeout(25000);
+      if (inspect) body.inspectCartridge = true;
       const review = await api('floor/ai-sale', { method:'POST', body,
         signal: signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : timeout });
       if (abandoned()) return { state:'unknown' };
-      if (!floorAiSet) return original;
+      if (!floorAiSet) return inspect ? { state:'unknown' } : original;
       if (checkDescription && review.descriptionConflict)
         return { ...original, state:'mismatch', aiNote:`AI seller description mismatch · “${review.descriptionConflict}”` };
       const havePhotos = photos.length > 0 || review.photosRead === true;
       if (havePhotos && review.photo === 'mismatch' && review.observation)
         return { ...original, state:'mismatch', aiNote:`AI photo mismatch · ${review.observation}` };
+      if (inspect && (!review.looseCartridge || !review.photosRead)) {
+        if (review.photosRead) return { state:'unknown' };
+        photoIssue = 'no cartridge photos available';
+        continue;
+      }
       // Only a successful second read with no images can use text.
       // A visual conflict, unclear image, failed API or inferred sale cannot.
       if (requirePhoto && attempt === 1 && !havePhotos && review.photosRead === false
@@ -7008,6 +7325,10 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
       }
       const value = ambiguous && review.saleConfirmed === true ? candidate : original;
       const notes = [];
+      if (inspect) {
+        value.looseCartridge = true;
+        notes.push('Loose cartridge confirmed in original photos');
+      }
       if (checkDescription) notes.push(review.descriptionRead ? 'AI checked seller description' : 'Seller description unavailable');
       if (ambiguous && value === candidate) notes.push(`AI checked eBay status · ${result.statusText}`);
       if (photos.length || requirePhoto) notes.push(review.photo === 'consistent' ? 'AI checked listing photos' : 'Listing photos inconclusive');
@@ -7046,7 +7367,15 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
         if (!previous) checks.results[key] = { state: 'service-error', skipped: true };
         return checks;
       }
+      const hidden = () => {
+        if (cancelled()) return true;
+        if (!floorNewOfferEvidence(cur, sale)) return false;
+        if (checks.results[key]?.state === 'pending') delete checks.results[key];
+        return true;
+      };
+      if (hidden()) return checks;
       const value = await reviewFloorEbaySale(cur, cur, sale, result, cancelled);
+      if (hidden()) return checks;
       if (!cancelled()) {
         floorRememberOriginal(sale, result);
         checks.results[key] = value.state === 'unknown' && previous ? previous : value;
@@ -7135,6 +7464,7 @@ function floorSingleDiscStatement(sentence, product) {
     || /^you (?:will )?only (?:get|receive) (?:the )?#(?: of [2-9])?$/.test(line);
 }
 function floorQuickLooseConflict(description, product) {
+ for(const line of String(description||'').split(/[.!?;\n]+/))if(floorCopyConcern(line,product,true))return 'Seller identifies possible reproduction';
   if (!description) return null;
   const packaging = floorLoosePackagingMismatch(description, 'loose', product);
   if (packaging) return packaging;
@@ -7368,15 +7698,51 @@ function floorQuickBasis(cur, projectedSales) {
   return { basis: Number(cur.product[PC_FIELDS.market[cur.condition]]), from: 'pricecharting', quick: true,
     quickFallback: true, checks };
 }
-function floorBasis(cur = floorCur) {
+// A confirmed top sale can still depend on a second, unchecked listing to
+// clear the isolated-sale test. Explain that dependency without fetching it.
+// Evaluate only the one runner-up whose removal would reopen the gap.
+function floorPriceGapSupport(cur, b, ownRows, standardRows) {
+  if (cur.typed != null || cur.pick != null || b.waiting || b.need || cur.condition === 'new'
+    || cur.targetedEbay?.running || cur.ebayChecks?.loading) return null;
+  const standard = b.from === 'standard';
+  const target = standard ? b.standardReference?.cur : cur;
+  const basis = standard ? b.standardReference : b;
+  const rows = standard ? standardRows : ownRows;
+  if (!target || basis.sale?.verification?.state !== 'sold' || !['sale','amazon'].includes(basis.from)
+    || rows.length <= FLOOR_SALE_OUTLIER_MIN || floorToyFamily(target.product)
+    || floorIsHardware(target.product) || floorPricingRule(target.product['product-name'],target.product['console-name'])) return null;
+  const normal = rows.filter(s => !s.odd && !s.outlier && s.price > 0);
+  const [top, peer, third] = normal;
+  if (normal.length <= FLOOR_SALE_OUTLIER_MIN || floorSaleKey(top) !== floorSaleKey(basis.sale)
+    || !peer.directEbay || !peer.url || !['search','unknown'].includes(peer.verification?.state)
+    || top.price <= Math.max(third.price * FLOOR_SALE_OUTLIER_RATIO, third.price + FLOOR_SALE_OUTLIER_GAP) + FLOOR_PRICE_CUTOFF_BUFFER) return null;
+  const key = floorSaleKey(peer);
+  const checks = { ...target.ebayChecks, results: { ...target.ebayChecks?.results, [key]: {state:'ended',confirmedUnsold:true} } };
+  const shadow = standard ? { ...cur, standardGame: { ...cur.standardGame, ebayChecks: checks } } : { ...cur, ebayChecks: checks };
+  const amount = floorConditionPrice(cur, b).r?.price;
+  const other = floorConditionPrice(shadow, floorUnverifiedBasis(shadow)).r?.price;
+  if (!amount || !other || amount === other) return null;
+  const label = (standard ? 'Standard game ' : '') + money(peer.price) + (peer.date ? ' on '+peer.date : '');
+  const status = peer.verification.state === 'unknown' ? 'could not be verified' : 'has not been checked';
+  return { price:peer.price, key, note:label + ' ' + status + '. It closes the price gap below the verified ' + money(top.price)
+    + ' sale. Check the supporting listing before labeling.' };
+}
+
+function floorBasis(cur = floorCur, display = null) {
   if (floorQuickPricing(cur)) return floorQuickBasis(cur);
-  const b = floorUnverifiedBasis(cur), driver = floorEbayDriver(cur, b);
+  const inspected = [];
+  const b = floorUnverifiedBasis(cur, inspected), driver = floorEbayDriver(cur, b);
   if (b.from === 'msrp' || b.from === 'switchgs') return b;
   const state = cur.targetedEbay;
   const historical = !!(driver?.sale.historicalInfo?.retained);
   const multiSold = driver?.sale.verification?.state === 'multi-sold';
   const checking = !!(driver && state?.running && !['sold', 'multi-sold'].includes(driver.sale.verification?.state));
-  const checkedSales = [cur, b.standardReference?.cur].filter(Boolean).flatMap(c => floorSales(c));
+  if (display) {
+    display.own = inspected[0];
+    display.standard = inspected[1];
+  }
+  const [ownRows = [], standardRows = []] = inspected;
+  const checkedSales = inspected.flat();
   const photoHolds = checkedSales.filter(s => s.verification?.state === 'photo-unclear');
   const textSupport = driver?.sale.verification?.textSupport;
   const evidenceWarning = textSupport ? 'No original photos \u00b7 ' + (textSupport === 'seller' ? 'seller description matched' : 'comparable sale matched')
@@ -7400,6 +7766,16 @@ function floorBasis(cur = floorCur) {
   const searchReview = cur.directEbay && !cur.directEbay.loading && (!!floorShortSearchIssues(cur.directEbay.shortSearch)
     || [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial));
   const review = !!state?.serviceError || multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
+  const gapSupport = !checking && floorPriceGapSupport(cur, b, ownRows, standardRows);
+  if (gapSupport) {
+    b.checks = [...b.checks, gapSupport.note];
+    b.gapSupport = gapSupport;
+    if (!review) return { ...b, ebayReview: true, photoWarning: money(gapSupport.price) + ' supporting sale unverified' };
+  }
+  if (!review && !checking && driver?.sale.directEbay && driver.sale.verification?.state === 'unknown') {
+    return { ...b, ebayReview:true, photoWarning: money(driver.sale.price) + ' sale unverified',
+      checks: [...b.checks, 'The original sale could not be confirmed. The search amount is provisional. Check the listing before labeling.'] };
+  }
   if (!review && !checking) return b;
   const message = checking ? `Checking eBay sales (${state.attempts} checked or in progress); historical references do not stop checks of the next eligible sales.`
     : state?.serviceError ? 'eBay returned its temporary error page. Unchecked listings are not confirmed sold or ended. Retry sale checks later.'
@@ -7439,6 +7815,38 @@ function floorChangedCards(item, direct, planned, retried) {
 }
 // Predict only the next possible driver if the current one is rejected. All
 // hypothetical exclusions stay in a copy, never in the actual pricing evidence.
+function floorLoosePhotoTitle(title, product) {
+  return floorCartridgeGame(product) && floorAmazonPlatformConfirmed({title}, product)
+    && !/\b(?:not loose|partial seal|sealed|box(?:ed)?|case|manual|inserts?|complete|cib|packaging|lot|bundle|repro(?:duction)?)\b/i.test(title)
+    && !floorOdd({title}, 'loose', rhythmKind(product['product-name']), product);
+}
+// Only inspect price-changing direct sales. A missing packaging keyword is
+// never evidence by itself, and unchecked candidates never enter the basis.
+function floorLoosePhotoCandidate(cur) {
+  if (cur.condition !== 'loose' || !floorAiGame(cur) || floorQuickPricing(cur)
+    || !floorCartridgeGame(cur.product) || cur.directEbay?.loading || cur.salesLoading
+    || cur.directEbay?.result?.state !== 'ready' || floorPhotoBudgetHit(cur)
+    || (cur.targetedEbay?.cartridgeChecks || 0) >= 4) return null;
+  const rows = floorSales(cur);
+  const best = floorAutoSale(rows).sale?.price || 0;
+  const minimum = floorResearchMinimum(cur, rows);
+  const { cutoff } = floorSaleAgeWindow();
+  const guide = Number(cur.product['loose-price']);
+  const cap = guide > 0 && !floorPricingRule(cur.product['product-name'],cur.product['console-name'])
+    ? guide * FLOOR_SALE_PC_LIMIT_RATIO + FLOOR_PRICE_CUTOFF_BUFFER : Infinity;
+  for (const sale of rows) {
+    const key = floorSaleKey(sale);
+    if (sale.mismatch !== 'Loose condition unconfirmed — review' || !sale.directEbay
+      || !sale.url || sale.searchVerification?.state !== 'search' || sale.shipping == null
+      || !sale.date || sale.date < cutoff || sale.price <= best || sale.price < minimum || sale.price > cap
+      || cur.ebayChecks?.results?.[key] || !/^(?:pre-owned|used|very good|good|acceptable)$/i.test(sale.conditionText)
+      || (!floorAllowsOverseasSellers(cur.product) && floorSaleLocation(sale) === 'outside-north-america')
+      || !floorLoosePhotoTitle(sale.title, cur.product) || floorAiMismatch(cur, sale, false)) continue;
+    const candidate = {...sale, odd:false, mismatch:null, inspectCartridge:true, verification:sale.searchVerification};
+    if (floorSaleCouldRaisePrice(cur, cur, candidate)) return {target:cur, holder:cur, key, sale:candidate};
+  }
+  return null;
+}
 function floorEbayCandidates(cur, limit, early = false) {
   const copy = value => ({ ...value, ebayChecks: { ...value.ebayChecks, results: { ...value.ebayChecks?.results } } });
   const shadow = copy(cur);
@@ -7455,7 +7863,9 @@ function floorEbayCandidates(cur, limit, early = false) {
     { ...cur.standardGame, condition:cur.condition }, cur.directEbay?.standard, shadow.standardGame, retried);
   // Plan from available evidence while stock/Amazon/siblings load.
   // These provisional changes never publish a price or alter real source status.
-  if (early && floorUnverifiedBasis(cur).waiting) {
+  const initial = early ? floorUnverifiedBasis(cur) : null;
+  let first = initial && !initial.waiting && !cur.standardGame && !initial.standardReference && !retry?.size && !changed.size ? initial : undefined;
+  if (initial?.waiting) {
     shadow.salesLoading = false; shadow.fullLoading = false;
     if (shadow.directEbay?.loading) shadow.directEbay = { ...shadow.directEbay, loading: false };
     if (!shadow.amazon || shadow.amazon.loading) shadow.amazon = { found: false };
@@ -7465,7 +7875,8 @@ function floorEbayCandidates(cur, limit, early = false) {
   }
   const candidates = [], keys = new Set();
   while (candidates.length < limit) {
-    const driver = floorEbayDriver(shadow);
+    const driver = floorEbayDriver(shadow, first);
+    first = undefined;
     if (!driver || ['sold', 'multi-sold', 'pending'].includes(driver.sale.verification?.state)) break;
     const key = floorSaleKey(driver.sale);
     if (keys.has(key)) break;
@@ -7488,6 +7899,10 @@ function floorEbayCandidates(cur, limit, early = false) {
       break;
     }
     candidates.push({ ...driver, holder: driver.holder === shadow ? cur : cur.standardGame, key });
+  }
+  if (!candidates.length && limit > 0) {
+    const loose = floorLoosePhotoCandidate(cur);
+    if (loose) candidates.push(loose);
   }
   return candidates;
 }
@@ -7525,6 +7940,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
       const candidates = next();
       if (!candidates.length) break;
       state.attempts += candidates.length;
+      if (candidates[0].sale.inspectCartridge) state.cartridgeChecks = (state.cartridgeChecks || 0) + 1;
       for (const { holder, key, prior, changedCard } of candidates) {
         if (changedCard) {
           (state.recheckedCards ||= new Set()).add(key);
@@ -7592,10 +8008,21 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
             state.unavailable = true;
             return;
           }
+          const hidden = () => {
+            if (stopped()) return true;
+            if (!floorNewOfferEvidence(cur, sale)) return false;
+            // Leave the offer on its exact search transaction. Never store
+            // a permanent negative verdict indexed only by a reusable ID.
+            state.checked.delete(key);
+            if (holder.ebayChecks.results[key]?.state === 'pending') delete holder.ebayChecks.results[key];
+            return true;
+          };
+          if (hidden()) return;
           value = await reviewFloorEbaySale(cur, target, sale, result, () => stopped() || superseded(), cur.marketWindow?.ebayController?.signal);
+          if (hidden()) return;
           if (!stopped() && !superseded()) {
             floorRememberOriginal(sale, result);
-            floorSaveOriginal(sale, result, value);
+            floorStageComparisonOriginal(cur, holder, sale, result, value);
           }
           if (!stopped() && value.state === 'unknown' && superseded()) { delete holder.ebayChecks.results[key]; return; }
           if (floorUnreadableOriginal(result))
@@ -7634,6 +8061,15 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
   }
 }
 
+// Reviewed US product links missing from PriceCharting. Verify stock and
+// title as usual. A link alone never supplies a price or minimum.
+function floorStockLink(product, url) {
+  if (url) return url;
+  if (norm(product['console-name']) === 'gameboy advance'
+      && /^yoshi['’]s island: super mario advance 3$/i.test(product['product-name']))
+    return 'https://www.gamestop.com/video-games/retro-gaming/products/yoshis-island-super-mario-advance-3---game-boy-advance/122885.html';
+  return null;
+}
 async function fetchFloorGameStopStock(product, url, request = (route, params) => api(route, { params })) {
   if (!url) return { state: 'unknown' };
   try {
@@ -7686,11 +8122,17 @@ function floorSales(cur = floorCur, previewMatches = false) {
   const { today, cutoff } = floorSaleAgeWindow();
   const sales = unique.map((s, i) => {
     const titleIssue = floorSaleListingMismatch(s, cur.product);
+    const proof = cur.ebayChecks?.results?.[floorSaleKey(s)];
+    const looseIssue = floorLooseConditionMismatch(s.title, cur.condition, cur.product);
+    const loosePhoto = looseIssue === 'Loose condition unconfirmed — review' && proof?.looseCartridge
+      && proof.photoMatched && proof.state === 'sold' && proof.saleCard?.direct && s.directEbay
+      && s.searchVerification?.state === 'search' && proof.price === s.itemPrice
+      && !floorSaleEvidenceChanged(s, proof) && floorLoosePhotoTitle(s.title, cur.product);
     const aiTitleMatch = floorAiTitleMatch(cur, s, false, titleIssue);
     const reconsider = aiTitleMatch || previewMatches && FLOOR_AI_AMBIGUOUS.has(titleIssue);
     let mismatch = floorSaleDateProblem(s.date, today)
-      || (reconsider ? floorSaleListingMismatch(s, cur.product, s.title, true) : titleIssue) || floorLooseConditionMismatch(s.title, cur.condition, cur.product)
-      || (s.conditionUnknown ? 'Packaging/condition unconfirmed — review' : null) || floorAiMismatch(cur, s, false);
+      || (reconsider ? floorSaleListingMismatch(s, cur.product, s.title, true) : titleIssue) || (!loosePhoto && looseIssue)
+      || (s.conditionUnknown && !loosePhoto ? 'Packaging/condition unconfirmed — review' : null) || floorAiMismatch(cur, s, false);
     const odd = !mismatch && floorOdd(s, cur.condition, rhythm, cur.product);
     // Explain conflicting evidence without treating a used search grade
     // as proof that an advertised new copy is open.
@@ -8139,6 +8581,14 @@ function floorAnnualListing(title, product) {
   const selected = /^([a-z][a-z ]*) (2k\d{1,2}|(?:19|20)\d\d|\d\d)(?: legacy edition)?$/.exec(norm(floorVariantName(product)));
   if (!selected || floorToyFamily(product) || floorIsHardware(product)) return {title};
   const [,series,season] = selected;
+  // Keep the printed season for the existing annual checks. FC by itself is ambiguous.
+  if (series==='ea sports fc') {
+    for(const fc of title.matchAll(/\b(?:ea[\s-]*(?:sports[™®]?[\s-]*)?)?fc[\s-]*['’]?((?:19|20)?\d\d)\b/gi))
+      if(fc[1].slice(-2)!==season.slice(-2))return {mismatch:'Different year for the selected game or product'};
+    title=title.replace(/\bea[\s-]*(?:sports[™®]?[\s-]+)?fc[\s-]*['’]?((?:19|20)?\d\d)\b/gi,'EA Sports FC $1');
+  } else if (/^(?:fifa|nhl|madden(?: nfl)?)$/.test(series)) {
+    title=title.replace(/\bea[\s-]+sports[™®]?[\s-]+(?=(?:fifa|nhl|madden(?:[\s-]+nfl)?)[\s-]*['’]?(?:19|20)?\d\d\b)/gi,'');
+  }
   const twoK = season.startsWith('2k');
   // Short guides sometimes drop the league or tour. Normalize only a known
   // athlete + discipline immediately followed by the printed season. Keep
@@ -8146,7 +8596,7 @@ function floorAnnualListing(title, product) {
   if (series === 'madden') title = title.replace(/\bmadden[\s-]+nfl(?=[\s-]+['’]?(?:(?:19|20)?\d\d)\b)/gi,'Madden');
   if (series === 'tiger woods') title = title.replace(/\btiger[\s-]+woods[\s-]+pga[\s-]+tour(?=[\s-]+['’]?(?:(?:19|20)?\d\d)\b)/gi,'Tiger Woods');
   const shortYear = /\b(?:nba|nfl|mlb|nhl|ncaa|pga|wwe|fifa|nascar|golf|soccer|football|baseball|basketball|hockey|madden|simulator)\b/.test(series)
-    || series === 'tiger woods' || series === 'just dance';
+    || series === 'tiger woods' || series === 'just dance' || series === 'ea sports fc';
   if (!twoK && !shortYear && season.length === 2) return {title};
   const number = twoK ? '2k(?:\\s*\\d{1,2})?' : shortYear ? '(?:(?:19|20)\\d\\d|\\d\\d)' : '(?:19|20)\\d\\d';
   // Normalize "NCAA 06 Football" only when both series and sport are
@@ -8533,7 +8983,7 @@ function floorNamedGameBundle(title, product) {
       if (common < core.length && (core.length < 3 || hasName(words))) return false;
       let start = common;
       if (common === core.length) while (start < words.length && selected.has(words[start])) start++;
-      const extra = words[start] === 'black' ? words[start+1] : words[start];
+      const extra = words[start] === 'black' || (/^[23]d$/.test(words[start]) && !selected.has(words[start])) ? words[start+1] : words[start];
       // A repeated game name may end with a system such as Dreamcast.
       if (extra && extra !== 'super' && norm(floorGamePlatform(product)).split(' ').includes(extra)) return false;
       return titleWord(extra) && /^[a-z]{3,}$/.test(extra) && !selected.has(extra)
@@ -8656,7 +9106,8 @@ function floorTitleIdentityMismatch(title, product) {
     return character && (` ${floorSkyText(title)} `).includes(` ${character} `) ? null : 'Listing does not confirm the selected character';
   }
   const core = floorTitleWords(floorConsoleIdentityTitle(name, product).replace(/\[[^\]]*\]|\([^)]*\)/g, ' '));
-  const hardware = !!floorToyFamily(product) || floorIsHardware(product) || /\b(?:console|controller|handheld|nintendo (?:3?ds|dsi)|game ?boy|psp)\b/i.test(name);
+  const hardware = !!floorToyFamily(product) || floorIsHardware(product) || /\b(?:console|controller|handheld|nintendo (?:3?ds|dsi)|game ?boy|psp)\b/i.test(name.replace(/\bfor\s+(nintendo\s+(?:3?ds|dsi))$/i,
+    (phrase, system) => norm(system) === floorGamePlatform(product) ? '' : phrase));
   // A standalone rating-board label often follows the platform. Remove it
   // only from the identity comparison, keeping the actual region, edition
   // and every word of a possible subtitle available for their own checks.
@@ -8841,6 +9292,12 @@ function floorAtariPlatformConflict(text, product, wanted) {
     || FLOOR_PLATFORMS.some(re => !wanted.includes(re) && re.test(primary));
 }
 function floorAmazonPlatformConfirmed(candidate, product) {
+ if(product&&[candidate?.title,...(candidate?.platforms||[])].some(t=>t&&floorVintageConflict(t,product)))return false;
+
+  const gb = floorGbAmazon(candidate,product);
+  if (gb?.conflict) return false;
+  if (gb?.confirmed) return true;
+
   if (floorXboxReissuePlatformMatch(candidate, product)) return true;
   const system = norm(product?.['console-name']).replace(/^(?:pal|jp) /, '');
   const wanted = FLOOR_PLATFORMS.filter((re) => re.test(system));
@@ -8881,6 +9338,7 @@ const floorPs1Game = product => /^(?:playstation(?: 1)?|ps1|psx)$/.test(floorGam
 // cannot establish the price of a playable set. Never infer a disc count
 // from a sequel number or a condition note about one of the discs.
 function floorPartialDiscSet(title, product) {
+  title = String(title||'').replace(/\bw\s*\/\s*o(?=\s+(?:the\s+)?dis[ck]\s*#?\s*[1-9]\s*(?:$|[.!;:,\])]))/gi,'without');
   if (!/\bdis[ck]/i.test(title) || floorToyFamily(product) || floorIsHardware(product)) return false;
   // Sellers insert postage or tracking notes between "Disc 1" and
   // "Disc only". Strip just those notes for this check.
@@ -8937,7 +9395,571 @@ function floorWithoutHandheldCode(title, product) {
     || !/[a-z]/i.test(codes[0].split('-')[1])) return title;
   return title.replace(codes[0], ' ');
 }
+// Packaging and battery listings can repeat the complete game title.
+// An identity approval cannot establish that the game is included or works.
+function floorPackageOrSaveIssue(raw, product, description = false) {
+  if (!raw || !product) return null;
+  if (!/\b(?:case|box|game|dis[ck]s?|cart(?:ridge)?|umd|batter(?:y|ies)|save[sd]?|saving|guide|label)\b/i.test(raw)) return null;
+  if (floorIsHardware(product) || floorToyFamily(product)) return null;
+  const name = norm(product['product-name']);
+  const t = (' ' + norm(raw) + ' ').replace(' ' + name + ' ', ' ').trim();
+  // Only a bare inventory. Do not remove "with", "game", "CIB" or condition details.
+  if (!description && /\b(?:case|box)\b/.test(t) && /\b(?:manual|booklet)\b/.test(t)) {
+    const parts = t.replace(/\b(?:gb[ac]?|game ?boy(?: advance| color)?|original|oem|nintendo)\b/g,' ').replace(/\s+/g,' ').trim();
+    if (/^(?:(?:case|box) (?:and )?(?:manual|booklet)|(?:manual|booklet) (?:and )?(?:case|box))$/.test(parts))
+      return 'Case and manual listed, game unconfirmed - review';
+  }
+  const media = t.replace(/\b(?:(?:fast|free|same day) shipping|oem|one owner)$/,'').trim().replace(/\b(?:not|never) (?:missing|without)\b/g,' ')
+    .replace(/\b(?:not (?:an? )?empty|no empty) (?:box|case)\b/g,' ');
+  if (/\b(?:game(?: card)?|dis[ck]s?|cart(?:ridge)?|umd) (?:(?:is |are )?(?:(?:missing|removed) from (?:the |its )?(?:original )?(?:case|box)|absent|sold separately)|(?:is |are )?missing$)\b/.test(media)
+    || /\b(?:no|without|missing) (?:the )?(?:game |physical )?(?:game|dis[ck]s?|cart(?:ridge)?|umd|game card) (?:or |and )?(?:instructions?|inserts?|artwork)(?: only| included)?$/.test(media)
+    || /\b(?:empty (?:box|case)(?: (?:and )?(?:manual|booklet|inserts?))?(?: only)?(?: for)?$|(?:box|case) (?:is )?empty$)/.test(media)
+    || /\b(?:empty (?:box|case)(?: (?:and )?(?:manual|booklet|inserts?))? for|(?:game |strategy )?guide only|(?:replacement )?label only|(?:box|case) (?:and )?inserts? only)\b/.test(media))
+    return 'Missing game media';
+
+  // A statement about cleared save files is different from broken saving.
+  if (/\b(?:battery (?:replacement|installation|repair|swap) (?:kit|tools?|parts?)|(?:replacement |save )?batteries for|(?:replacement |save )?batteries only)\b/.test(t)
+    || /\b(?:mail in|send (?:us )?your (?:cart|cartridge|game))\b/.test(t) && /\bbatter(?:y|ies)\b/.test(t))
+    return 'Battery parts or mail-in work — game not confirmed';
+  const note = t.replace(/\b(?:not (?:a )?battery replacement service|no need for battery replacement|(?:saves fine )?after battery replacement|new battery for (?:the )?clock)\b/g,' ')
+    .replace(/\bno saves (?:lost|(?:on file )?(?:game saves (?:fine|well)|saves tested))\b(?! (?:but|except|however|yet))/g,' ')
+    .replace(/\bnot missing (?:the )?(?:save )?battery\b/g,' ');
+  if (/\b(?:(?:save )?battery (?:replacement|repair|installation|swap) service|replace (?:the )?(?:save )?battery service)\b(?! (?:completed|done|performed))/.test(note)
+    || /\b(?:(?:new |replacement )?(?:save )?battery(?: replacement| installation)? for|(?:save )?battery only)\b/.test(note)
+    || /(?:^| )(?:(?<!new |fresh |installed )save battery|replacement battery|battery replacement|battery installation)$/.test(note))
+    return 'Battery or service listing — game not confirmed';
+  if (/\b(?:no saves|(?:will not|won t|wont|does not|doesn t|doesnt|cannot|can t|cant) (?:(?:retain|keep|hold) (?:a )?)?sav(?:e|es)|fails? to save|loses? saves|saves (?:do not work|(?:disappear|erased) (?:after shutdown|when powered off))|sav(?:e|ing) (?:function )?(?:(?:is )?broken|not working)|battery (?:is )?missing|missing (?:the )?(?:save )?battery|battery (?:will not|does not|won t|doesn t) hold (?:a )?charge)\b/.test(note))
+    return 'Battery or save condition needs review';
+  if (/\b(?:(?:new |replacement |save )?battery(?: replacement| service)? (?:is )?(?:needed|required)|(?:needs?|requires?) (?:a )?(?:new )?(?:save )?battery (?:replaced|changed))\b/.test(note.replace(/\b(?:does not|doesn t|doesnt) need\b|\bno (?:new )?battery (?:needed|required)\b/g,' ')))
+    return 'Battery or save condition needs review';
+  if (/\b(?:(?:saves|save (?:data|files?)) (?:wiped|erased|cleared|lost|disappear) (?:after|when|on) (?:shutdown|power(?:ed)? (?:is )?off|reboot|restart|power cycle)|loses? save (?:data|files?)|(?:intermittent )?sav(?:e|ing) failure)\b/.test(note))
+    return 'Battery or save condition needs review';
+  if (description && /\bbattery\b/.test(note) && floorGameFaultMismatch(raw, product) === 'Battery or save condition needs review')
+    return 'Battery or save condition needs review';
+  return null;
+}
+
+// Recognize PSP inventories and a single explicit cartridge maintenance note.
+// The remaining text still has to pass the platform, edition and game checks.
+function floorGameInventoryTitle(raw, product) {
+  if (raw && product && /\bumd\b/i.test(raw) && !floorIsHardware(product) && !floorToyFamily(product) && /^(?:psp|playstation portable)$/.test(floorGamePlatform(product))
+    && !/\b(?:umd|movie|film|video(?! game)|no|without|missing|only|extra|additional)\b/i.test(String(raw).replace(/\bumd\b/i,'')) && !floorGamePair(product)) {
+    const inventory = /\b(?:box\s*(?:&|and)\s*inserts,?\s+umd included|umd included with case and manual|case\s*(?:\+|and)\s*manual\s*(?:\+|and)\s*umd)[.!]*$/i;
+    if (inventory.test(raw) && !/\bumd\b/i.test(product?.['product-name'] || ''))
+      return raw.replace(inventory, part=>part.replace(/\bumd\b/i,'Disc'));
+  }
+  if (!raw || !/\b(?:battery|save[sd]?)\b/i.test(raw) || !floorCartridgeGame(product) ||
+    floorIsHardware(product) || floorToyFamily(product) || floorGamePair(product)) return raw;
+  const match = /(?:[|/]\s*|\s)(?:fresh (?:save )?battery installed|(?:save )?battery (?:replaced|changed)|dead battery replaced,? saves|save (?:files?|data) (?:cleared|erased|deleted)|no saves (?:lost|(?:on file,? )?(?:game saves (?:fine|well)|saves tested))|saves tested and working|does not need (?:a )?new battery)[.!]*$/i.exec(raw);
+  if (!match) return raw;
+  const left = raw.slice(0,match.index).trim(), name = norm(floorVariantName(product));
+  if (!name || !(' '+norm(left)+' ').includes(' '+name+' ') || !floorAmazonPlatformConfirmed({title:left},product)) return raw;
+  const extra = norm((' '+norm(left)+' ').replace(' '+name+' ',' '));
+  if (!/^(?:(?:nintendo|sega|sony|microsoft) )?(?:game ?boy(?: color| advance)?|gb[ac]?|nes|snes|super nintendo|n64|nintendo 64|ds|3ds|switch(?: 2)?|genesis|game ?gear|ps ?vita)(?: (?:cib|complete|loose|tested|working|(?:cartridge|cart|game) only))*$/.test(extra)) return raw;
+  return left;
+}
+
+function floorPlatformPhrase(title, product) {
+  if (typeof title !== 'string' || !product || floorIsHardware(product) || floorToyFamily(product)) return title;
+  const selected = norm(floorVariantName(product)).match(/^(.+) for (nintendo (switch|3ds|ds))$/);
+  if (!selected || floorGamePlatform(product) !== selected[2] || selected[1].split(' ').length < 2) return title;
+  const token = /\b(?:for\s+)?(?:nintendo\s+)?(switch|3ds|ds)\b/i.exec(title);
+  if (!token || token[1].toLowerCase() !== selected[3] || norm(title.slice(0,token.index)) !== selected[1]) return title;
+  const rest = title.slice(token.index + token[0].length);
+  const metadata = rest.replace(/\b(?:with\s+|w\s*\/\s*|w\s+)(?:manual|case)(?:\s+and\s+(?:case|manual))?\b/gi,' ');
+  if (!/^(?:\s|[-:(),.]|\b(?:cib|complete|tested|working|preowned|used|usa|ntsc|nicalis|multiplayer)\b)*$/i.test(metadata)
+      && !/^\s*[-:]?\s*write (?:and|&) play your music(?: synth)?(?: nicalis)?\s*$/i.test(rest)) return title;
+  if (/[+&/|]/.test(title.slice(0,token.index)) || floorOtherCatalogTitle(title,product)) return title;
+  // Strip a parenthetical credit only within this already-limited metadata.
+  const tail = rest.replace(/\(([^()]+)\)(?=\s+(?:w\b|with\b))/i, (credit, publisher) => {
+    const known = new RegExp('^(?:' + FLOOR_PUBLISHER_CREDIT.source + ')$', 'i');
+    return known.test(publisher) && !selected[1].includes(norm(publisher)) ? ' ' : credit;
+  });
+  return title.slice(0,token.index) + 'for ' + selected[2] + tail;
+}
+
+function floorOmittedGame(title,product) {
+  if(!product || floorIsHardware(product) || floorToyFamily(product))return false;
+  const text=String(title || '').replace(/\bnot\s+(?:missing|without)\s+/gi,' ');
+  // Require a complete absence statement. "No case or disc damage" says nothing is missing.
+  if(/\b(?:(?:no|missing|without|w\s*\/\s*o)\s+(?:the\s+)?(?:manual|box|case|booklet|artwork)\s*(?:and|or|&|\/)\s*|(?:does\s+not|doesn['’]?t)\s+(?:come\s+(?:w\/|with)|include)\s*)(?:the\s+)?(?:game\s+)?(?:dis[ck]s?|cart(?:ridge)?|umd|game card|game)\b(?=\s*(?:$|[.!;:,\])]|included\b))/i.test(text))return true;
+  const missing=/\b(?:no|without|missing|w\s*\/\s*o)\s+(?:(?:the|a)\s+)?(?:physical\s+)?(?:game\s+)?(?:dis[ck]s?|cart(?:ridge)?|umd|game card|game)\b(?=\s*(?:$|[.!;:,\])]|(?:included|only)\b|(?:w\/\s*|with\s+)(?:the\s+)?(?:manual|box|case|artwork)\b|(?:or|and|&|\/)\s*(?:game|dis[ck]s?|manual|case|box|cart(?:ridge)?|umd)\s*(?:$|[.!;:,\])]|included\b)))/i;
+  return floorExplicitMediaTail(title,product) || missing.test(text) && !missing.test(product['product-name']);
+}
+
+function floorDownloadOnly(title,product){
+ if(!title||!/\b(?:download|physical)\b/i.test(title)||!product||floorToyFamily(product)||floorIsHardware(product))return false;
+ const selected=norm(product['product-name']);
+ const text=(' '+norm(title)+' ').replace(' '+selected+' ',' ');
+ const exclusive=/\b(?:(?:digital )?download only|only (?:a )?digital download|no physical (?:copy|game|media))\b/g;
+ for(const match of text.matchAll(exclusive)){
+   const before=text.slice(0,match.index).trim();
+   const after=text.slice(match.index+match[0].length).trim();
+   if(/\b(?:dlc|bonus|soundtrack|ost|manual|map|expansion|add on|extra content|season pass|bonus content|updates?|additional content)(?: is| as)?$/.test(before)
+      || /^(?:(?:for|as|of) (?:the )?)?(?:dlc|bonus|soundtrack|ost|manual|map|expansion|add on|season pass|extra content|updates?)\b/.test(after)
+      || /\b(?:not|isn t|isnt)(?: a)?$/.test(before)
+      || /\b(?:dlc|manual|soundtrack|bonus content) (?:is )?(?:available )?(?:by|as|via)$/.test(before))continue;
+   return true;
+ }
+ return false;
+}
+
+function floorBudgetName(text){
+  return String(text||'').replace(/\bplayer['’]?s[\s‐‑–-]*choice\b/gi,"Player's Choice")
+    .replace(/\bnintendo[\s‐‑–-]*selects\b/gi,'Nintendo Selects')
+    .replace(/\b(greatest|playstation|platinum)[\s‐‑–-]*hits\b/gi,'$1 Hits');
+}
+function floorRemoteNotes(text) {
+ return text.replace(/\b(?:requires?|works with|compatible with|needs?|without|no) (?:the )?(?:wii[ -]?(?:remote|mote)(?:[ -]plus)?)\s*(?:and|&|\+)\s*(?:wii )?nunchu(?:c)?k\b(?!\s+(?:included|provided))/gi,' ')
+    .replace(/\b(?:wii[ -]?(?:remote|mote)(?:[ -]plus)?|wii motion[ -]?plus)(?: (?:is|are))? (?:not included|sold separately|required|needed)\b/gi,' ')
+    .replace(/\b(?:requires?|without|no|needs?) (?:a |the )?(?:wii[ -]?(?:remote|mote)(?:[ -]plus)?|wii motion[ -]?plus)\b/gi,' ');
+}
+function floorWiiExtras(title,product) {
+ if(!/^wii(?: u)?$/.test(floorGamePlatform(product)) || /\b(?:controller|remote|wiimote|bundle|nunchu(?:c)?k|motion[ -]?plus)\b/i.test(product['product-name']))return false;
+ const text=norm(String(title).replace(/[+&]/g,' plus '));
+ const gear=/\b(?:(?:wii )?(?:remotes?|controllers?|nunchu(?:c)?ks?)|wii ?motes?|(?:wii )?motion ?plus adapters?)\b/g;
+ for(const part of text.matchAll(gear)){
+   const before=text.slice(0,part.index).trim().replace(/(?:\b(?:original|oem|official|nintendo|wireless|gold|golden|red|blue|green|yellow|pink|white|black|wii|a|an|the) ?)+$/,'').trim();
+   const quantity=/\b(?:[2-9]x?|two|three|four|x[2-9])$/.test(before);
+   const after=text.slice(part.index+part[0].length).trim().replace(/^plus /,'');
+   const lead=before.replace(/\b(?:[1-9]x?|one|two|three|four|x[1-9])$/,'').trim();
+   if(/\b(?:no|without|missing|not include|not including|w o|requires?|needs?|supports?|compatible with|works with|for use with)$/.test(lead)
+     || /^(?:(?:is|are) )?(?:not included|sold separately|missing|required|compatible|needed)\b/.test(after))continue;
+   if(/adapters?$/.test(part[0])&&!quantity)continue;
+   if(quantity||/\b(?:with|w|includes?|including|plus|and)$/.test(lead)||/^(?:(?:is|are) )?(?:included|provided)\b/.test(after))return true;
+ }
+ return false;
+}
+
+const floorSystem32=/\b(?:sega (?:genesis )?32x|genesis 32x)\b/;
+const floorSystemMaster=/\b(?:sega )?master system\b/;
+FLOOR_PLATFORMS.push(floorSystem32,floorSystemMaster);
+function floorVintageConflict(title,product){
+ const sys=floorGamePlatform(product);
+ if(!/^(?:atari (?:2600|5200|7800|lynx|jaguar)|(?:sega )?(?:master system|32x|genesis|game ?gear|cd|saturn|dreamcast)|sega mega drive)$/.test(sys)
+    || floorIsHardware(product)||floorToyFamily(product))return false;
+ const stem=String(title||'').split(/\b(?:compatible with|works (?:on|with)|playable on|plays on|runs on|requires)\b/i)[0];
+ const model=/^atari (2600|5200|7800)$/.exec(sys)?.[1];
+ if(model){
+   const raw=stem.replace(/(?:[$#]|\b(?:sku|item|serial|catalog|model|no\.?|cat\.?))\s*[:#-]?\s*(?:2600|5200|7800)\b/gi,' ');
+   if([...raw.matchAll(/\b(?:2600|5200|7800)\b/g)].some(m=>m[0]!==model&&!norm(product['product-name']).split(' ').includes(m[0])))return true;
+ }
+ const game=norm(floorVariantName(product));
+ let plain=(' '+norm(stem)+' ').replace(' '+game+' ',' ').trim();
+ // A 32X label can name the required host console. Keep the accessory name distinct.
+ if(sys==='sega 32x')plain=plain.replace(/\b(?:sega )?genesis 32x\b/g,'sega 32x');
+ const wanted=FLOOR_PLATFORMS.filter(re=>re.test(sys));
+ if(!wanted.length)return false;
+ // Only hold explicit mixed names and conflicts, never infer identity from an absent platform.
+ const has=FLOOR_PLATFORMS.filter(re=>re.test(plain));
+ return has.some(re=>!wanted.includes(re));
+}
+
+function floorOnlyPackaging(title,product){
+ if(!title||!/\b(?:clam[ -]?shell|cover|sleeve)\b/i.test(title)||!product||floorIsHardware(product)||floorToyFamily(product))return false;
+ const part=String.raw`(?:clam[ -]?shell|(?:front |back |replacement )?cover|(?:paper |cardboard |outer |slip )?sleeve)`;
+ const alone=new RegExp('\\b(?:empty (?:original |oem )?clam[ -]?shell|'+part+' only|only (?:the )?(?:original |oem )?'+part+')\\b(?!\\s+(?:has|have|is|shows?|needs?|with|wear|damage|scratches|missing|slightly|light|minor|in|was|were|torn|damaged|cracked)\\b)','i');
+ const matched=alone.exec(title);
+ if(!matched||alone.test(product['product-name']))return false;
+ const before=title.slice(0,matched.index);
+ if(/\b(?:not|isn['’]?t)\s+(?:just |the )?$/i.test(before))return false;
+ if(/\b(?:dis[ck]s?|cartridge|cart|umd|game)\s*(?:and|with|w\/|&|\+)\s*(?:the |original |oem )?$/i.test(before)
+   && !/\b(?:no|without|missing|w\/o)\s+(?:the )?(?:dis[ck]s?|cartridge|cart|umd|game)\b/i.test(before))return false;
+ return true;
+}
+
+// Do not treat a seller's authenticity claim as positive proof of identity.
+function floorCopyConcern(title,product,detail=false){
+ if(!title||!product||!/(?:repl[ií]ca|boot[\s-]*leg|counterfeit|fakes?|authentic|genuine|original|oem|official|authorized|re[\s-]*pro)/i.test(title))return null;
+ if(floorIsHardware(product)||floorToyFamily(product))return null;
+ let line=' '+norm(title)+' ';
+ const stem=norm(floorVariantName(product));
+ if(stem)line=line.replace(' '+stem+' ',' ');
+ if(detail){
+  // Keep plot summaries, return policies and hypotheticals out of this gate.
+  if(/\b(?:if|unless|may|might|sometimes|depending|warranty|returns? policy)\b/.test(line))return null;
+  if(!/^(?:(?:(?:this|the|our) )?(?:it|copy|item|game|product|listing|game card|cart(?:ridge)?|dis[ck]|umd) (?:is |was |is a |is an |is for |is for a )?|this is |you (?:will )?receive |includes? )?(?:an? )?(?:re ?pro(?:duction)?s?|counterfeit|boot ?leg|fake|replica|not (?:an? )?(?:authentic|genuine)|non authentic|unauthorized|unofficial)\b(?=\s*(?:$|(?:game|copy|version|cart(?:ridge)?|dis[ck]|umd|release|item|product|manual|box|label|case|tested|working|and|with)\b))/.test(line.trim()))return null;
+ }
+ const hold='Game authenticity unconfirmed — check original copy';
+ // Preserve the existing repro exclusion. Never remove a second contradictory label.
+ if(/\b(?:repro|reproduction)\b/.test(line))return hold;
+ line=line.replace(/\b(?:not|isn t|isnt|no|never|without) (?:an? )?(?:boot ?legs?|counterfeits?|fakes?|replicas?|re ?productions?)\b/g,' ');
+ if(/\b(?:re ?pro(?:duction)?s?|boot ?legs?|counterfeits?|replicas?|fakes?)\b|\b(?:(?:not|isn t|isnt|no) (?:an? )?(?:100 (?:percent )?)?|non ?|not sure (?:if |it is )?)(?:authentic|genuine)\b|\b(?:not|isn t|isnt) 100 (?:percent )?(?:oem|original)\b|\b(?:authenticity (?:not (?:verified|confirmed|guaranteed)|unconfirmed|unknown)|cannot (?:confirm|verify|guarantee) authenticity)\b|\b(?:unauthorized|unofficial) (?:game|cart(?:ridge)?|dis[ck]|umd|copy|copies|version|release)\b/.test(line))return hold;
+ return null;
+}
+
+function floorCompetingSubtitle(title,product) {
+ if(!product||floorIsHardware(product)||floorToyFamily(product)||floorGamePair(product))return false;
+ const name=floorVariantName(product);
+ const words=text=>floorTitleWords(floorIdentityPlatformTitle(String(text).replace(/\bsuper nintendo\b/gi,'Nintendo')))
+   .filter(w=>/^[a-z]{3,}$/.test(w)&&(!FLOOR_TITLE_DETAILS.test(w)||w==='super')
+     && !/^(?:legend|special|deluxe|limited|edition|version|collectors?|remake|remastered|gameboy|advance|color|nintendods|xboxone|one|vita|psvita|dreamcast|gamegear|genesis|saturn|oem|genuine|authenticity|tested|plays|play|playable|fully|functional|perfect|perfectly|nice|cleaned|beautiful|quality|greatest|hits|like|boxart|only|loose|cartridge|media|battery|save|saves|replacement|factory|graded|sealed|wrap|tested|includes|included|manual|artwork|art|ship|ships|delivery|same|day|next|seller|returns|feedback|see|photo|pictures|read|description|minty|vgc|euc|shape|perfect|amazing|gently|preowned|esrb|rated|platinum|selects)$/.test(w));
+ const base=words(name);
+ if(base.length<2)return false;
+ // Exclude only a delimited ownership note in a subtitle comparison.
+ const sellerText=String(title).replace(/([&/|])\s*(?:one|1)[ -]+owner\b/gi,'$1 ');
+ let list=words(sellerText);
+ let first=list.indexOf(base[0]);
+ if(first<0){
+   // Only expand a prefix to test a contradiction. Never use an
+   // expansion here to establish an affirmative match.
+   const full=norm(name).replace(/^the /,'').split(' ');
+   const tokens=norm(sellerText).split(' ');
+   for(let i=Math.min(6,full.length-1);i>=2;i--){
+     const prefix=full.slice(0,i),initial=prefix.map(w=>w[0]).join('');
+     if(!tokens.includes(initial)||FLOOR_TITLE_DETAILS.test(initial)||/^(?:usa|us|jp|uk|oem|eu|euc|rpg|hd|ntsc|pal|gb|gbc|vgc|dlc|esrb|jpn|xl|xlr)$/.test(initial))continue;
+     const clone=tokens.slice();
+     clone[clone.indexOf(initial)]=prefix.join(' ');
+     list=words(clone.join(' '));first=list.indexOf(base[0]);
+     if(first>=0)break;
+   }
+   if(first<0)return false;
+ }
+ let split=1;
+ while(split<base.length&&base[split]===list[first+split])split++;
+ if(split===base.length)return false;
+ const a=base.slice(split),b=list.slice(first+split);
+ if(!b.length)return false;
+ // Retain common final words only when the actual subtitle is missing.
+ // Liberty City Stories vs Vice City Stories must compare Liberty vs Vice.
+ while(a.length>1&&b.length>1&&a.at(-1)===b.at(-1)){a.pop();b.pop()}
+ if(!a.length||!b.length||a.some(w=>b.includes(w)))return false;
+ // A consonant skeleton alone conflates Team and Time. Require actual vowel omission.
+ const dropsVowels=(short,long)=>{
+  let i=0;
+  for(const c of long){if(c===short[i])i++;else if(!/[aeiou]/.test(c))return false;}
+  return i===short.length;
+ };
+ const close=(x,y)=>{
+   if(x===y||[x,y].sort().join(' ')==='night nite')return true;
+   if(x.length<3||y.length<3)return false;
+   if(x.length>y.length)[x,y]=[y,x];
+   if(x[0]===y[0]&&(y.startsWith(x)||x.length>=4&&x.length<y.length&&x.replace(/[aeiou]/g,'')===y.replace(/[aeiou]/g,'')&&dropsVowels(x,y)))return true;
+   if(y.length-x.length>1||y.length<4)return false;
+   let i=0;while(i<x.length&&x[i]===y[i])i++;
+   if(y.length===4&&x[0]!==y[0])return false;
+   if(y.length>x.length)return x.slice(i)===y.slice(i+1);
+   return x.slice(i+1)===y.slice(i+1)||x[i]===y[i+1]&&x[i+1]===y[i]&&x.slice(i+2)===y.slice(i+2);
+ };
+ const abbr=norm(name).split(' ').map(w=>w[0]).join('');
+ const possible=new Set([abbr,a.map(w=>w[0]).join(''),base.map(w=>w[0]).join('')]);
+ const at=norm(name).split(' ').lastIndexOf(base[split-1]);
+ if(at>=0)possible.add(norm(name).split(' ').slice(at+1).map(w=>w[0]).join(''));
+ if(b.some(w=>possible.has(w))||close(a.join(''),b.join(''))||a.some(x=>b.some(y=>close(x,y))))return false;
+ return true;
+}
+
+
+// Two adjacent groups of initials are less evidence than a named subtitle.
+// Keep explicit platform, full-word alignment and mandatory independent review.
+function floorPairedInitials(title,product,words){
+ if(words.length<4||words.length>13||words.some(w=>!/^[a-z]+$/.test(w)))return null;
+ const reserved=w=>FLOOR_TITLE_DETAILS.test(w)||/^(?:oem|hd|sd|goty|jrpg|rpg|ugc|umd|nfr|euc|vgc|cart|dlc|ntsc|jpn|nsw|esrb|xl|gb|gba|gbc|vga|wata|psa|rom|tbd|uk|eu|us|usa|jp|na|gc|ngc|gcn|ps|xb|ns|vr|lot|box|art|tag|new|sec|wts|bin|exp|wiiu|usg|sns|sfc|psv|cgc|dvd|cd|bst|nib|bnib|cib|bnew|nsib|bnwt|nwt|nfs|vg|nm|nmib|nmmt|ex|exmt|bgs|no|yes|etc)$/.test(w);
+ const tokens=[...title.matchAll(/(?=\b(([a-z]{2,6})[\s:.-]+([a-z]{2,6}\d{0,2}))\b)/gi)];
+ for(const base of [words, ...(words[0]==='the'?[words.slice(1)]:[])]){
+  for(let split=Math.min(6,base.length-2);split>=2;split--){
+   const head=base.slice(0,split),tail=base.slice(split);
+   const initials=a=>a.map(w=>w[0]).join('');
+   const pair=initials(head),remaining=initials(tail);
+   if((pair!=="nfs"&&reserved(pair))||reserved(remaining)||words.includes(pair)||words.includes(remaining))continue;
+   for(const token of tokens){
+    const prefix=token[2].toLowerCase(),next=token[3].toLowerCase();
+    if(prefix!==pair||reserved(next)||words.includes(next))continue;
+    if(!floorAmazonPlatformConfirmed({title},product))continue;
+    if(next===remaining){
+     const expanded=title.slice(0,token.index)+words.join(' ')+title.slice(token.index+token[1].length);
+     return {expanded,review:true,paired:token[1]};
+    }
+    if((token[3]===token[3].toUpperCase()||/\d$/.test(next)||next.length===2)&&next.length<=4)
+     return {expanded:title,conflict:'Different or unconfirmed game subtitle initials'};
+   }
+  }
+ }
+ return null;
+}
+
+
+// Negative evidence only. This is never a new way to approve an item.
+function floorUnlinkedGame(title,p,reason){
+ if(!p||!FLOOR_AI_AMBIGUOUS.has(reason)||floorToyFamily(p)||floorIsHardware(p)||floorGamePair(p))return null;
+ const full=floorVariantName(p),name=norm(full),text=norm(title);
+ const issue='Different or unconfirmed game subtitle';
+ // The original and the enhanced game can be sold on the same platform.
+ // "Ultra Rare" and "Super Nintendo" do not name a separate game.
+ const labels=text.replace(/\bultra rare\b|\bsuper nintendo\b/g,' ');
+ const sf=/^((?:ultra |super )?)street fighter (?:iv|4|ii|2)\b/.exec(name);
+ if(sf){
+   const other=/\b((?:ultra |super )?)street fighter (?:iv|4|ii|2)\b/.exec(labels);
+   if(other&&other[1]!==sf[1])return issue;
+ }
+ if(reason!=='Listing does not confirm the selected game or product')return null;
+ const core=floorTitleWords(full),tokens=floorTitleWords(floorIdentityPlatformTitle(String(title)
+    .replace(/\bwii(fit|sports|play|party|music)\b/gi,'Wii $1')
+    .replace(/(?<![a-z][.-])\b([a-z])[.-]([a-z])\b(?![.-][a-z])\.?/gi,'$1$2')
+    .replace(/\bnintendo\s+64\b/gi,'N64')));
+ const useful=w=>/[a-z]/.test(w)&&!FLOOR_TITLE_DETAILS.test(w)
+   && !/^(?:ntsc|rated|esrb|euc|vgc|oem|nm|hd|sd|jpn|xl|ps|gc|ngc|gcn|uk|ca|na|jp|usa|gb|ns|nsw|xb|umd|genuine|cartridges?|manual|loose|complete|tested|only|preowned|minty|sealed|shape|delivery|cd|dvd|new|slipcover|steelbook|gameboy|dreamcast|genesis|saturn|handheld|serial|guaranteed|works|ntscu|system|console|color|save|battery|label|case|shipping|cover|art|discs?|disks?|message|returns|unopened|opened|vg|ex|no|by|of|on|to|at|or|is|as|it|in|and|my|up|vs|me|tv|go|an|so|if|do|we|w|a)$/.test(w);
+ const wanted=core.filter(useful),listed=tokens.filter(useful);
+ if(!wanted.length||!listed.length)return null;
+ const chunks=norm(full).split(' '),acronyms=new Set();
+ for(const set of [core,chunks]){
+  for(let i=0;i<set.length;i++){
+   let initials='';
+   for(let j=i;j<Math.min(i+8,set.length);j++){
+    initials+=set[j][0];
+    if(j>i)acronyms.add(initials);
+   }
+  }
+ }
+ // Two letters immediately after a series word may name another subtitle.
+ // Restrict this to missing titles. Keep matching initials, seller grades,
+ // platform abbreviations and otherwise complete title words.
+ const adjacent=tokens.filter(w=>!/^(?:n64|nes|snes|nintendo|gba|gbc|gb|gameboy|advance|gcn|ngc|ds|3ds|nds|psp|vita|sony|ps[1-5]|psx|xbox|x360|switch)$/.test(w)||wanted.includes(w));
+ for(let i=0;i<adjacent.length-1;i++){
+  const part=adjacent[i],next=adjacent[i+1];
+  if(!wanted.includes(part)||!useful(next)||!/^[a-z]{2}$/.test(next)||core.includes(next)||acronyms.has(next))continue;
+  const at=core.indexOf(part),rest=core.slice(at+1).filter(useful);
+  if(rest.length&&!rest.some(w=>tokens.includes(w))&&!rest.some(w=>w.startsWith(next)))return issue;
+ }
+ if(listed.some(w=>wanted.includes(w)||acronyms.has(w.replace(/\d+$/,''))))return null;
+ const plausible=(a,b)=>{
+  if(a===b)return true;
+  if(Math.min(a.length,b.length)<3)return false;
+  if(a.startsWith(b)||b.startsWith(a))return true;
+  if(Math.abs(a.length-b.length)>1)return false;
+  if(a.length>b.length)[a,b]=[b,a];
+  let at=0;while(at<a.length&&a[at]===b[at])at++;
+  if(a.length!==b.length)return a.slice(at)===b.slice(at+1);
+  return a.slice(at+1)===b.slice(at+1)||a[at]===b[at+1]&&a[at+1]===b[at]&&a.slice(at+2)===b.slice(at+2);
+ };
+ if(plausible(wanted.join(''),listed.join(''))||listed.some(w=>wanted.some(x=>plausible(w,x))))return null;
+ if(listed.some(w=>w.length>=4))return 'Different game - no matching title evidence';
+ return null;
+}
+
+function floorReviewBlocked(cur,sale,quick){
+ return quick ? !!floorSaleReleaseMismatch(sale.title,cur.product,sale.sourcePcConsole,true)
+              : !!floorSaleListingMismatch(sale,cur.product,sale.title,true);
+}
+
+// Do not infer an identity from a qualifier on its own.
+function floorNamedRelease(title,p){
+ const product=p?.['product-name'];
+ if(!title||!product||! /^(?:wii (?:sports|play|fit)|pok[eé]mon )/i.test(product)||floorIsHardware(p)||floorToyFamily(p)||floorGamePair(p))return null;
+ const name=norm(floorVariantName(p)),issue='Different or unconfirmed game subtitle';
+ if(/^pokemon (?:(?:ultra )?(?:sun|moon)|x|y|(?:omega )?ruby|(?:alpha )?sapphire)$/.test(name)){
+  const text=norm(title).replace(/\bultra rare\b/g,' ');
+  const releases=[...text.matchAll(/\bpokemon (?:(?:ultra )?(?:sun|moon)|x|y|(?:omega )?ruby|(?:alpha )?sapphire)\b/g)];
+  if(releases.some(x=>x[0]!==name)||/\bpokemon (?:x (?:and )?y|y (?:and )?x)\b/.test(text))return issue;
+  if(/^pokemon (moon|sun)$/.test(name)&&text.includes('ultra '+name.split(' ')[1]))return issue;
+ }
+ if(floorGamePlatform(p)!=='wii')return null;
+ const selected=/^wii (sports|fit|play)(?: (resort|plus|motion))?$/.exec(name);
+ if(!selected)return null;
+ // "Wii Fit+" names the game. "Wii Fit + manual" can just list contents.
+ const text=norm(String(title).replace(/\bwii(fit|sports|play|party|music)\b/gi,'Wii $1')
+    .replace(/\bwii sports resorts\b/gi,'Wii Sports Resort')
+    .replace(/\bfit\+(?=\s|$)/gi,'Fit Plus ')
+    .replace(/\bfit\s*\+(?=\s*(?:$|[().!]|(?:wii|nintendo|cib|complete|tested|used|game|disc)\b))/gi,'Fit Plus '));
+ const series=/\bwii (sports|fit|play|party|music)(?: (resort|plus|motion))?\b/.exec(text);
+ if(!series)return null;
+ if((text.match(/\bwii (sports|fit|play|party|music)\b/g)||[]).length>1)return 'Repeated Wii game name - confirm release and contents';
+ if(selected[1]!==series[1])return issue;
+ if(selected[2]===series[2])return null;
+ if(!selected[2]){
+  if(series[2]==='motion'&&/\bmotion plus (?:required|compatible|supported)\b/.test(text))return null;
+  if(series[2]==='plus'&&/\bfit plus (?:manual|case|box|inserts?|paperwork|instructions|booklet)\b/.test(text))
+    return 'Wii Fit Plus or included packaging - game edition unclear';
+  return issue;
+ }
+ if(!text.split(' ').includes(selected[2])&&!text.split(' ').includes(selected[2][0]))return issue;
+ return null;
+}
+
+function floorMixedRelease(raw,p,reviewed){
+ const product=p?.['product-name'];
+ if(!raw||!product||floorToyFamily(p)||floorIsHardware(p)||floorGamePair(p))return null;
+ const joins=/\s*(?:[&+\/|]|\b(?:and|or)\b)\s*/i;
+ const sf=/^(?:super |ultra )?street fighter (?:ii|2)(?: turbo)?$/i;
+ if(!joins.test(raw)&&!sf.test(product)&&!(reviewed&&joins.test(product)))return null;
+ if(/\b(?:A\+{1,2}|free shipping)\s*(?:[&\/|]\s*)?(?:(?:sony|nintendo|sega|microsoft)\s+)?(?:psp[- ]?[123]\d{3}|(?:(?:3ds|gba|psp|ps[1-5]|wii|switch|snes|nes|n64|xbox(?: 360| one)?|gamecube|ds)\s+)?(?:console|controller|charger|handheld))\b/i.test(raw))return 'Console/hardware bundle, not the game';
+ const name=floorVariantName(p),core=floorTitleWords(name),base=core.join(' ');
+ if(core.length<2||/\b(collection|anthology|compilation|trilogy|bundle)\b/i.test(product))return null;
+ const reason='Multiple-game title list — review';
+ const edition='Different or unconfirmed game subtitle';
+ const full=floorTitleWords(raw).join(' ');
+ const has=(field,phrase)=>(' '+field+' ').includes(' '+phrase+' ');
+ if(sf.test(name)){
+   const seen=/\b((?:super |ultra )?)street fighter 2( turbo)?\b/.exec(full.replace(/\bsuper nintendo\b/g,' '));
+   if(seen&&seen[0]!==base)return edition;
+   if([...full.matchAll(/\bstreet fighter 2( turbo)?\b/g)].some(m=>!!m[1]!==base.endsWith(' turbo')))return edition;
+ }
+ if(reviewed&&joins.test(name)){
+   // A printed compilation separated by a slash needs evidence of both sides.
+   // Only veto the exact name of one game by itself. Do not map a short
+   // title to the whole package or infer anything from a bare conjunction.
+   const listed=full.split(' ').filter(w=>!FLOOR_TITLE_DETAILS.test(w));
+   if(/\s\/\s/.test(name)&&listed.length){
+    const sides=name.split(/\s+\/\s+/).map(side=>floorTitleWords(side).filter(w=>!FLOOR_TITLE_DETAILS.test(w)));
+    if(sides.length===2&&sides.every(a=>a.length>=2)&&sides.some(a=>a.join(' ')===listed.join(' ')))return 'Unconfirmed compilation - only one game named';
+   }
+   if(!joins.test(raw)&&core.length>=3&&listed[0]===core[0]&&!core.includes(listed[1])){
+    if(/^[2-9]$/.test(listed[1])&&!core.some(w=>/^\d+$/.test(w)))return edition;
+    if(listed.length>=3&&listed.slice(1).every(w=>/^[a-z]{3,}$/.test(w)&&!core.includes(w))
+        &&/^[a-z]{4,}$/.test(listed[1])&&listed[1][0]!==core[1][0]
+        && !listed.some(w=>/^(?:cleaned|minty|warranty|tested|plays|ships|owner|saves|beautiful|shipping|great|shape|sleeve)$/.test(w)))return edition;
+   }
+ }
+ if(!joins.test(raw))return null;
+ const fields=String(raw).replace(/(?<![a-z][.-])\b([a-z])[.-]([a-z])\b(?![.-][a-z])\.?/gi,'$1$2')
+                 .split(joins).map(field=>floorTitleWords(field).join(' '));
+ if(fields.length<2)return null;
+ if(joins.test(name))return null;
+ // These short release labels double as product metadata in other series.
+ // Only treat them as versions for the selected franchise.
+ if(/^wii (?:fit|play|sports)(?: plus| motion| resort)?$/.test(base)&&floorGamePlatform(p)==='wii'){
+  const family=/^(?:fit(?: plus)?|play(?: motion)?|sports(?: resort)?|resort|party|music)\b/;
+  const found=fields.findIndex(s=>/\bwii (fit|play|sports)\b/.test(s));
+  if(found>=0&&fields.some((s,i)=>i!==found&&family.test(s)))return reason;
+ }
+ if(/^pokemon (?:red|blue|yellow|gold|silver|crystal|ruby|sapphire|emerald|diamond|pearl|platinum|black|white|x|y|sun|moon|ultra sun|ultra moon|sword|shield|scarlet|violet)$/.test(base)){
+   const version=/^(?:red|blue|yellow|gold|silver|crystal|ruby|sapphire|emerald|diamond|pearl|platinum|black|white|x|y|(?:ultra )?sun|(?:ultra )?moon|sword|shield|scarlet|violet)\b/;
+   const found=fields.findIndex(s=>/\bpokemon \w+/.test(s));
+   if(found>=0&&fields.some((s,i)=>i!==found&&version.test(s)&&!/^(?:black|red|blue|gold|silver|white) (?:label|case|box|shell|cartridge|cart)\b/.test(s)))return reason;
+ }
+ const at=fields.findIndex(s=>has(s,base));
+ if(at<0)return null;
+ const sibling=fields.filter((s,i)=>i!==at&&s&&!has(s,base));
+ for(const field of sibling){
+  // Repeated ending immediately followed by a named release qualifier.
+  for(let pos=1;pos<core.length;pos++){
+   const ending=core.slice(pos).join(' ');
+   if(field.startsWith(ending+' ')&&/^(?:turbo|plus|deluxe|remake|remaster(?:ed)?|ultimate|royal|redux)\b/.test(field.slice(ending.length+1)))return reason;
+  }
+ }
+ if(!reviewed)return null;
+ // A separate short code after the entire title must not contradict it.
+ // Do not override complete catalog conjunctions, initialisms, grades or platforms.
+ const initials=new Set();
+ for(const words of [core,norm(name).split(' ')])for(let i=0;i<words.length-1;i++){
+  for(let j=i+2;j<=words.length;j++)initials.add(words.slice(i,j).map(x=>x[0]).join(''));
+ }
+ const reserved=w=>FLOOR_TITLE_DETAILS.test(w)||/^(?:nm|vg|ex|euc|vgc|oem|hd|sd|rpg|umd|nfr|dlc|jpn|nsw|esrb|xl|vga|psa|rom|uk|jp|na|ngc|gcn|ps|xb|ns|vr|lot|art|tag|sec|bin|usg|sns|sfc|psv|cgc|dvd|cd|nib|nfs|yes|etc|bag|key|top|old|now|map|pin|ad|ads|cut|pad|day|one|all|has|the|it|as|is|to|at|or|of|set|buy|new|got|and|see)$/.test(w);
+ for(const field of sibling){
+  const words=field.split(' '),distinct=words.filter(w=>!reserved(w)&&!/^\d+$/.test(w));
+  // Short separate initials followed only by system and condition.
+  if(distinct.length===1&&/^[a-z]{2,3}$/.test(distinct[0])&&!initials.has(distinct[0])&&!core.includes(distinct[0])
+    && words.every(w=>w===distinct[0]||FLOOR_TITLE_DETAILS.test(w)))return reason;
+  // "Super" frequently starts the second game. Preserve platform/grade uses.
+  if(words[0]==='super'&&distinct.length&&distinct.every(w=>/^[a-z]{4,}$/.test(w)&&!core.includes(w))
+    && !/^(?:nice|cleaned|shape|fast|rare|minty|quality|beautiful|sharp|smooth)$/.test(distinct[0]))return reason;
+ }
+ return null;
+}
+
+// Only remove the plus from a terminal postage claim, allowing an
+// optional condition or a plain platform at the end. Keep shipping data.
+function floorPostagePlus(raw,p,grades){
+ if(!raw||!raw.includes('+')||!p||floorToyFamily(p)||floorIsHardware(p))return raw;
+ if(/\b(?:console|system|controller|charger|handheld|psp[- ]?[123]\d{3}|gba sp|ds lite|3ds xl)\b/i.test(raw))return raw;
+ const text=raw.replace(/(^|\s)\+(?=\s*free shipping\b)/gi,(match,space,i,s)=>{
+   const tail=s.slice(i+match.length).replace(/^\s*free shipping\b/i,'');
+   if(!/^[a-z0-9\s.,!()-]*$/i.test(tail))return match;
+   const ending=norm(tail);
+   if(!ending||/^(?:cib|complete|used|tested)$/.test(ending))return space;
+   const plain=/^(?:(?:nintendo|sega|sony|microsoft) )?(?:wii(?: u)?|switch|gamecube|game cube|game ?boy(?: advance| color)?|gba|gbc|nes|snes|n64|3ds|ds|psp|ps ?vita|ps[1-5]|playstation [1-5]|xbox(?: 360| one)?|dreamcast|genesis|saturn)$/;
+   return plain.test(ending)&&floorAmazonPlatformConfirmed({title:ending},p)?space:match;
+ });
+ if(!grades)return text;
+ // Reject other model or equipment claims. Ignore only an isolated grade.
+ return text.replace(/(\sA)\+{1,2}(?=\s*(?:(?:nintendo )?(?:3ds|ds|gba|game ?boy(?: advance| color)?|psp|ps ?vita))?\s*$)/gi,'$1');
+}
+
+const floorSellerField=/(n\s*\.?\s*m\.?\+{0,2}|v\s*\.?\s*g\.?\+{0,2}|vguc|vgc|oem|c\s*\.\s*i\s*\.\s*b\.?|same[ -]day shipping|(?:1|one)[ -]owner|super nice|high quality|non[ -]smoking home|30[ -]day returns)/i;
+
+// leaves the full product name, a known platform and nothing unexpected.
+function floorSellerWording(title,p){
+ if(!title||!p||!/\b(?:n\.?m|v\.?g|vguc|vgc|oem|c\s*\.\s*i|same|1|one|super|high|non|30)\b/i.test(title))return title;
+ const tail=new RegExp('(?:\\s*(?:[&/|,]| - )\\s*|\\s+)'+floorSellerField.source+'(?=$|\\s)','gi');
+ const candidates=[...title.matchAll(tail)];
+ if(candidates.length!==1||floorToyFamily(p)||floorIsHardware(p)||floorGamePair(p))return title;
+ const {index}=candidates[0],word=candidates[0][0];
+ const name=norm(floorVariantName(p));
+ if(!name||/\b(?:console|handheld|controller|charger|system|graded|cgc|psa|vga|wata|bundle|lot|sealed)\b/i.test(title))return title;
+ const before=title.slice(0,index).trim(),after=title.slice(index+word.length).trim();
+ if(!before||/[+&/|]/.test(before+after))return title;
+ const clean=(before+' '+after).trim(),all=norm(clean);
+ const pos=(' '+all+' ').indexOf(' '+name+' ');
+ if(pos<0)return title;
+ const start=all.slice(0,pos).trim(),end=all.slice(pos+name.length).trim();
+ const plain=/^(?:(?:nintendo|sega|sony|microsoft) )?(?:wii(?: u)?|switch|gamecube|game cube|game ?boy(?: advance| color)?|gba|gbc|nes|snes|n64|3ds|ds|psp|ps ?vita|ps[1-5]|playstation [1-5]|xbox(?: 360| one| series [xs])?|dreamcast|genesis|saturn)$/;
+ const peel=s=>s.replace(/\b(?:cib|complete|used|tested|working)\b/g,' ').trim().replace(/\s+/g,' ');
+ const platform=peel(start+' '+end);
+ if(!plain.test(platform)||!floorAmazonPlatformConfirmed({title:platform},p))return title;
+ if(after&&norm(after)!==platform)return title;
+ return clean;
+}
+
+// The same missing-disc statement can end with a platform or a seller note.
+// Match only complete omissions. "No disc or case damage" remains ordinary text.
+function floorExplicitMediaTail(raw,p){
+ if(!raw||!p||!/\b(?:no|without|missing|not|doesn|w\s*\/\s*o)\b/i.test(raw)||floorIsHardware(p)||floorToyFamily(p))return false;
+ const text=String(raw).replace(/\bnot\s+(?:missing|without)\s+/gi,' ')
+   .replace(/\bw\s*\/\s*o\b/gi,'without').replace(/\bdoesn['’]?t\b/gi,'does not');
+ const end=/(?:^|\s)(?:(?:nintendo|microsoft|sega|sony)\s+)?(?:wii(?: u)?|switch|game ?cube|gb[ac]?|game ?boy(?: advance| color)?|n64|nes|snes|3ds|ds|psp|ps ?vita|ps[1-5]|playstation [1-5]|xbox(?: 360| one| series [xs])?|dreamcast|saturn|genesis)$/i;
+ const absent=s=>{
+  let t=s.trim().replace(/[.!:,;)\]]+$/,'').trim();
+  const system=end.exec(t);
+  if(system&&floorAmazonPlatformConfirmed({title:system[0].trim()},p))t=t.slice(0,system.index);
+  t=t.replace(/\s*(?:[+&|/,-]\s*)?(?:(?:same[ -]day|free|fast) shipping|one owner|oem)\s*$/i,'').trim();
+  const clause=/\b(?:no|without|missing|does not (?:come with|include))\s+(?:the\s+)?(?:physical\s+)?(?:(?:manual|case|booklet|artwork|box)\s*(?:or|and|&|\/)\s*(?:the\s+)?)?(?:game\s+)?(?:dis[ck]s?|cart(?:ridge)?|umd|game card|game)\b(.*)$/i.exec(t);
+  if(!clause)return false;
+  const remainder=clause[1].trim();
+  return !remainder||/^(?:included|only|(?:(?:(?:or|and|&|\/|-|with\b)\s*(?:no\s+)?|no\s+)(?:the\s+)?(?:game\s+)?(?:dis[ck]s?|cart(?:ridge)?|umd|game card|game|manual|case|booklet|box|artwork)\b\s*){1,3}(?:included|only)?)$/i.test(remainder);
+ };
+ return absent(text)&&!absent(String(p['product-name']||''));
+}
+
+// A review of short seller wording cannot establish that a console
+// or different game in the same title is the selected software.
+function floorSellerConflict(raw,p,reviewed){
+ if(!p||!raw||!/[&/|+]/.test(raw)||floorIsHardware(p)||floorToyFamily(p)||floorGamePair(p))return null;
+ if(/(?:[&/|]\s*|\s)(?:n\.?m\.?\+{0,2}|v\.?g\.?\+{0,2}|oem|one owner|same day shipping|high quality|c\s*\.\s*i\s*\.\s*b\.?)\s*(?:[&/|]\s*)?(?:(?:sony|nintendo|microsoft|sega)\s+)?(?:psp[- ]?[1-3]\d{3}|(?:new )?[23]ds xl|ds lite|(?:gba|game ?boy advance) sp|(?:(?:wii|xbox(?: 360| one)?|switch|snes|nes|n64|game ?cube|dreamcast|ps[1-5])(?: (?:oled|slim|pro))?\s+)?(?:console|controller|system|charger|handheld))\s*$/i.test(raw))return 'Console model or accessory - confirm contents';
+ if(!reviewed)return null;
+ const parts=raw.split(/\s*[&/|]\s*/);
+ if(parts.length===2&&new RegExp('^'+floorSellerField.source+'(?:\\s|$)','i').test(parts[1])&&floorCompetingSubtitle(parts[0],p))return 'Conflicting game subtitles - review selected release';
+ return null;
+}
+
+
+function floorBarePackaging(title,product) {
+  if (!product || floorToyFamily(product) || floorIsHardware(product)) return null;
+  // Bare lists of original packaging are never independent evidence of a game.
+  const name=norm(floorVariantName(product));
+  if(!name||!(' '+norm(title)+' ').includes(' '+name+' '))return null;
+  let rest=(' '+norm(title)+' ').replace(' '+name+' ',' ');
+  for(const re of FLOOR_PLATFORMS)if(re.test(floorGamePlatform(product)))rest=rest.replace(new RegExp(re.source,'g'),' ');
+  rest=rest.replace(/\b(?:sony|sega|nintendo|microsoft|original|oem|authentic|and|instruction)\b/g,' ').trim().replace(/\s+/g,' ');
+  if(/\b(?:case|box)\b/.test(rest)&&/\b(?:artwork|cover art|inlay|insert)\b/.test(rest)
+      && /^(?:(?:case|box|artwork|cover art|inlay|insert|manual|booklet|only)(?: |$))+$/.test(rest)
+      && !/(?<!\be10)[+&]\s*(?:original\s+)?$/i.test(title.split(/\b(?:case|box|manual|booklet|inlay|insert|artwork|cover art)\b/i,1)[0]))
+    return 'Packaging listed, game unconfirmed - review';
+  return null;
+}
+
 function floorGameMediaMismatch(title, product) {
+ if(product&&!/\b(?:big|long|outer|large)[ -]?box\s+only\b/i.test(title)&&/\b(?:box|manual|case|cover art)\s+only\b/i.test(title)
+  && !floorIsHardware(product)&&!floorToyFamily(product)&&!/\b(?:box|manual|case|cover art)\s+only\b/i.test(product['product-name']))
+  return 'Package or printed materials only — game not confirmed';
+ if(floorOnlyPackaging(title,product))return 'Packaging listed, game unconfirmed - review';
+  if (floorDownloadOnly(title,product)) return 'Digital voucher, physical game unconfirmed';
+  if(floorOmittedGame(title,product))return 'Missing game media';
+  const evidenceIssue = floorCopyConcern(title,product) || floorBarePackaging(title,product);
+  if (evidenceIssue) return evidenceIssue;
+  const contentsIssue = floorPackageOrSaveIssue(title, product);
+  if (contentsIssue) return contentsIssue;
+  title = floorGameInventoryTitle(title, product);
+
   if (!floorToyFamily(product) && !floorIsHardware(product)) {
     // An activation key or a DLC voucher by itself is not a physical copy.
     // Keep included extras, expired codes, and physical game-key cards.
@@ -8972,8 +9994,9 @@ function floorGameMediaMismatch(title, product) {
     const absent = /\b(?:no|without|missing)\s+(?:the\s+)?(?:game\s+)?(?:discs?|disks?|cartridge|cart|umd)\b(?=\s*(?:$|[,!;:.)\]\-]|included\b|case\b\s+only\b))/i;
     const omitted = /\b(?:disc|disk|cartridge|cart|umd|game)\s+(?:is\s+)?(?:not included\b|missing(?=\s*(?:$|[,!;:.)\]\-])))/i;
     const noGame = /\b(?:no|without|missing)\s+(?:the\s+)?game\b(?=\s*(?:$|[,!;:.)\]\-]|included\b|with\b|only\b))/i;
-    if (absent.test(title) || omitted.test(title)
-      || (noGame.test(title) && !noGame.test(product?.['product-name'] || ''))) return 'Missing game media';
+    const absenceTitle=String(title||'').replace(/\bnot\s+(?:missing|without)\s+/gi,' ');
+    if (absent.test(absenceTitle) || omitted.test(title)
+      || (noGame.test(absenceTitle) && !noGame.test(product?.['product-name'] || ''))) return 'Missing game media';
     // "Game Gear" and "Game Boy" name the system, not an included game.
     // After removing the exact title and system, a bare manual inventory
     // supplies no evidence of media. Keep "w/ manual" and "no manual".
@@ -9021,6 +10044,9 @@ function floorGameMediaMismatch(title, product) {
   return null;
 }
 function floorSaleListingMismatch(sale, product, title = sale.title, reviewedIdentity = false) {
+  const pad = floorControllerMarket(title, product);
+  if (pad?.reason) return pad.reason;
+  if (pad?.title) title = pad.title;
   const missingMedia = floorGameMediaMismatch(title, product);
   if (missingMedia) return missingMedia;
   // Original photos reviewed 2026-12-20: Switch cartridge, case and English
@@ -9113,7 +10139,8 @@ function floorCatalogExtensions(product, results) {
         && !/^(?:remake|remaster|remastered|regular|standard|base|deluxe|limited|special|collectors?)$/.test(w);
       const identifies = tail => tail.some(distinct) || (tail.length === 1 && /^[1-9]\d?$/.test(tail[0]));
       const left = base.slice(split), right = words.slice(split);
-      if (split >= 2 && base.slice(0,split).filter(distinct).length >= 2
+      if ((split >= 2 && base.slice(0,split).filter(distinct).length >= 2
+        || split === 1 && distinct(base[0]) && base[0].length>=5 && left.some(distinct) && right.some(distinct) && Math.max(left.length,right.length)>=2)
         && identifies(left) && identifies(right) && !left.some(w => right.includes(w)))
         names.add(words.join(' '));
       continue;
@@ -9144,6 +10171,19 @@ function floorSaleReleaseMismatch(title, product, source, reviewedIdentity = fal
   return floorListingMismatch(title, product, source, reviewedIdentity);
 }
 function floorOtherCatalogTitle(title, product) {
+ if(product?.otherCatalogTitles?.length){
+   const base=floorTitleWords(floorRetailTitle(floorVariantName(product),product)).join(' ');
+   const phrase=' '+floorTitleWords(title).join(' ')+' ';
+   const system=floorGamePlatform(product);
+   for(const shorter of product.otherCatalogTitles){
+     if(!base.startsWith(shorter+' ')||!phrase.includes(' '+shorter+' ')||phrase.includes(' '+base+' '))continue;
+     const tags=FLOOR_PLATFORMS.filter(re=>re.test(system)&&re.test(shorter));
+     if(!tags.length)continue;
+     let rest=phrase.replace(' '+shorter+' ',' ');
+     for(const re of tags)rest=rest.replace(new RegExp(re.source,'g'),' ');
+     if(rest.trim().split(/\s+/).every(w=>!w||FLOOR_TITLE_DETAILS.test(w)))return true;
+   }
+ }
   if (product?.otherCatalogTitles?.length) {
     const selected = floorTitleWords(floorRetailTitle(floorVariantName(product), product)).join(' ');
     const phrase = ' ' + floorTitleWords(title).join(' ') + ' ';
@@ -9260,6 +10300,8 @@ function floorGameAbbreviation(title, product) {
   if (words.length < 2 || words.length > 24) return null;
   const raw = norm(title.replace(/['’]s\b/gi,'').replace(/['’]/g,''));
   if ((' '+raw+' ').includes(' '+catalog+' ')) return null;
+  const paired = floorPairedInitials(title,product,words);
+  if (paired) return paired;
   const listed = new Set(raw.split(' '));
   const coreWords = floorTitleWords(name);
   const core = coreWords.join(' ');
@@ -9322,7 +10364,77 @@ function floorGameAbbreviation(title, product) {
   }
   return floorShortenedSeries(title, name, distinctive);
 }
+function floorMarioAdvanceName(product) {
+  if (floorGbGame(product) !== 'gameboy advance') return '';
+  const name = floorVariantName(product);
+  return /^(?:Super Mario World: Super Mario Advance 2|Yoshi['’]s Island: Super Mario Advance 3|Super Mario Advance 4: Super Mario Bros\.? 3)$/i.test(name)
+    ? name.match(/Super Mario Advance [234]/i)[0] : '';
+}
+
+// Expand only confirmed numbered releases. Leave all remaining words
+// (including rival numbers, edition labels and other systems) for screening.
+function floorAdvanceListing(title, product) {
+  if (floorGbGame(product) !== 'gameboy advance') return title;
+  const name = floorVariantName(product);
+  if (/^advance wars 2$/i.test(name))
+    return title.replace(/\b(advance wars 2)\s*[:–—-]?\s*black hole rising\b/i, '$1');
+  const signal = floorGbCheck(title, 'gameboy advance', product);
+  if (!signal.confirmed || signal.conflict) return title;
+  const mario = floorMarioAdvanceName(product);
+  if (mario) {
+    const other = name.split(': ').find(part => part !== mario);
+    if (other && !norm(title).includes(norm(other)))
+      return title.replace(new RegExp('\\b'+mario+'\\b','i'), () => name);
+  }
+  const ff = /^final fantasy (IV|V|VI) advance$/i.exec(name);
+  if (!ff) return title;
+  const n = floorTitleWords(ff[1])[0], number = '(?:'+ff[1]+'|'+n+')';
+  const full = new RegExp('\\bfinal fantasy '+number+'\\b', 'i');
+  const initial = new RegExp('\\bFF\\s?'+number+'\\b', 'i');
+  if (!full.test(title)) title = title.replace(initial, 'Final Fantasy '+ff[1]);
+  if (!full.test(title)) return title;
+  return title.replace(initial, ' ').replace(new RegExp(full.source+'(?!\\s+advance\\b)', 'i'), '$& Advance');
+}
+
+function floorReleaseWording(title,p) {
+ if (typeof title === 'string' && floorGamePlatform(p) === 'sega 32x')
+   title = title.replace(/\b(?:sega\s+)?genesis\s+32x\b/i,'Sega 32X');
+ if(p&&floorVintageConflict(title,p))return {issue:'Different platform'};
+ if(floorOnlyPackaging(title,p))return {issue:'Packaging listed, game unconfirmed - review'};
+ if (floorDownloadOnly(title,p)) return {issue:'Digital voucher, physical game unconfirmed'};
+ if(typeof title!=='string'||!p||floorToyFamily(p)||floorIsHardware(p))return {title};
+ const system=floorGamePlatform(p);
+ // PlayStation budget-print shorthand needs a release or condition anchor.
+ if (/^(?:playstation(?: [123]| portable)?|ps[123]|psx|psp)$/.test(system)
+     && !/\b(?:gh|guitar hero)\b/i.test(p['product-name']) && !/\bguitar hero\b/i.test(title)) {
+   if (floorBudgetReprint(p) && /\b(?:not|non|isn['’]?t|no)[\s-]+(?:(?:a|an|the)[\s-]+)?g(?:h\b|\.\s*h\.)/i.test(title))
+     return {issue:'Conflicting reprint evidence'};
+   const expanded = title.replace(/\bg(?:h\b|\.\s*h\.)(?=\s*(?:version\b|edition\b|cib\b|complete\b|tested\b|[(\[]?\s*(?:ps[123px]\b|psp\b|sony\b|playstation\b)))/gi,'Greatest Hits');
+   if (expanded !== title && floorBudgetReprint(p)) {
+     const issue = floorGameMediaMismatch(title,p);
+     if (issue) return {issue};
+     if (FLOOR_PLATFORMS.some(re=>re.test(norm(title)) && !re.test(system))) return {issue:'Conflicting reprint platform evidence'};
+   }
+   title = expanded;
+ }
+ let text=floorAdvanceListing(floorBudgetName(title),p);
+ if(/^wii(?: u)?$/.test(system)&&!/\b(?:controller|remote|wiimote|bundle|nunchu(?:c)?k|motion[ -]?plus)\b/i.test(p['product-name'])){
+   const withoutNotes=floorRemoteNotes(text);
+   if(/\bnunchu(?:c)?k\b/i.test(text)&&!/\bnunchu(?:c)?k\b/i.test(withoutNotes))text=withoutNotes;
+ }
+ if(floorBudgetReprint(p)&&(/\b(?:not|non|isn['’]?t)[ -]+(?:(?:a|the|an)[ -]+)?(?:player's choice|nintendo selects|(?:greatest|playstation|platinum) hits)\b/i.test(text)
+    || /\bblack[ -]label\b/i.test(text)))return {issue:'Conflicting reprint evidence'};
+ if(floorNesGame(p)&&/\b(?:[1-5]|one|two|three|four|five) ?screws? (?:are |is )?(?:missing|removed|broken)\b/i.test(text))return {issue:'NES cartridge revision or condition unclear'};
+ if(floorWiiExtras(text,p))return {issue:'Bundled extra equipment'};
+ if(/^(?:wii|wii u|gamecube|nes|super nintendo|nintendo 64)$/.test(system)
+   && /\bnintendo switch\b/i.test(text) && !/\bnintendo switch\b/i.test(p['product-name']))return {issue:'Different platform'};
+ return {title:floorPlatformPhrase(text,p)};
+}
+
 function floorListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
+  const wording = floorReleaseWording(title, product);
+  if (wording.issue) return wording.issue;
+  title = wording.title;
   title = floorCatalogPossessives(title, product);
   // Catalog evidence can arrive after an earlier, cached title check.
   const key = JSON.stringify([title, product?.['product-name'], product?.['console-name'], product?.genre, floorAsianEnglishRecord(product),
@@ -9387,6 +10499,11 @@ function floorGameCredits(title, product) {
 // before both bundle and identity checks, while retaining original sale text,
 // conditions and region evidence. Never erase a phrase in the selected title.
 function floorListingMetadataTitle(title, product) {
+ if(/\b100\s*(?:%|percent\b)/i.test(title)&&product&&!floorIsHardware(product)&&!floorToyFamily(product)
+   &&!/\b(?:100|authentic|original|genuine|oem)\b/i.test(product['product-name'])){
+   const rest=title.replace(/[\s!,:|~-]+100\s*(?:%|percent\b)\s*(?:authentic|original|genuine|oem)[.! ]*$/i,'');
+   if(rest!==title && !/\b(?:not|isn t|isnt|non|no|never|without)\s*$/i.test(norm(rest)))title=rest;
+ }
   const name = product?.['product-name'] || '';
   if (floorToyFamily(product) || floorIsHardware(product)) return title;
   if (/\b(?:subtitles?|subs)\b/i.test(title) && !/\b(?:subtitles?|subs)\b/i.test(name)) {
@@ -9652,14 +10769,170 @@ function floorNetworkAdapterMismatch(title) {
 }
 // Compatibility text names the device an accessory fits, not the item being sold.
 // Apply this before pricing on every source, including cached Amazon candidates.
+
+// extra words for the normal checks and never substitute a game platform.
+function floorControllerSystem(raw) {
+  return norm(raw).replace(/\bplaystation ?([345])\b/g,'ps$1').replace(/\bnintendo (switch|wii)\b/g,'$1')
+    .replace(/\bxbox series [xs](?: [xs])?\b/g,'xbox series').replace(/\bdual (sense|shock)\b/g,'dual$1');
+}
+function floorControllerType(raw) {
+  const text=floorControllerSystem(raw);
+  if(!/\b(?:controllers?|dualsense|dualshock|wii remote)\b/.test(text))return null;
+  let clean=text.replace(/^(?:(?:genuine|official|original|oem) )?/,'')
+    .replace(/ (?:black|white|red|blue|silver|gray|grey|(?:no|zero) (?:stick )?drift|drift free)$/,'');
+  const suffix=clean.match(/ (?:for |compatible with )?(xbox series xbox one|xbox one xbox series|xbox one|xbox series|xbox 360|ps[345]|switch 2|switch|wii)$/);
+  if(suffix)clean=clean.slice(0,suffix.index);
+  const explicit=suffix?.[1]||'';
+  let key='',families=[];
+  if(/\bxbox\b/.test(clean)&&/\belite\b/.test(clean)){
+    const model=clean.match(/\b(?:model ?)?(1698|1797)$/)?.[1];
+    const bare=clean.replace(/ (?:model ?)?(?:1698|1797)$/,'').replace(/\bwireless /,'').replace(/^microsoft /,'');
+    const elite=/^xbox (?:one |series )?elite(?: series ([12]))? controller(?: series ([12]))?$/.exec(bare);
+    if(elite){
+      const a=elite[1]||elite[2]||(model==='1698'?'1':model==='1797'?'2':null);
+      if(a){key='elite '+a;families=['xbox one','xbox series'];}
+    }
+  }else if(/^(?:microsoft )?xbox (?:360 wireless|one wireless|series(?: wireless)?) controller$/.test(clean)){
+    key=clean.match(/xbox (?:360|one|series)/)[0];families=[key];
+  }else if(/^(?:sony )?(?:(?:ps[345] )?(?:dualsense|dualshock [34]) (?:wireless )?controller|ps[345] (?:wireless )?controller(?: dualsense| dualshock [34])?)$/.test(clean)){
+    key=clean.match(/\bps[345]\b/)?.[0]||(/dualsense/.test(clean)?'ps5':'ps'+clean.match(/dualshock ([34])/)[1]);families=[key];
+  }else if(/^switch(?: 2)? pro controller$/.test(clean)){
+    key=clean.replace(' pro controller','');families=[key];
+  }else if(/^wii remote(?: motion plus(?: m)?)?$/.test(clean)){
+    key=clean.includes('motion plus')?'wii plus':'wii';families=['wii'];
+  }
+  if(!key)return null;
+  const paired=/^xbox (?:one xbox series|series xbox one)$/.test(explicit)&&key.startsWith('elite ');
+  return {key,families,conflict:!!explicit&&!paired&&!families.includes(explicit)};
+}
+function floorControllerHazard(raw,system=''){
+  const k=floorControllerSystem(raw);
+  if(!/\b(?:controllers?|dualsense|dualshock|wii remote)\b/.test(k))return '';
+  if(/\b(?:stick drift|drifting|has drift)\b/.test(k.replace(/\b(?:no|zero|without) (?:stick )?drift(?:ing)?\b|\b(?:stick )?drift free\b/g,' ')))return 'Confirm working condition. Possible stick drift.';
+  if(/\b(?:controller (?:is )?not included|no controller(?: included)?(?=$| for | with )|without (?:the )?controller|tmr|hall effect)\b/.test(k))return 'Confirm controller contents and modifications.';
+  if(/\bxbox\b/.test(k)&&/\belite\b/.test(k)){
+    const first=/\b(?:(?:series|gen|generation) (?:1|i)|(?:model ?)?1698)\b/.test(norm(raw)),second=/\b(?:(?:series|gen|generation) (?:2|ii)|(?:model ?)?1797)\b/.test(norm(raw));
+    if(first&&second)return 'Conflicting Elite model identifiers.';
+    if(!first&&!second&&/^(?:microsoft )?xbox elite (?:wireless )?controller(?: for xbox (?:one|series))?$/.test(k))return 'Confirm the Elite generation.';
+  }
+  const family=[];
+  if(/\bxbox\b/.test(k))family.push('xbox');
+  if(/\b(?:ps[345]|dualshock|dualsense)\b/.test(k))family.push('playstation');
+  if(/\b(?:switch|wii|joy con)\b/.test(k))family.push('nintendo');
+  if(family.length>1)return 'Conflicting controller platforms.';
+  if(/\bps[345]\b/.test(k)){
+    const gen=k.match(/\bps([345])\b/)[1];
+    if((gen!=='5'&&/\bdualsense\b/.test(k))||[...k.matchAll(/\b(?:dualshock |ps)([345])\b/g)].some(m=>m[1]!==gen))return 'Conflicting controller revisions.';
+  }
+  if(/\bswitch(?: 2)? pro controller\b/.test(k)&&/\bjoy con\b/.test(k))return 'Conflicting controller models.';
+  const profile=floorControllerType(raw);
+  if(profile?.conflict||profile&&system&&!profile.families.includes(floorControllerSystem(system)))return 'Confirm the controller platform.';
+  return '';
+}
+function floorControllerMarket(title,product,candidate=null){
+  if(!product||!/\b(?:controllers?|wii remote|dualsense|dualshock)\b/i.test(product['product-name']||'')||!floorIsHardware(product))return null;
+  const name=product['product-name'],system=product['console-name'],stock=floorControllerType(name);
+  // An approved title cannot turn a branded controller into another maker's
+  // model. Do this in both directions before comparing ordinary stock aliases.
+  const selected=norm(name);
+  if(!/\b(?:shell|thumbsticks?|component|replacement|repair|accessory|cable|adapter|battery|dock|charger|grip|stand|case|box|cover|paddles?|receiver|parts?|button kit)\b/.test(selected)){
+    const makers=s=>{
+      const words=norm(s).replace(/\bnot (?:a )?(?:3rd|third) party\b/g,' ').replace(/\b3rd party\b/g,'third party');
+      const brands=words.match(/\b(?:third party|aftermarket|knock ?off|fake|replica|hori|scuf|8 ?bit ?do|power ?a|pdp)\b/g)||[];
+      return [...new Set(brands.map(x=>x.replace(/ /g,'')))].sort().join(' ');
+    };
+    if(makers(name)!==makers(floorPadNote(norm(title))))return {reason:'Different or unconfirmed controller manufacturer'};
+    const pack=/\b(?:[2-9] pack|pack of [2-9]|(?:two|three|four|twin|double) pack|pair of controllers)\b/;
+    if(pack.test(norm(title))&&!pack.test(selected))return {reason:'Multiple-controller bundle'};
+  }
+  if(!stock||stock.conflict||floorControllerHazard(name,system))return null;
+  const risk=floorControllerHazard(floorPadNote(norm(title))),k=floorControllerSystem(title);
+  const color=s=>floorControllerSystem(s).match(/\b(?:black|white|red|blue|gray|grey|silver)\b/)?.[0].replace('grey','gray');
+  if(color(name)&&color(title)&&color(name)!==color(title))return {reason:'Different controller color'};
+  if(risk)return {reason:risk};
+  if(candidate){
+    // Require explicit family evidence. Unknown metadata, such as PC support,
+    // supplies no platform and remains subject to the catalog checks below.
+    const labels=[...(candidate.platforms||[])];
+    for(const row of candidate.regionDetails||[]){
+      const field=String(row).match(/^(?:platform(?: for display)?|system)\s*:\s*([^\n.;]+)/i);
+      if(field)labels.push(field[1]);
+    }
+    for(const label of labels){
+      const systems=floorControllerSystem(label).match(/\b(?:ps[1-5]|switch 2|switch|wii u|wii|xbox (?:360|one|series))\b/g)||[];
+      if(systems.some(s=>!stock.families.includes(s)))return {reason:'Conflicting controller platform fields'};
+    }
+  }
+  if(/\b(?:dualsense edge|elite .*core|splatoon \d|xenoblade chronicles|limited edition|special edition)\b/.test(k))return {reason:'Different controller variant'};
+  const other=floorControllerType(title);
+  if(!other)return null;
+  if(other.key!==stock.key)return {reason:'Different controller model'};
+  // Only stock catalog names. Never strip a selected color or edition.
+  if(/\b(?:blue|red|white|black|grey|gray|silver)\b/.test(norm(name)))return null;
+  if(!stock.families.includes(floorControllerSystem(system)))return null;
+  return {title:name+' for '+system};
+}
+
+// Keep generation labels and radio specifications out of quantity evidence.
+// The punctuation before a count matters, e.g. "Switch - x2".
+function floorPadQuantity(raw) {
+  const source=String(raw||'')
+    .replace(/\b2[.,]4\s*g(?:hz)?\b/gi,' ')
+    .replace(/\b(?:model|version)\s*#?\s*(?:x\s*)?[2-9]x?\b/gi,' ')
+    .replace(/\b(?:gen(?:eration)?|dual ?shock|playstation|switch|series)\s+(?:[2-9]|x|s)\b/gi,' ')
+    .replace(/\b(?:game ?pads?|controllers?|remotes?)\s*[\[(]\s*([2-9])\s*[\])]/gi,'quantity $1');
+  let text=norm(source).replace(/\b(?:(?:pack|set) of )?(?:[2-9]|two|three|four) (?:aa |aaa |usb )?(?:batteries|cables?|cords?)\b|\b(?:batteries|cables?|cords?) x ?[2-9]\b/g,' ');
+  if(/\b(?:receiver|dongle)\b/.test(text))text=text.replace(/\b(?:(?:set of )?(?:two|2) (?:pieces?|pcs?|pc)(?: set)?|2pc set)\b/g,' ');
+  return /\b(?:(?:qty|quantity|pack of|set of|bundle of|lot of) (?:0*[2-9]|[1-9]\d+|two|three|four|five|six|seven|eight|nine|ten)|(?:[2-9]|two|three|four|five|six|double|triple|twin) pack|(?:[2-9]|two|three|four) (?:(?:controllers?|(?:game ?)?pads?|remotes?) (?:set|bundle|pack)|controllers|(?:game ?)?pads|remotes|units)|pair of (?:controllers|(?:game ?)?pads|remotes)|[2-9] ?pcs|x ?[2-9]|[2-9] ?x|extra controllers? included)\b/.test(text);
+}
+function floorPadNote(input){
+  return input
+    .replace(/\b(?:no (?:missing|broken) (?:analog )?(?:buttons?|sticks?|triggers?|parts?)|no (?:buttons? missing|(?:issues|problems) with buttons|button damage)|(?:no|not) (?:an? )?(?:after ?market|third party)(?: parts)?|not (?:for (?:parts|repair)|untested))\b/g,' ')
+    .replace(/\b(?:no (?:power|controller|gamepad) (?:issues|problems|damage)|no analog stick drift|(?:does not|doesn t|doesnt) (?:need|require) (?:a |any )?repairs?|no repairs? needed)\b/g,' ');
+}
+function floorPadEvidence(raw, selected) {
+  const k=floorPadNote(norm(raw));
+  if(floorPadQuantity(raw)&&!floorPadQuantity(selected))return 'Multiple-controller bundle';
+  if(/\b(?:(?:does not|doesn t|doesnt|do not) (?:include|come with) (?:a |the )?|(?:missing|excludes?) (?:the )?)(?:game ?pad|pad|controller|remote)\b(?! (?:cables?|case|box|manual|buttons?|receiver|cover|adapter|battery|cord|pack|insert|stand|charger))/.test(k)
+    || /\b(?:game ?pad|pad|controller|remote) (?:is )?(?:sold separately|not (?:included|provided|supplied|shipped|present|part of (?:the )?(?:sale|listing|offer))|absent|excluded|missing$)\b/.test(k)
+    || /\b(?:no|without) (?:a |the )?(?:game ?pad|pad|controller|remote)(?: (?:included|provided|supplied|with (?:this|the) (?:listing|sale|offer)))?$/.test(k))
+    return 'Controller not included';
+  if(/\b(?:repair|mod|replacement(?: (?:analog )?stick)?|conversion|modification|upgrade|installation) (?:service|kit)(?: only)?\b(?! (?:completed|performed|done))|\b(?:only (?:the )?box|mail in repair|send (?:in )?your controller|only parts|(?:replacement (?:analog )?sticks?|display stand|box (?:and )?(?:paperwork|inserts|manual)) only|empty packaging$)\b/.test(k))
+    return 'Controller parts or service listing';
+  if(/\b(?:untested|not tested|no functionality tested|not functional|non functional|(?:does not|doesn t|doesnt|will not|won t|wont) (?:work|turn on|power on)(?! (?:with|on|for))|needs? (?:a )?repairs?|requires? (?:a )?repairs?|for repair|no power)\b/.test(k)
+    || /\b(?:(?:missing|broken|no) (?:(?:left|right) )?(?:analog )?(?:sticks?|joysticks?|triggers?|buttons?)|(?:sticks?|joysticks?|triggers?|buttons?) (?:is |are )?(?:missing|broken|disconnected))\b(?! (?:drift|issues|problems|wear|damage|defects|scratches|faults))/.test(k))
+    return 'Controller condition needs review';
+  if(/\bhall (?:effect|sensor)\b/.test(k)&&!/\bhall (?:effect|sensor)\b/.test(selected))
+    return 'Upgraded Hall sensor controller';
+  if(/\bafter ?market\b/.test(k)&&!/\bafter ?market\b/.test(selected))
+    return 'Aftermarket controller';
+  return null;
+}
+function floorPadDescription(product,details){
+  const selected=norm(product?.['product-name']);
+  if(!details?.length||!/\b(?:controllers?|wii remote|wiimote)\b/.test(selected)||!floorIsHardware(product)
+     ||/\b(?:adapter|case|holder|charger|dock|cover|replacement|kit|service|cable|pack|receiver only|grip|shell)\b/.test(selected))return null;
+  for(const field of details){
+    for(const line of String(field).split(/[.!?;\n]/)){
+      if(/\b(?:if|unless|may|might|sometimes|depending)\b/i.test(line))continue;
+      const issue=floorPadEvidence(line,selected);if(issue)return issue;
+    }
+  }
+  return null;
+}
+
 function floorControllerMismatch(title, product) {
   const name = norm(product?.['product-name']);
   const remote = /\b(?:wii remotes?|wiimotes?)\b/.test(name);
   if (!floorIsHardware(product || {}) || (!remote && !/\bcontrollers?\b/.test(name))) return null;
   const parts = /\b(?:cables?|cords?|chargers?|charging (?:dock|station|stand)|adapters?|batter(?:y|ies)|battery (?:cover|door|pack)s?|thumb ?sticks?|joysticks?|paddles?|buttons?|grips?|shells?|faceplates?|skins?|silicone covers?|cases?|(?:replacement|spare) parts?|(?:repair|replacement) kits?|(?:component|accessor(?:y|ies)|attachment)s?\s+(?:kits?|packs?|sets?)|controller parts?)\b/;
   // A selected replacement component remains a legitimate product of its own.
-  if (parts.test(name)) return null;
-  const text = norm(String(title || '').replace(/\bw\s*\//gi, 'with '));
+  // “6-Button Controller” is a model name. A replacement button is a part.
+  const cleanButtons=s=>s.replace(/\b(?:3|6|three|six) button(?= (?:wired |wireless )?controller\b)/g,' ');
+  if (parts.test(cleanButtons(name)) || /\b(?:(?:repair|mod|conversion|upgrade|replacement (?:analog )?stick) (?:kit|service)|replacement (?:analog )?sticks?|display stand)\b/.test(name)) return null;
+  const issue=floorPadEvidence(title,name);
+  if(issue)return issue;
+  const text = cleanButtons(floorPadNote(norm(String(title || '').replace(/\bw\s*\//gi, 'with '))));
   // A faulty controller may still be listed as new. Keep explicit
   // denials of drift and model names, and check the rest independently.
   const fault = text.replace(/\b(?:no|without|zero|not) (?:signs of )?(?:(?:analog|stick) )?(?:drift|drifting|defects?|defective|broken)\b|\b(?:stick )?drift free\b/g,' ');
@@ -9700,9 +10973,20 @@ function floorControllerMismatch(title, product) {
   if (/\b(?:controller (?:is )?not included|no controller included|without (?:the )?controller)\b/.test(text)) return 'Controller not included';
   // Controllers can include their ordinary charging cable/case. Only strip
   // included contents after an actual controller noun, never a cable's "for".
-  const controllerAt = text.search(/\bcontrollers?\b/);
+  const controllerAt = text.search(/\b(?:controllers?|wii remotes?|wiimotes?)\b/);
   const included = /\b(?:with|includes?|including)\s+(?:(?:a|the|original|usb|charging|carrying)\s+)*(?:cables?|cords?|chargers?|cases?|paddles?|thumbsticks?|battery packs?)(?:\s+and\s+(?:(?:usb|charging|carrying)\s+)*(?:cables?|cords?|chargers?|cases?|paddles?|thumbsticks?|battery packs?))?\b/g;
-  const soldItem = text.replace(included, (phrase, offset) => controllerAt >= 0 && offset > controllerAt ? '' : phrase);
+  let soldItem = text.replace(included, (phrase, offset) => controllerAt >= 0 && offset > controllerAt ? '' : phrase);
+  // A missing optional accessory doesn't turn the controller into a part.
+  // Keep captive cables, internal batteries and required receivers under review.
+  if (controllerAt >= 0 && !/\b(?:wired|receiver|dongle|wave ?bird|adapter)\b/.test(name)) {
+    if (/\b(?:wireless|dualshock|dualsense|ps[45] controller|pro controller|wii remote|elite)\b/.test(name))
+      soldItem = soldItem.replace(/\bno (?:charging |usb )?cables?$/, '');
+    if (/\b(?:wii remote|xbox one wireless|xbox elite series 1)\b/.test(name))
+      soldItem = soldItem.replace(/\bbattery not included$/, '');
+    if (!/\b(?:wireless adapter|requires? adapter)\b/.test(text) && !/\b(?:requires?|needs?)\b/.test(name))
+      soldItem = soldItem.replace(/\bno adapter$/, '');
+  }
+  if (/\b(?:no cables?|battery not included)$/.test(soldItem)) return 'Controller power or cable condition unconfirmed — review';
   if (parts.test(soldItem) || /\b(?:case|box) only\b/.test(soldItem)) return 'Controller accessory or replacement part, not the controller';
   if (/\bxbox\b/.test(name) && /\belite\b/.test(name)) {
     const generation = value => /\b(?:series|gen(?:eration)?)\s*(?:2|ii)\b|\belite\s*2\b|\b1797\b/.test(value) ? 2
@@ -9871,6 +11155,19 @@ function floorGameAccessoryMismatch(title, product) {
       return 'Accessory, not the game';
     }
   }
+  // A trailing quantity often follows the system name. A review of the
+  // cover cannot establish a per-copy price. Keep model names and stock notes.
+  const trailingCount=/\b(?:x ?(?:[2-9]|[1-9]\d)|(?:[2-9]|[1-9]\d)x|(?:qty|quantity) (?:[2-9]|[1-9]\d))(?: (?:cib|complete|tested|working|used|sealed|new))*$/;
+  // In an explicit Sega 32X platform label, 32X is a system name.
+  // Ignore only one system tag for this count check. Keep all other quantities.
+  const countText = /^(?:sega (?:genesis )?|genesis )?32x$/.test(floorGamePlatform(product))
+    ? text.replace(/\b(?:sega (?:genesis )?|genesis )32x\b/, ' ').replace(/ +/g, ' ').trim() : text;
+  if (trailingCount.test(countText) && !trailingCount.test(name)
+      && !/\b(?:wheels?|steering wheels?|controllers?|remotes?|nunchu(?:c)?ks?|drums?|adapters?|cables?|disc|discs|card|cards|map|maps|inserts?|manuals?|players?|points?|xp|bonuses|stickers?|cases?|posters?|sleeves?|sold|available|left|remaining|shipping|stock) (?:x ?\d+|\d+x|(?:qty|quantity) \d+)$/.test(text)
+      && !/\b(?:x ?\d+|\d+x)\b/.test(name)) {
+    const core=norm(floorVariantName(product));
+    if (core && (' '+text+' ').includes(' '+core+' '))return 'Multiple copies or quantity unconfirmed';
+  }
   // Preserve stock counts, player counts, multi-disc sets and sales history.
   // An explicit quantity of game copies is not a single comparable sale.
   const copies = /\b(?:[2-9]x?|[1-9]\d+x?|two|three|four|five|six|seven|eight|nine|ten|both|pair of) (?:(?:game|physical|sealed|new|complete|boxed|loose|identical) )*copies\b(?! (?:(?:are|were) )?(?:sold|available|left|remaining|in stock|produced|printed|made|worldwide)\b)/;
@@ -9949,6 +11246,7 @@ function floorGameAccessoryMismatch(title, product) {
   return accessories.some(re => re.test(text) && !re.test(name)) ? 'Accessory, not the game' : null;
 }
 function floorMarioKartWiiBundleMismatch(title, product) {
+  title = floorRemoteNotes(title);
   if (floorGamePlatform(product) !== 'wii' || norm(product?.['product-name']) !== 'mario kart wii') return null;
   // One original wheel is ordinary release packaging; extra wheels and playable
   // controllers add value that must not price the standard game. Inspect the
@@ -10177,9 +11475,43 @@ function floorPairListing(title, pair, product) {
   title = title.replace(label, pair.kind + ' pack').replace(/^nice!+\s+/i, '');
   if (/^(?:psp|playstation portable)$/.test(floorGamePlatform(product)))
     title = title.replace(/\bumd[\s-]+(?=(?:dual|double|twin) pack\b)/i, '');
+  // Name evidence does not establish that both games are being sold.
+  const countText=norm(String(title).replace(/\bw\s*\/\s*o\b/gi,'without').replace(/\b(?:doesn|don)['’]t\b/gi,'not'));
+  if (/\b(?:no|not|without|minus|lacks?|excludes?) (?:include |includes |come with |contain |have )?(?:the )?(?:both|second|2nd|first|1st) (?:games?|umds?|dis[ck]s?|cartridges?|carts?)(?! (?:manuals?|covers?|cases?|boxes|box|damage|scratches)\b)\b/.test(countText)
+    || /\b(?:(?:just|only) (?:1|one) (?:game|umd|cartridge|cart)|(?:1|one) game (?:is )?(?:included|provided|supplied))\b/.test(countText))
+    return { mismatch:'Incomplete or unconfirmed game pack' };
+  if (!/\b(?:not|without|minus|excludes?|no|missing|neither|except|lacks?|w\s*\/\s*o)\b/i.test(title)) {
+    title=title.replace(/\s+both games(?: included)?[.! ]*$/i,'');
+    if (/^(?:psp|playstation portable)$/.test(floorGamePlatform(product)))
+      title=title.replace(/\s+both umds included[.! ]*$/i,'');
+  }
   return { title:floorCatalogJoin(title, product) };
 }
 function floorComputeListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
+  title = floorGameInventoryTitle(title, product);
+
+  const gb = floorGbGame(product);
+  if (gb) {
+    const label = floorGbCheck(title, gb, product);
+    const selected = norm(floorVariantName(product)), listed = norm(title);
+    if (/\bdx\b/.test(selected)!==/\bdx\b/.test(listed)) return 'Different or unconfirmed DX release';
+    if (/\bremake\b/.test(listed) && !/\bremake\b/.test(selected)) return 'Different or unconfirmed remake';
+    if (label.conflict) return 'Different platform';
+    title = label.title;
+  }
+  if (!floorIsHardware(product) && !floorToyFamily(product) && !/\bsaves\b/i.test(product?.['product-name']||''))
+    title = String(title || '').replace(/\b(loose)\s+saves\b(?:\s+fresh (?:save )?battery)?(?=\s*(?:new (?:save )?battery\s*)?[!.]*$)/i,'$1');
+
+  const auxiliary=floorSellerConflict(title,product,reviewedIdentity);
+  if(auxiliary)return auxiliary;
+  title=floorSellerWording(title,product);
+  const namedRelease = floorNamedRelease(title,product);
+  if (namedRelease) return namedRelease;
+  const prior=floorPriorListingMismatch(title,product,sourceConsole,reviewedIdentity);
+  if(prior&&!FLOOR_AI_AMBIGUOUS.has(prior))return prior;
+  return floorMixedRelease(title,product,reviewedIdentity)||prior;
+}
+function floorPriorListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
   if (!String(title || '').trim()) return 'Missing listing title; match needs review';
   if (!floorToyFamily(product) && !floorIsHardware(product) && !/\bhack(?:ed)?\b/i.test(product?.['product-name'] || '')) {
     const withoutGenre = String(title).replace(/\bhack\s*(?:and|&|['-]?n['-]?)\s*slash\b/gi, ' ')
@@ -10188,6 +11520,28 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   }
   if (!floorToyFamily(product) && !floorIsHardware(product)) {
     const selectedName = product?.['product-name'] || '';
+    // Platform metadata can follow an explicit missing-media statement.
+    // Only match an entire trailing system label, never "no disc scratches".
+    const missing=/\b(?:no|missing|without|w\s*\/\s*o|does not include)\s+(?:the\s+)?(?:physical\s+)?(?:game\s+)?(?:dis[ck]s?|game|cart(?:ridge)?|umd|game card)\s*[-:|,(\[]*\s*(?:ps[1-5px]|ps vita|playstation\s*[1-5]|xbox(?:\s*(?:one|360|series\s*[xs]))?|xb1|x360|xb360|(?:nintendo\s*)?(?:switch(?: 2)?|3ds|ds|wii(?: u)?|gamecube)|gba)\s*[\])!.]*$/i;
+    if (missing.test(title) && !missing.test(selectedName))return 'Missing game media';
+    if (/\bphysical dis[ck][.! ]*$/i.test(title) && !/\bphysical dis[ck]\b/i.test(selectedName)
+      && !/\b(?:no|without|missing|not|only|instead of|rather than|replacement|download|voucher|code|digital|damaged|fake|broken|loose)\b/i.test(title))
+      title=title.replace(/\bphysical (dis[ck])[.! ]*$/i,'$1');
+    // Limit instrument shorthand to Taiko software. Never strip the game name.
+    if (/\btaiko\b/i.test(selectedName) && rhythmKind(selectedName)==='disc' && /\b(?:bachi|drum controllers?)\b/i.test(title)) {
+      const equipment=/\s+(?:(?:no|without|requires|compatible with) (?:the |a )?(?:drum controller|bachi)|(?:drum controller|bachi) (?:is |are )?(?:not included|sold separately|required))[.! ]*$/i;
+      const reduced=String(title).replace(equipment,'');
+      if (/\bbachi\b/i.test(reduced) && !/\bbachi\b/i.test(selectedName))return 'Drum accessory or instrument bundle';
+      title=reduced;
+    }
+    if (/\blike[\s-]+new\b/i.test(title) && !/\blike[\s-]+new\b/i.test(selectedName)) {
+      const grade = String(title).trim();
+      title = grade.replace(/^(?:\(\s*like[ -]+new(?: condition)?\s*\)|\[\s*like[ -]+new(?: condition)?\s*\]|like[ -]+new condition)[\s:!-]+/i,'')
+        .replace(/[\s:!-]+(?:\(\s*like[ -]+new(?: condition)?\s*\)|\[\s*like[ -]+new(?: condition)?\s*\]|like[ -]+new condition)[!\s]*$/i,'');
+    }
+    if (/\bboth games(?: included)?[.! ]*$/i.test(title) && !floorGamePair(product)
+        && !/[+&/]|(?:\b(?:collection|compilation|anthology|trilogy|bundle|pack|duology|double|combo|and)\b)/i.test(selectedName))
+      return 'Multiple games for a single title';
     // Only remove a complete edge grade for identity. Condition checks
     // still see the original title including any standalone New claim.
     if (!/\blike[ -]+new\b/i.test(selectedName))
@@ -10298,6 +11652,16 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   const ps = /^(?:playstation|ps) ?([1-5])?$/.exec(floorGamePlatform(product));
   if (ps && !floorIsHardware(product) && !floorToyFamily(product))
     title = title.replace(/\bplaystation([1-5])\b/gi,(label,n) => n === (ps[1] || '1') ? 'PS'+n : label);
+  // Compatibility with newer hardware cannot establish the physical edition.
+  if (floorGamePlatform(product)==='xbox series x' && !floorIsHardware(product) && !floorToyFamily(product)) {
+    const labels=norm(title);
+    if (/\b(?:xbox ?360|x360|xb360)\b/.test(labels) && /\b(?:xbox )?series [xs]\b/.test(labels))
+      return 'Physical Xbox generation unconfirmed';
+    if (/\b(?:xbox ?one|xb1|xbone)\b/.test(labels) && /\b(?:xbox )?series [xs]\b/.test(labels)) {
+      const discLabels=labels.replace(/\b(?:backwards? )?(?:compatible with|plays on|playable on|works on|runs on|upgrade (?:for|to)) (?:xbox )?series [xs]\b|\b(?:xbox )?series [xs] (?:backwards? )?compatible\b/g,' ');
+      if (!/\b(?:xbox )?series [xs]\b/.test(discLabels))return 'Physical Xbox generation unconfirmed';
+    }
+  }
   const annual = floorAnnualListing(title, product);
   if (!annual.mismatch) title = annual.title;
   const releaseIssue = floorNumberedReleaseMismatch(title, product);
@@ -10459,7 +11823,7 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   const equipmentTitle = floorConsoleContentsTitle(packInTitle, product);
   if (floorExtraMismatch(floorIsHardware(product) ? equipmentTitle : floorCompatibilityText(equipmentTitle), name)) return 'Bundled extra item';
   const bundleTitle = /\bbonus content\b/i.test(name) ? equipmentTitle.replace(/\bwith bonus content\b/gi, '') : equipmentTitle;
-  if ((/\b(?:bundle|bundled|lot of|with bonus|with extras)\b|\s\+\s/i.test(floorBundleTitle(floorToyFamily(product) ? floorFigurePackagingTitle(bundleTitle) : bundleTitle, !floorToyFamily(product) && !floorIsHardware(product))))
+  if ((/\b(?:bundle|bundled|lot of|with bonus|with extras)\b|\s\+\s/i.test(floorBundleTitle(floorToyFamily(product) ? floorFigurePackagingTitle(bundleTitle) : floorPostagePlus(bundleTitle,product,false), !floorToyFamily(product) && !floorIsHardware(product))))
     && !/\b(?:bundle|lot)\b|\s\+\s/i.test(name) && rhythmKind(name) !== 'bundle') return 'Bundle or extra items';
   const wantedPlatforms = FLOOR_PLATFORMS.filter((re) => re.test(norm(product?.['console-name'])));
   // A system name inside the game title (Mario Kart DS, Wii Sports)
@@ -10470,6 +11834,16 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
     && !/\b(?:compatible|works (?:on|with)|playable on|plays on)\b/.test(platformText))
     platformText = (' ' + platformText + ' ').replace(' ' + catalogTitle + ' ', ' ').trim();
   const listedPlatforms = FLOOR_PLATFORMS.filter((re) => re.test(platformText));
+  // A single physical copy cannot serve two competing console families.
+  // Retain compatibility across generations in the same family.
+  if (listedPlatforms.length>1 && !floorIsHardware(product) && !floorToyFamily(product)) {
+    const labels=(' '+platformText+' ').replace(' '+catalogTitle+' ',' ')
+      .replace(/\b(?:not (?:for |compatible with )?|incompatible with )(?:ps[1-5]|playstation ?[1-5]|xbox (?:one|series [xs]|360)|nintendo switch(?: 2)?)\b/g,' ');
+    const xbox=/\b(?:xbox(?:one|360)?|xbone|xb1|xb360|x360)\b/.test(labels);
+    const sony=/\b(?:ps[1-5]|psx|psp|ps vita|playstation(?:[1-5])?)\b/.test(labels);
+    const nintendo=/\b(?:switch|wii|wiiu|game ?cube|gcn|nintendo ?(?:switch|64|ds|3ds)|n64|nes|snes|3ds|nds|n3ds|gba|game ?boy)\b/.test(labels);
+    if (+xbox + +sony + +nintendo > 1) return 'Different platform';
+  }
   // A matching pack or import label cannot resolve multiple systems.
   // Ignore platform words inside the actual name (e.g. "Generation Genesis").
   if (listedPlatforms.length > 1 && (floorGamePair(product) || floorAsianEnglishRecord(product) || /^asian? english\b/.test(norm(product['console-name'])))) {
@@ -10480,6 +11854,9 @@ function floorComputeListingMismatch(title, product, sourceConsole = '', reviewe
   if (wantedPlatforms.length && listedPlatforms.length && !wantedPlatforms.some((re) => re.test(platformText))
     && !floorXboxReissuePlatformMatch({ title }, product)) return 'Different platform';
   const identity = floorTitleIdentityMismatch(packInTitle, product);
+  const disputed = reviewedIdentity && floorUnlinkedGame(packInTitle,product,identity);
+  if (disputed) return disputed;
+  if (reviewedIdentity && identity === 'Listing does not confirm the selected game or product' && floorCompetingSubtitle(packInTitle,product)) return 'Conflicting game subtitles - review selected release';
   return reviewedIdentity && FLOOR_AI_AMBIGUOUS.has(identity) ? null : identity;
 }
 
@@ -10540,6 +11917,11 @@ function floorAmazonPrintBonus(amazon, product) {
 // Keep the qualifier with the noun. "No game disc" and "no game disc
 // scratches" have different meanings, as do "disc only" and "DLC only".
 function floorAmazonContentsMismatch(text, condition, product) {
+  if (floorOmittedGame(text,product)) return 'Amazon description identifies packaging without a game';
+  const copyIssue = floorCopyConcern(text,product,true);
+  if (copyIssue) return copyIssue;
+  const contentsIssue = floorPackageOrSaveIssue(text, product, true);
+  if (contentsIssue) return contentsIssue === 'Missing game media' ? 'Amazon description identifies packaging without a game' : contentsIssue;
   const missing = 'Amazon description identifies packaging without a game';
   const incomplete = 'Amazon description identifies an incomplete copy';
   const clauses = text.split(/[,|]|\s+[-\u2013\u2014]\s+/);
@@ -10627,7 +12009,24 @@ function floorAmazonTitleCondition(title, product) {
   return /\b(?:pre ?(?:played|owned)|used)\b/.test(norm(title)) ? 'used' : '';
 }
 function floorAmazonMismatch(cur, catalogPreview = false) {
+  if (floorGamePlatform(cur.product) === 'sega 32x' && cur.amazon?.title)
+    cur = {...cur, amazon:{...cur.amazon, title:cur.amazon.title.replace(/\b(?:sega\s+)?genesis\s+32x\b/i,'Sega 32X')}};
+ const sellerTitle=cur?.amazon?.title;
+ if(typeof sellerTitle==='string'&&floorGamePlatform(cur.product)==='wii u'&&/\bwii u\b/i.test(sellerTitle)&&!floorIsHardware(cur.product)){
+    const cleaned=floorRemoteNotes(sellerTitle);
+    if(cleaned!==sellerTitle)cur = {...cur,amazon:{...cur.amazon,title:cleaned}};
+ }
   if (!cur.amazon?.found) return null;
+  const padDetail = floorPadDescription(cur.product,cur.amazon.regionDetails);
+  if (padDetail) return padDetail;
+  const pad = floorControllerMarket(cur.amazon.title, cur.product, cur.amazon);
+  if (pad?.reason) return pad.reason;
+  if (pad?.title) cur = {...cur, amazon:{...cur.amazon, title:pad.title}};
+
+  const gb = floorGbAmazon(cur.amazon,cur.product);
+  if (gb?.conflict) return 'Different platform';
+  if (gb?.confirmed && gb.title!==cur.amazon.title) cur={...cur,amazon:{...cur.amazon,title:gb.title}};
+
   if (floorAmazonStandaloneGuide(cur.amazon.title, cur.product)) return 'Standalone guide or manual';
   if (floorAmazonConsoleAccessory(cur.amazon.title, cur.product)) return 'Amazon accessory for the console';
   const identity = cur.amazon.amazonIdentity;
@@ -10788,7 +12187,7 @@ const floorGsOutOfStock = (cur) => cur.gamestopStock?.state === 'out' && !!cur.g
   && !floorListingMismatch(cur.gamestopStock.title, cur.product);
 function floorGsFor(cur) {
   if (cur.condition === 'new' || floorGsOutOfStock(cur) || cur.gamestopStock?.mismatch
-    || cur.gamestopStock?.title && floorListingMismatch(cur.gamestopStock.title, cur.product)) return null;
+    || cur.gamestopStock?.title && (floorListingMismatch(cur.gamestopStock.title, cur.product) || floorGameMediaMismatch(cur.gamestopStock.title,cur.product))) return null;
   const gs = floorGs(cur.product);
   return gs != null && gs > rhythmDiscSaleCap(cur) ? null : gs;
 }
@@ -10853,12 +12252,18 @@ function floorAmazonLowest(cur, showPartial = false) {
 // the nearby-Amazon preference for ordinary low-price games.
 // Games with sold evidence and a $500+ sale or Amazon offer
 // use sales/GameStop instead of either Amazon baseline. Specific adjustments follow.
-function floorUnverifiedBasis(cur = floorCur) {
+function floorUnverifiedBasis(cur = floorCur, inspected = null) {
   const switchGs = floorSwitchGsBasis(cur);
   if (switchGs) return switchGs;
   const msrp = floorSwitchMsrpStatus(cur);
   if (msrp && !msrp.need) return msrp;
-  const own = floorOwnBasis(cur);
+  const evaluate = item => {
+    if (!inspected) return floorOwnBasis(item);
+    const rows = floorSales(item);
+    inspected.push(rows);
+    return floorOwnBasis(item, rows);
+  };
+  const own = evaluate(cur);
   if (msrp?.need) {
     own.msrpReview = true;
     own.checks.push(`MSRP fallback: ${msrp.need} Normal automatic pricing used; owner review later. Staff do not need to enter an MSRP or price.`);
@@ -10869,19 +12274,19 @@ function floorUnverifiedBasis(cur = floorCur) {
   // An unchecked standard sale cannot raise a price after that run stopped.
   const baseCur = { ...standard, condition: cur.condition, pick: null, typed: null, manualMissing: false,
     targetedEbay: cur.targetedEbay,
-    directEbay: cur.directEbay?.timedOut ? { ...cur.directEbay.standard, timedOut: true } : cur.directEbay?.standard,
+    directEbay: floorComparisonEvidence(cur.directEbay?.timedOut ? { ...cur.directEbay.standard, timedOut: true } : cur.directEbay?.standard, cur.directEbay),
     amazon: cur.amazon?.standard || (cur.amazon?.error ? { error: cur.amazon.error } : { found: false }) };
-  const base = floorOwnBasis(baseCur);
+  const base = evaluate(baseCur);
   return floorCompareStandard(own, base, baseCur);
 }
 function floorCompareStandard(own, base, baseCur) {
   const checks = [...own.checks];
   if (base.basis > 0) checks.push(`Standard-game baseline ${money(base.basis)} (${baseCur.product['product-name']}, ${GAME_CONDITIONS[baseCur.condition]}). The variant cannot use a lower baseline; specific premiums and deductions still apply`);
-  for (const note of base.checks.filter(n => /unavailable|incomplete|failed|fallback|out of stock|within \$2 below|Amazon outlier/i.test(n))) checks.push(`Standard game: ${note}`);
+  for (const note of base.checks.filter(n => n.includes(FLOOR_EBAY_LABELS.offer) || /unavailable|incomplete|failed|fallback|out of stock|within \$2 below|Amazon outlier/i.test(n))) checks.push(`Standard game: ${note}`);
   const standardReference = { ...base, cur: baseCur };
   if (base.basis > 0 && (own.basis == null || base.basis > own.basis)) {
     return { ...base, from: 'standard', referenceMin: base.basis, checks, standardReference, variantBasis: own.basis,
-      amazonOutlier: own.amazonOutlier, ...(own.msrpReview ? { msrpReview: true } : {}) };
+      amazonOutlier: own.amazonOutlier, variantHighValue: !!own.expensiveGameBasis, ...(own.msrpReview ? { msrpReview: true } : {}) };
   }
   return { ...own, checks, standardReference };
 }
@@ -10916,7 +12321,7 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (oldExcluded.length) checks.push(`${oldExcluded.length} sales older than six months excluded${oldExcluded.some(s => s.ageInfo.pending) ? '; recent-sales search incomplete, so slow-selling status is not established' : ''}`);
   if (sales.some(s => s.exclusion === 'Seller outside North America')) checks.push('Sales explicitly located outside North America are excluded. Canadian and other North American sales still include shipping; shipping cost alone never establishes location');
   if (sale?.directEbay && floorSaleLocation(sale) === 'unknown') checks.push('Selected direct eBay sale has no confirmed seller country; review its location. Shipping cost alone does not prove overseas origin');
-  if (cur.gamestopStock?.mismatch || cur.gamestopStock?.title && floorListingMismatch(cur.gamestopStock.title, cur.product)) checks.push('GameStop listing does not match this product or variant; its displayed price does not set a minimum');
+  if (cur.gamestopStock?.mismatch || cur.gamestopStock?.title && (floorListingMismatch(cur.gamestopStock.title, cur.product) || floorGameMediaMismatch(cur.gamestopStock.title,cur.product))) checks.push('GameStop listing does not match this product or variant; its displayed price does not set a minimum');
   checks.push(...(cur.salesNotes || []));
   checks.push(...(cur.amazon?.matchNotes || []));
   if (cur.ebayChecks?.unavailable) checks.push('Optional eBay check unavailable. Check the helper status above and retry the listing.');
@@ -11169,8 +12574,8 @@ function floorCibCur(cur) {
     directEbay: saved.directEbay, ebayChecks: saved.ebayChecks, ebayRun: saved.ebayRun, targetedEbay: saved.targetedEbay };
 }
 
-function floorResult(cur) {
-  const result = floorConditionResult(cur);
+function floorResult(cur, display = null) {
+  const result = floorConditionResult(cur, display);
   if (!floorNeedsCibFloor(cur) || result.b.need) return result;
   const cibCur = floorCibCur(cur), cib = floorConditionResult(cibCur);
   const b = { ...result.b, checks: [...result.b.checks], cibReference: {
@@ -11248,11 +12653,13 @@ function floorAiTitleMatch(cur, sale, quick, reason) {
   const photo = floorTitlePhoto(cur, sale, quick);
   if (photo?.confirmed && photo.reason === reason) return photo.detail;
   const match = cur.aiReviews[floorAiScope(cur, quick)]?.restored?.[floorAiListingKey(sale)];
-  return match?.reason === reason ? match.quote : null;
+  return match?.reason === reason && !floorReviewBlocked(cur,sale,quick) ? match.quote : null;
 }
 // A seller can insert the installment number between the series and subtitle.
 // Identify that pattern for review; only a confirmed alias may restore the sale.
 function floorNumberedSubtitle(title, product) {
+  // Do not erase quantities or model numbers as a game's installment.
+  if (product && floorIsHardware(product)) return null;
   const core = floorTitleWords(floorVariantName(product));
   if (core.length < 2 || core.some(word => /^\d+$/.test(word))) return null;
   for (const token of String(title || '').matchAll(/\b(?:[1-9]|1\d|[ivx]{1,5}|two|three|four|five|six|seven|eight|nine|ten)\b/gi)) {
@@ -11332,6 +12739,7 @@ async function floorCheckTitlePhoto(cur, state, sale, active) {
 function floorTitlePhoto(cur, sale, quick) {
   if (!cur.aiReviews || !floorAiGame(cur)) return null;
   const check = cur.aiReviews[floorAiScope(cur, quick)]?.photos?.[floorAiListingKey(sale)];
+  if (check?.confirmed && floorReviewBlocked(cur,sale,quick))return null;
   return check?.price === sale.price && check.date === sale.date ? check : null;
 }
 // A sale below a retail price can still decide whether Amazon qualifies.
@@ -11438,6 +12846,7 @@ function runFloorAi(cur, owner = cur) {
       const item = fresh[index];
       if (Number.isInteger(index) && item?.reconsider && typeof quote === 'string' && quote.trim()
         && listings[index].title.includes(quote) && floorAiIdentityQuote(quote, cur.product)
+        && quote.includes(floorGameAbbreviation(item.title,cur.product)?.paired || '')
         && (!item.numbered || floorNumberedSubtitle(quote, cur.product)?.phrase === item.numbered))
         state.restored[item.key] = { reason: item.reconsider, quote };
     }
@@ -11570,9 +12979,9 @@ function floorAiBasis(cur, b) {
   return { ...b, checks, aiReviewed: !!state?.checked.size, aiUnavailable: !!state?.failed };
 }
 
-function floorConditionResult(cur) {
+function floorConditionResult(cur, display = null) {
   cur = floorConditionCur(cur);
-  return floorConditionPrice(cur, floorAiBasis(cur, floorBasis(cur)));
+  return floorConditionPrice(cur, floorAiBasis(cur, floorBasis(cur, display)));
 }
 function floorConditionPrice(cur, b) {
   const p = cur.product;
@@ -11607,20 +13016,20 @@ function floorConditionPrice(cur, b) {
 
 // Display-only preview: never use this for Add to list, saved prices or audits.
 // Run the same pricing rules against available evidence, including premiums.
-function floorEstimate(cur) {
+function floorEstimate(cur, basis = null, rows = null) {
   if (floorSwitchGsBasis(cur) || floorSwitchMsrpBasis(cur)) return null;
-  if (!floorResult(cur).b.waiting || !floorAutoSale(floorSales(cur)).sale) return null;
+  if (!(basis ?? floorResult(cur).b).waiting || !floorAutoSale(rows ?? floorSales(cur)).sale) return null;
   return floorResult({ ...cur, fullLoading: false, salesLoading: false, directEbay: cur.directEbay ? { ...cur.directEbay, loading: false } : undefined,
     amazon: !cur.amazon || cur.amazon.loading ? { found: false } : cur.amazon,
     gamestopStock: cur.gamestopStock?.state === 'loading' ? { state: 'unknown' } : cur.gamestopStock,
   }).r;
 }
 
-function floorStandardHtml(b) {
+function floorStandardHtml(b, currentSales = null) {
   const ref = b.standardReference;
   if (!ref || !(ref.basis > 0)) return '';
   const cur = ref.cur, p = cur.product;
-  const sales = floorSales(cur);
+  const sales = currentSales ?? floorSales(cur);
   const rows = sales.filter(s => !s.odd && !s.outlier).slice(0, 8);
   const rejected = sales.filter(s => floorEbayExcluded(s.verification));
   const multiSold = ref.from === 'sale' && ref.sale?.verification?.state === 'multi-sold';
@@ -11764,6 +13173,16 @@ function floorHistorySale(row) {
   return { title: String(row.title || '').slice(0,200), item: /^\d{9,15}$/.test(key) ? key : '',
     date: row.date, price: row.price, shipping: row.shipping, why: [why,evidence].filter(Boolean).join(' · ').slice(0,220) };
 }
+function floorStandardAmazonDrives(b) {
+  return b.from === 'standard' && b.standardReference?.from === 'amazon' && !!b.standardReference.cur;
+}
+function floorAmazonOutsideBaseline(cur, b) {
+  if (b.amazonOutlier) return 'outlier';
+  if (floorRenewedReferenceOnly(cur)) return 'Renewed above guide limit';
+  if (floorAmazonNewOnlyReference(cur)) return 'New without eligible Used';
+  if (b.from === 'standard' ? b.variantHighValue : b.expensiveGameBasis) return 'high-value game';
+  return '';
+}
 function floorHistoryDecision(cur, b, r, sales, incomplete) {
   const p = cur.product;
   const origin = r.cibFloor ? floorCibCur(cur) : cur;
@@ -11779,9 +13198,10 @@ function floorHistoryDecision(cur, b, r, sales, incomplete) {
   const timeout = !!(r.cibFloor && !b.quick && (cur.marketWindow?.expired || cur.directEbay?.timedOut || cur.targetedEbay?.timedOut))
     || (quick ? !!origin.quickLooseTimedOut : !!(origin.marketWindow?.expired || direct?.timedOut || target?.timedOut));
   const warnings = quick ? [] : floorSearchReviewWarnings(origin).map(w => w.label);
-  const amzCur = !quick && !floorAmazonLowest(origin) && basis.standardReference?.cur && floorAmazonLowest(basis.standardReference.cur)
+  const amzCur = !quick && (floorStandardAmazonDrives(basis) || !floorAmazonLowest(origin)) && basis.standardReference?.cur && floorAmazonLowest(basis.standardReference.cur)
     ? basis.standardReference.cur : origin;
   const a = quick ? null : amzCur.amazon;
+  const outside = a?.found && !a.error && !a.incomplete && !a.loading ? floorAmazonOutsideBaseline(amzCur, amzCur === origin ? basis : basis.standardReference) : '';
   const kind = a?.renewedFallback ? 'renewed' : a?.newLikeNewFallback ? 'used' : a?.newReference || amzCur.condition === 'new' ? 'new' : 'used';
   const refs = a?.references || { [kind]: a };
   function reference(k) {
@@ -11800,9 +13220,9 @@ function floorHistoryDecision(cur, b, r, sales, incomplete) {
     pc:Number(p[PC_FIELDS.market[cur.condition]]) || null, gs:Number(p['gamestop-price']) || null,
     stock:cur.gamestopStock?.state, msrp:b.msrp,
     amazon:quick ? null : floorAmazonLowest(amzCur), used:reference('used'), new:reference('new'), renewed:reference('renewed'),
-    amazonStatus:quick ? 'Skipped' : !a ? 'Not checked' : a.error || a.incomplete || floorAmazonIdentityUnavailable(a)
+    amazonStatus:quick ? 'Skipped' : !a ? 'Not checked' : a.error || a.incomplete || (!a.found && floorAmazonIdentityUnavailable(a))
       ? 'Incomplete' : a.loading ? 'Pending' : !a.found ? 'No verified match' : (amzCur === origin ? '' : 'Standard · ') + (r.cibFloor ? 'CIB · ' : '') + kind
-        + ((amzCur === origin ? basis : basis.standardReference).amazonOutlier ? ' · outlier, reference only' : ''),
+        + (outside ? ' · ' + outside + ', reference only' : '') + (floorAmazonIdentityUnavailable(a) ? ' · Incomplete' : ''),
     helper:floorHelperSummary, ai:floorScanAiLimit(cur) || (basis.aiUnavailable || aiState?.failed ? 'Unavailable' : basis.aiReviewed || aiState?.checked?.size ? 'Titles checked'
       : !floorAiSet ? 'Off' : aiState?.pending ? 'Pending when priced' : 'No title decision'),
     research:(r.cibFloor ? 'CIB minimum · ' : '') + (quick ? 'Quick pricing' : [direct?.result?.state || 'No direct search', target?.serviceError && 'Item check unavailable',
@@ -11857,7 +13277,7 @@ function floorHistoryHtml(rows) {
       + '<p>PriceCharting ' + cost(row.pc) + ' · GameStop ' + cost(row.gs) + ' ' + esc(row.stock)
       + (row.msrp ? ' · MSRP ' + cost(row.msrp) : '') + '</p>'
       + '<p>Amazon ' + esc(row.amazonStatus) + ' · Used ' + cost(row.used) + ' · New ' + cost(row.new)
-      + ' · Renewed ' + cost(row.renewed) + ' · Selected ' + cost(row.amazon) + '</p>'
+      + ' · Renewed ' + cost(row.renewed) + (/reference only/i.test(row.amazonStatus || '') ? ' · Reference ' : ' · Selected ') + cost(row.amazon) + '</p>'
       + '<p class="muted small-print">Helper ' + esc(row.helper) + ' · AI ' + esc(row.ai)
       + ' · ' + esc(row.research) + (row.timeout ? ' · Timed out' : '') + ' · Tool ' + esc(row.version) + '</p>'
       + (row.higher.length ? '<strong>Higher exclusions (' + row.higher.length + ' of ' + row.higherCount + ')</strong><ul>'
@@ -11878,6 +13298,69 @@ async function loadFloorHistory() {
   } catch (_) {
     if (id === floorHistoryRequest) status.textContent = 'History unavailable. Try refreshing the search.';
   }
+}
+
+
+// Only the Floor Pricing editor accepts this syntax. Other money fields keep
+// their existing semantics. The current draft is never an automatic basis.
+function floorEntryCents(value) {
+  const text = String(value ?? '').trim();
+  if (!/^\$?\s*(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{0,2})?|\.\d{1,2})$/.test(text)) return null;
+  const [whole, part = ''] = text.replace(/[$,\s]/g, '').split('.');
+  const cents = Number(whole + part.padEnd(2, '0'));
+  // Keep the typed amount representable on the Floor history receipt.
+  return Number.isSafeInteger(cents) && cents > 0 && cents <= 100000000 ? cents : null;
+}
+function floorEntryTarget(input) {
+  return floorCur && input?.dataset?.floorField === 'typed' && input.isConnected !== false
+    && (!input.entryCard || (input.entryCard === floorCur && input.entryCondition === floorCur.condition));
+}
+function floorDraftButton(cur) {
+  const add = $('#floorPricer [data-floor-act="add"]');
+  if (!add || cur.priceDraft == null) return;
+  const value = floorEntryCents(cur.priceDraft);
+  // Show the rounded price that would be added without starting a second
+  // research pass, capturing a receipt, or changing the automatic result.
+  const price = value && globalThis.P2WDeadGames
+    ? floorConditionPrice({ ...cur, typed: value }, { from:'typed', basis:value, checks:[] }).r?.price : null;
+  add.disabled = !(price > 0);
+  add.textContent = price > 0 ? 'Add ' + money(price) : 'Add to list';
+}
+function floorEntryInput(e) {
+  if (!floorEntryTarget(e.target)) return;
+  floorCur.priceDraft = e.target.value;
+  e.target.removeAttribute?.('aria-invalid');
+  floorDraftButton(floorCur);
+}
+function floorCommitEntry(cur, value) {
+  cur.priceDraft = value;
+  const cents = floorEntryCents(value);
+  if (cents == null) {
+    $('#floorPricer [data-floor-field="typed"]')?.setAttribute?.('aria-invalid', 'true');
+    const add = $('#floorPricer [data-floor-act="add"]');
+    if (add) add.disabled = true;
+    toast('Enter a price from 0.01 to 1,000,000.00 with up to two decimal places.', 'error');
+    return false;
+  }
+  cur.typed = cents;
+  cur.priceDraft = null;
+  return true;
+}
+function floorExitEntry() {
+  floorCur.typed = null;
+  floorCur.priceDraft = null;
+  floorCur.pick = null;
+  renderFloorPricer();
+}
+function floorEntryKey(e) {
+  if (!floorEntryTarget(e.target) || e.isComposing) return;
+  if (e.key === 'Escape') { e.preventDefault(); floorExitEntry(); return; }
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  const card = floorCur;
+  if (e.repeat || !floorCommitEntry(card, e.target.value)) return;
+  renderFloorPricer();
+  if (floorCur === card && floorResult(card).r) addFloorItem();
 }
 
 function renderFloorPricer() {
@@ -11920,9 +13403,11 @@ function renderFloorPricer() {
   const p = cur.product;
   const tier = floorTier(p['console-name']);
   const links = floorLinks(p, cur.condition);
-  const { b, r: result, shitbox, premium, hw, toy, toyGroup } = floorResult(cur);
+  // One synchronous render only. Recompute after any change to this card.
+  const display = {};
+  const { b, r: result, shitbox, premium, hw, toy, toyGroup } = floorResult(cur, display);
   const researching = b.waiting && floorAiGame(cur);
-  const estimate = b.waiting && !researching && !quick ? floorEstimate(cur) : null;
+  const estimate = b.waiting && !researching && !quick ? floorEstimate(cur, b, display.own) : null;
   const rhythm = rhythmKind(p['product-name']);
   const belowGs = !quick && !toy && b.from === 'typed' && result && floorGsFor(cur) && result.price < floorGsFor(cur);
   const conditions = Object.entries(GAME_CONDITIONS).filter(([c]) => !toy || c !== 'cib');
@@ -11931,7 +13416,7 @@ function renderFloorPricer() {
   const gs = Number(p['gamestop-price']) > 0 ? ` · ${esc(`GameStop pre-owned ${money(Number(p['gamestop-price']))}`)}` : '';
 
   const condBtns = conditions.map(([c, label]) => `<button type="button" class="seg${c === cur.condition ? ' on' : ''}" data-floor-cond="${c}">${label}</button>`).join('');
-  const sales = quick ? [] : floorSales(cur);
+  const sales = quick ? [] : display.own ?? floorSales(cur);
   let salesHtml;
   const saleToCheck = sales.find(s => s.i === cur.pick && !s.odd) || (b.from === 'standard' ? floorAutoSale(sales).sale : b.sale);
   const checkSelected = saleToCheck?.url ? `<button type="button" class="link" data-floor-act="ebay" data-ebay-sale="${saleToCheck.i}">Check selected sale</button> · ` : '';
@@ -11941,7 +13426,10 @@ function renderFloorPricer() {
   else salesHtml = floorSalesHtml(cur, sales, b);
 
   const pcMarket = floorGuideCents(p, condition);
-  const showTyped = (!!b.need && !b.ownerReview) || cur.typed != null;
+  const showTyped = cur.priceDraft != null || (!!b.need && !b.ownerReview) || cur.typed != null;
+  const activePrice = document.activeElement;
+  const selection = showTyped && floorEntryTarget(activePrice) && el.contains?.(activePrice)
+    ? [activePrice.selectionStart, activePrice.selectionEnd, activePrice.selectionDirection] : null;
   const reviewNotes = [...new Set(b.checks)];
   const excluded = quick ? 0 : sales.filter(s => s.mismatch && !s.unrelatedSuggestion).length;
   const amazonExcluded = quick ? 0 : cur.amazon?.rejected?.length || 0;
@@ -11964,18 +13452,18 @@ function renderFloorPricer() {
         <div class="floor-price-value"><span class="eyebrow">${researching ? 'Researching' : b.ownerReview ? 'Owner review' : quick ? b.checkingLoose ? 'Checking loose condition' : b.waiting ? 'Checking PriceCharting' : b.quickFallback ? 'PriceCharting fallback' : 'Quick price' : b.ebayChecking ? 'Checking sales' : estimate ? 'Estimate' : b.ebayReview || b.cibReview || b.marketIncomplete ? 'Needs review' : 'Shelf price'}</span><strong>${result || estimate ? money((result || estimate).price) : '—'}</strong></div>
         <div class="floor-price-edit">
           <label class="floor-typed"${showTyped ? '' : ' hidden'}><span>Your price</span>
-            <span class="money-input"><span>$</span><input type="text" inputmode="decimal" autocomplete="off" data-floor-field="typed" value="${esc(plain(cur.typed))}" placeholder="0.00"></span>
+            <span class="money-input"><span>$</span><input type="text" inputmode="decimal" autocomplete="off" data-floor-field="typed" value="${esc(cur.priceDraft ?? plain(cur.typed))}" placeholder="0.00"></span>
           </label>
           ${!showTyped ? '<button type="button" class="link" data-floor-act="type">Type a different price</button>' : '<button type="button" class="link" data-floor-act="auto">Use automatic price</button>'}
           ${!showTyped && cur.pick != null ? '<button type="button" class="link" data-floor-act="auto">Use automatic price</button>' : ''}
           ${quick ? '<button type="button" class="link" data-floor-act="research">Research this item</button>' : ''}
         </div>
       </div>
-      <button type="button" class="btn primary" data-floor-act="add"${result && !b.waiting && !b.ebayChecking && globalThis.P2WDeadGames ? '' : ' disabled'}>Add to list</button>
+      <button type="button" class="btn primary" data-floor-act="add"${(cur.priceDraft == null && result && !b.waiting && !b.ebayChecking && globalThis.P2WDeadGames) ? '' : ' disabled'}>Add to list</button>
       <button type="button" class="icon-btn" data-floor-act="close" title="Close" aria-label="Close">×</button>
     </div>
     <div class="floor-market-quick" aria-label="Market references">
-      <a href="${esc(cur.gamestopUrl || links.gamestop)}" target="_blank" rel="noopener noreferrer" title="${cur.gamestopUrl ? 'Open the GameStop listing linked by PriceCharting' : 'Product link unavailable — search this game on GameStop'} (new tab)">GameStop pre-owned <strong class="gamestop-market-price">${Number(p['gamestop-price']) > 0 ? money(Number(p['gamestop-price'])) : cur.fullLoading ? 'Checking…' : '—'}</strong> ${floorGameStopStock(cur)} ↗</a>
+      <a href="${esc(cur.gamestopUrl || links.gamestop)}" target="_blank" rel="noopener noreferrer" title="${cur.gamestopUrl ? 'Open the matching GameStop listing' : 'Product link unavailable — search this game on GameStop'} (new tab)">GameStop pre-owned <strong class="gamestop-market-price">${Number(p['gamestop-price']) > 0 ? money(Number(p['gamestop-price'])) : cur.fullLoading ? 'Checking…' : '—'}</strong> ${floorGameStopStock(cur)} ↗</a>
       ${links.pc ? `<a href="${esc(links.pc)}" target="_blank" rel="noopener noreferrer" title="Open this product on PriceCharting (new tab)">` : '<span>'}PriceCharting ${esc(GAME_CONDITIONS[cur.condition])} <strong class="pricecharting-market-price">${money(pcMarket)}</strong>${links.pc ? ' ↗</a>' : '</span>'}
       ${quick ? `<span class="muted">Marketplace research skipped · under ${money(FLOOR_QUICK_CUTOFF)}</span>` : floorAmazonReferencesHtml(cur, b, true)}
       ${b.msrp ? `<a href="${esc(b.msrpUrl)}" target="_blank" rel="noopener noreferrer">MSRP <strong>${money(b.msrp)}</strong> · minus $5 ↗</a>` : ''}
@@ -12032,7 +13520,7 @@ function renderFloorPricer() {
         ${floorDirectSearchHtml(cur)}
           <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.serviceError ? 'eBay returned an error page. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button>' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Automatic checks skip lower sales that cannot affect pricing. Select a sale for a manual check.`}${cur.ebayChecks?.serviceError ? ' eBay returned an error page. No new verification.' : cur.ebayChecks?.unavailable ? ' Check unavailable. Check the helper status above and retry the listing.' : ''}</p>
         ${salesHtml}
-        ${floorStandardHtml(b)}
+        ${floorStandardHtml(b, display.standard)}
         ${amazonSet && !floorIsHardware(cur.product) && !toy ? `<details class="floor-details floor-amazon-details">
           <summary>Amazon condition guide</summary>
           <p class="muted small-print">How we price game conditions:</p>
@@ -12072,12 +13560,19 @@ function renderFloorPricer() {
         </details>
       </aside>
     </div>`;
+  const entry = el.querySelector?.('[data-floor-field="typed"]');
+  if (entry && showTyped) {
+    entry.entryCard = cur;
+    entry.entryCondition = condition;
+    floorDraftButton(cur);
+    if (selection) { entry.focus({ preventScroll: true }); entry.setSelectionRange?.(...selection); }
+  }
 }
 
 // Separate condition references; only the engine-selected reference affects pricing.
 function floorAmazonReferencesHtml(cur, b, compact = false, standardFallback = false) {
   const standard = b.standardReference;
-  if (!standardFallback && !(floorAmazonLowest(cur) > 0) && standard?.cur && floorAmazonLowest(standard.cur) > 0) {
+  if (!standardFallback && (compact && floorStandardAmazonDrives(b) || !(floorAmazonLowest(cur) > 0)) && standard?.cur && floorAmazonLowest(standard.cur) > 0) {
     const refs = floorAmazonReferencesHtml(standard.cur, { ...standard, waiting: b.waiting,
       from: b.from === 'standard' ? standard.from : 'reference' }, compact, true);
     return compact ? refs : `<div class="eyebrow floor-amz-head">Standard-game Amazon fallback</div>${refs}`;
@@ -12094,9 +13589,10 @@ function floorAmazonReferencesHtml(cur, b, compact = false, standardFallback = f
     const price = ref && !a?.error ? floorAmazonLowest(referenceCur, true) : null;
     const renewedReferenceOnly = kind === 'renewed' && floorRenewedReferenceOnly(referenceCur);
     const outlier = kind === selectedKind && b.amazonOutlier;
-    const selected = price > 0 && floorAmazonLowest(cur) > 0 && kind === selectedKind && !a?.incomplete && !a?.error && !b.waiting && !renewedReferenceOnly && !outlier;
+    const high = price > 0 && kind === selectedKind && !a?.incomplete && floorAmazonOutsideBaseline(cur, b) === 'high-value game';
+    const selected = price > 0 && floorAmazonLowest(cur) > 0 && kind === selectedKind && !a?.incomplete && !a?.error && !b.waiting && !renewedReferenceOnly && !outlier && !high && !floorStandardAmazonDrives(b);
     const failure = a?.error || a?.referenceErrors?.[kind];
-    const status = outlier ? 'Reference only · above 2× eBay/GameStop + $2' : a?.loading ? 'Checking…' : failure ? `Unavailable: ${failure}`
+    const status = high ? 'Reference only · high-value game' : outlier ? 'Reference only · above 2× eBay/GameStop + $2' : a?.loading ? 'Checking…' : failure ? `Unavailable: ${failure}`
       : a?.incomplete ? `Search incomplete${a.searchError ? ': ' + a.searchError : ''}` : price > 0 ? selected ? b.from === 'amazon' ? 'Sets baseline' : 'Selected Amazon reference' : 'Reference only'
       : !a ? 'Not checked' : a.identityUnavailable ? 'Identity check unavailable'
       : !a.found && a.catalogCount === 0 ? 'No catalog results'
@@ -12135,9 +13631,14 @@ function floorAmazonHtml(cur, b) {
   const offers = a.offers || [];
   const eligible = floorAmazonEligibleOffers(cur);
   const lowestAt = offers.findIndex((o) => eligible.includes(o) && Number(o.price) === floorAmazonLowest(cur, true));
-  const usedAt = b.from === 'amazon' ? lowestAt : -1;
+  const outside = floorAmazonOutsideBaseline(cur, b);
+  const note = b.waiting ? 'Comparison pending' : a.incomplete ? '' : outside === 'outlier' ? 'Amazon outlier · reference only'
+    : outside === 'New without eligible Used' ? 'New only; reference only for pre-owned inventory'
+    : outside ? 'Reference only · ' + outside : floorStandardAmazonDrives(b) ? 'Reference only' : '';
+  const usedAt = b.from === 'amazon' && !note ? lowestAt : -1;
   const partial = a.incomplete ? `<p class="muted"><span class="badge warn">Search incomplete · reference only</span> ${a.retryAttempted ? 'Still incomplete after one automatic retry. ' : ''}Showing verified matches found so far. <button type="button" class="link" data-floor-act="amazon">Retry Amazon</button></p>` : '';
-  const head = `${floorAmazonReferencesHtml(cur, b)}<div class="eyebrow floor-amz-head">${label} · <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(a.title || 'Amazon page')} ↗</a></div>${partial}${matchNote}`;
+  const variantNote = floorStandardAmazonDrives(b) && !b.waiting && floorAmazonLowest(cur) > 0 ? '<p class="muted small-print">Standard-game Amazon sets the baseline. This edition is shown for comparison.</p>' : '';
+  const head = `${variantNote}${floorAmazonReferencesHtml(cur, b)}<div class="eyebrow floor-amz-head">${label} · <a href="${esc(a.url)}" target="_blank" rel="noopener noreferrer">${esc(a.title || 'Amazon page')} ↗</a></div>${partial}${matchNote}`;
   const mismatch = floorAmazonMismatch(cur);
   if (mismatch) return `${head}<p class="muted"><span class="badge warn">Excluded from pricing</span> ${esc(mismatch)}. Review the listing title and variant; its offers are not used.</p>`;
   if (!offers.length) return `${head}<p class="muted">${a.incomplete
@@ -12145,8 +13646,8 @@ function floorAmazonHtml(cur, b) {
     : `No matching ${amazonCond(cur.condition) === 'new' ? 'new' : 'used'} offers returned by Amazon${a.renewedFallback ? ', including Renewed' : ''}.`}</p>`;
   const more = a.count > offers.length ? `<p class="muted small-print">Showing Amazon's ${offers.length} lowest of ${a.count} offers.</p>` : '';
   return `${head}<table class="floor-sales"><tbody>${offers.map((o, i) => `<tr class="${i === usedAt ? 'picked' : !eligible.includes(o) ? 'muted' : ''}">
-      <td class="num">${money(o.price)}</td><td>${esc(AMZ_SUB[floorAmazonSub(o)] || AMZ_SUB[o.sub] || o.sub || 'Unknown grade')}${o.fba ? ' <span class="badge info">Prime</span>' : ''}</td><td class="muted nowrap">${!eligible.includes(o) ? 'Not used for this condition' : b.amazonOutlier ? 'Reference only' : i === lowestAt ? a.incomplete ? 'lowest found so far' : 'lowest eligible' : ''}</td></tr>`).join('')}</tbody></table>
-    <p class="muted small-print">Shipping included · ${a.incomplete ? 'partial search; offers not used for automatic pricing' : floorAmazonNewOnlyReference(cur) ? 'New only; reference only for pre-owned inventory' : b.amazonOutlier ? 'Amazon outlier · reference only' : 'lowest matching offer used'}.${amazonSandbox ? ' Sandbox keys: sample data, not real prices.' : ''}</p>${more}`;
+      <td class="num">${money(o.price)}</td><td>${esc(AMZ_SUB[floorAmazonSub(o)] || AMZ_SUB[o.sub] || o.sub || 'Unknown grade')}${o.fba ? ' <span class="badge info">Prime</span>' : ''}</td><td class="muted nowrap">${!eligible.includes(o) ? 'Not used for this condition' : note ? b.waiting ? 'Pending' : 'Reference only' : i === lowestAt ? a.incomplete ? 'lowest found so far' : 'lowest eligible' : ''}</td></tr>`).join('')}</tbody></table>
+    <p class="muted small-print">Shipping included · ${a.incomplete ? 'partial search; offers not used for automatic pricing' : note ? esc(note) : usedAt >= 0 ? 'lowest matching offer used' : 'offers shown for comparison'}.${amazonSandbox ? ' Sandbox keys: sample data, not real prices.' : ''}</p>${more}`;
 }
 
 function floorMath(b, r) {
@@ -12162,11 +13663,13 @@ function floorMath(b, r) {
     return parts.join(' → ');
   }
   const lowLabel = 'nearest $5 rounding';
-  if (r.full !== r.premiumBasis) parts.push(r.full === r.min && r.premiumBasis < r.min ? `minimum ${money(r.min)}` : `${lowLabel}: ${money(r.full)}`);
+  const typedShelf = b.from === 'typed' && r.full === r.price && r.beforeShelfRound === r.premiumBasis;
+  const typedMinimum = typedShelf && r.price === r.min && r.beforeShelfRound < r.min;
+  if (r.full !== r.premiumBasis && (!typedShelf || typedMinimum)) parts.push(r.full === r.min && r.premiumBasis < r.min ? `minimum ${money(r.min)}` : `${lowLabel}: ${money(r.full)}`);
   if (r.ded) parts.push(`manual missing −${money(r.ded)}`);
   if (r.gsRaised) parts.push(`raised to GameStop's ${money(r.gsRaised)}`);
   if (r.marketRaised) parts.push(`held at market minimum ${money(r.marketRaised)}`);
-  if (r.price !== r.beforeShelfRound) parts.push(`${r.beforeShelfRound > 50000 ? 'rounded to nearest $50' : r.beforeShelfRound > 8000 ? 'rounded to nearest $10 or $25 multiple' : lowLabel}: ${money(r.price)}`);
+  if (!typedMinimum && r.price !== r.beforeShelfRound) parts.push(`${r.beforeShelfRound > 50000 ? 'rounded to nearest $50' : r.beforeShelfRound > 8000 ? 'rounded to nearest $10 or $25 multiple' : lowLabel}: ${money(r.price)}`);
   return parts.join(' → ');
 }
 
@@ -12182,8 +13685,11 @@ const floorBasisInfo = (b) => ({
 });
 
 function addFloorItem() {
-  if (!deadShelfReady([])) return;
+  if (!floorCur || !deadShelfReady([])) return;
   const cur = floorCur;
+  const input = $('#floorPricer [data-floor-field="typed"]');
+  const draft = input?.entryCard === cur && floorEntryTarget(input) ? input.value : cur.priceDraft;
+  if (draft != null && !floorCommitEntry(cur, draft)) return;
   const p = cur.product;
   const { b, r, hw } = floorResult(cur);
   if (!r || b.waiting || b.ebayChecking) return;
@@ -12204,7 +13710,7 @@ function addFloorItem() {
 }
 
 function onFloorPricerClick(e) {
-  if (!floorCur) return;
+  if (!floorCur || e.target.isConnected === false) return;
   const cond = e.target.closest('[data-floor-cond]')?.dataset.floorCond;
   if (cond) {
     const amazonChanged = cond !== floorCur.condition;
@@ -12224,7 +13730,7 @@ function onFloorPricerClick(e) {
         ebayChecks: completed(floorCur.ebayChecks),
         standardGame: floorCur.standardGame ? { ...floorCur.standardGame, ebayChecks: completed(floorCur.standardGame.ebayChecks) } : null };
     }
-    Object.assign(floorCur, { condition: cond, pick: null, typed: null, showAll: false, openSaleGroups: {} });
+    Object.assign(floorCur, { condition: cond, pick: null, typed: null, priceDraft: null, showAll: false, openSaleGroups: {} });
     if (cond !== 'cib') floorCur.manualMissing = false;
     if (amazonChanged && floorCur.amazon) { floorCur.amazon = null; if (!floorCur.quickPricingEnabled) loadFloorAmazon(); }
     floorCur.ebayChecks = null; floorCur.ebayRun = null; floorCur.targetedEbay = null;
@@ -12244,9 +13750,9 @@ function onFloorPricerClick(e) {
   }
   if (act === 'variants') { runFloorVariants(floorCur.product); $('#floorScan').focus(); $('#floorScan').scrollIntoView({ block: 'center', behavior: 'smooth' }); return; }
   if (act === 'close') { releaseFloorCard(); renderFloorPricer(); $('#floorScan').focus(); return; }
-  if (act === 'add') { addFloorItem(); return; }
+  if (act === 'add') { const card = floorCur; addFloorItem(); if (card === floorCur && card.typed != null && card.priceDraft == null) renderFloorPricer(); return; }
   if (act === 'all') { floorCur.showAll = !floorCur.showAll; renderFloorPricer(); return; }
-  if (act === 'auto') { floorCur.typed = null; floorCur.pick = null; renderFloorPricer(); return; }
+  if (act === 'auto') { floorExitEntry(); return; }
   if (act === 'retry-cib-ebay') {
     if (!floorCibEbayFailure(floorCur)) return;
     if (floorCur.marketWindow?.expired) { retryFloorMarket(floorCur); return; }
@@ -12286,7 +13792,7 @@ function onFloorPricerClick(e) {
   }
   if (act === 'ebay') { if (!floorCur.ebayChecks?.loading && !floorCur.targetedEbay?.running) loadFloorEbayCheck(floorCur, Number(e.target.closest('[data-ebay-sale]')?.dataset.ebaySale)); return; }
   if (act === 'type') {
-    floorCur.typed = floorResult(floorCur).b.basis;
+    floorCur.priceDraft = '';
     renderFloorPricer();
     const input = $('#floorPricer [data-floor-field="typed"]');
     input?.focus({ preventScroll: true });
@@ -12299,6 +13805,7 @@ function onFloorPricerClick(e) {
     if (floorEbayExcluded(sale?.verification)) { toast('This eBay listing was excluded by its original-listing check.', 'error'); return; }
     floorCur.pick = Number(row.dataset.sale);
     floorCur.typed = null;
+    floorCur.priceDraft = null;
     renderFloorPricer();
   }
 }
@@ -12307,11 +13814,9 @@ function onFloorPricerChange(e) {
   if (!floorCur) return;
   const field = e.target.dataset.floorField;
   if (field === 'manual') floorCur.manualMissing = e.target.checked;
-  if (field === 'toyGroup') { floorCur.toyGroup = e.target.value; floorCur.pick = null; floorCur.typed = null; }
+  if (field === 'toyGroup') { floorCur.toyGroup = e.target.value; floorCur.pick = null; floorCur.typed = null; floorCur.priceDraft = null; }
   if (field === 'typed') {
-    const cents = parseMoney(e.target.value);
-    if (Number.isNaN(cents)) { toast('Enter a price like 24.99', 'error'); return; }
-    floorCur.typed = cents;
+    if (!floorEntryTarget(e.target) || !floorCommitEntry(floorCur, e.target.value)) return;
   }
   renderFloorPricer();
 }
@@ -12668,12 +14173,12 @@ function wireFloor() {
   pricer.addEventListener('click', onFloorPricerClick);
   pricer.addEventListener('change', onFloorPricerChange);
   pricer.addEventListener('toggle', onFloorSalesToggle, true);
-  pricer.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target.matches('[data-floor-field="typed"]')) {
-      e.preventDefault();
-      e.target.dispatchEvent(new Event('change', { bubbles: true }));
-      if (floorResult(floorCur).r) addFloorItem();
-    }
+  pricer.addEventListener('input', floorEntryInput);
+  pricer.addEventListener('keydown', floorEntryKey);
+  // Let the click finish before a blur/change replaces the button.
+  pricer.addEventListener('mousedown', e => {
+    if (e.button === 0 && floorEntryTarget(document.activeElement)
+      && e.target.closest('[data-floor-act], [data-floor-cond]')) e.preventDefault();
   });
 
   $('#floorBody').addEventListener('change', onFloorListChange);

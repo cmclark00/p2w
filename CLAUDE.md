@@ -489,6 +489,24 @@ the Konami leaderboard (`p2w-leaderboard`).
 
 ## Trade-in calculator (staff tool, `trade-in/`)
 
+**Floor Pricing evidence and label checks (December 22).** The price editor
+keeps a draft through redraws. Validate on Enter and Add before committing.
+Use the same selected Amazon offer for the grade, link, delivered amount and
+history. A hidden Best Offer for the same ID, date, title, grade and price
+also blocks the matching result in a supplemental or standard-edition search.
+Do not apply the marker to a different transaction. If an unchecked runner-up
+is all that supports an otherwise isolated high sale, flag it for review.
+
+For loose cartridge games in full research, up to four otherwise eligible
+direct sales with ambiguous packaging can reach original photo review if they
+can raise the price. Require a confirmed individual sale, matching item price,
+known shipping, matching release, positive loose photo evidence and no seller
+conflict. An ordinary identity match alone cannot confirm loose condition.
+The GBA series aliases preserve installment numbers and platform checks.
+Market Helper 1.1.23 separates seller location from shipping destinations.
+Rebuild the ZIP with `python scripts/build-gamestop-helper.py` after reader changes.
+These are Floor Pricing checks. Trade payout and hardware-guide matching stay separate.
+
 **Dead Games register:** both-role tab, platform-scoped buying/shelf checks,
 JSON snapshot and safe local import route are documented in
 [DEAD-GAMES.md](DEAD-GAMES.md). Settings v12 migrates only the entire untouched
@@ -1084,7 +1102,7 @@ The site's **only server-side code**. Everything else is static.
     promotion or managed-enrollment flow. Update needed expands the same guide.
     Connection checks run on entering Floor Pricing, window focus and
     individual eBay checks. Concurrent checks share an in-flight probe. Ready
-    requires 1.1.19+ and protocol 2/targeted/search/pagination/location/searchRetry/
+    requires 1.1.23+ and protocol 2/targeted/search/pagination/location/searchRetry/
     recentSearch capabilities. A missed handshake gets a delayed recheck and
     a dropped ranked search can retry once. Only a responding helper can be
     marked outdated. Keep manual search retry available after missed replies. Staff extract to a permanent folder, Load unpacked once, then replace
@@ -1207,10 +1225,13 @@ The site's **only server-side code**. Everything else is static.
     cards likewise cannot price Loose ("Printed inserts included — not loose");
     CIB keeps those pack-ins. `floorLooseConditionMismatch` additionally requires
     positive Loose evidence (disc/cart/UMD only, loose, or missing case/box).
-    "Game only", "black label", "no poster", "no manual" and generic tested titles do not establish Loose;
-    they remain under Condition / packaging for review, including PC Loose rows.
+    "Game only" counts on known cartridge systems after packaging checks.
+    On disc or unknown systems it stays under Condition / packaging for review.
+    "Black label", "no poster", "no manual" and generic tested titles alone
+    do not establish Loose, including on PC Loose rows.
     A shared PC category cannot promote an ambiguous direct eBay row. Original
-    eBay verification uses the same checks; ambiguous original titles stay unverified.
+    eBay verification uses the same checks, with the limited cartridge photo
+    review described above for otherwise ambiguous original titles.
     Toys-to-life opened packaging and hardware are exempt; Amazon's shared Used
     catalog still does not imply a Loose/CIB split. Premiums remain downstream.
     The Nov. 7 PaRappa audit confirmed a $150 "Game Only ... Black Label" photo

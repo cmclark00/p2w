@@ -230,6 +230,18 @@ function floor_ai_same_cover_title(string $cover, string $wanted, string $catalo
     return $name !== '' && ($listed === $name || (str_starts_with($listed, $name . ' ')
       && floor_ai_cover_platform(substr($listed, strlen($name) + 1)) === floor_ai_cover_platform($platform)));
   };
+  if (floor_ai_cover_platform($platform) === 'gameboy advance') {
+    if ($target === 'advance wars 2' && $read === 'advance wars 2 black hole rising'
+        && $corroborates($read)) return true;
+    foreach (['super mario world super mario advance 2'=>'super mario advance 2',
+              'yoshis island super mario advance 3'=>'super mario advance 3',
+              'super mario advance 4 super mario bros 3'=>'super mario advance 4'] as $port=>$series) {
+      $other = trim(str_replace($series, '', $port));
+      $reversed = str_starts_with($port, $series) ? "$other $series" : "$series $other";
+      if ($target === $port && $read === $reversed
+          && ($corroborates($series) || $corroborates($port) || $corroborates($read))) return true;
+    }
+  }
   if ($read === $target) {
     // The catalog can omit a printed ampersand. The cover itself must
     // supply it exactly where the guide spells out "and".
@@ -312,7 +324,7 @@ function floor_ai_cover_platform(string $text): string {
   if (in_array($name, ['nes','nintendo nes','nintendo entertainment system'], true)) return 'nes';
   if (in_array($name, ['snes','super nes','super nintendo','super nintendo entertainment system'], true)) return 'snes';
   if (in_array($name, ['n64','nintendo 64','nintendo64'], true)) return 'nintendo 64';
-  if (in_array($name, ['gba','game boy advance','gameboy advance'], true)) return 'gameboy advance';
+  if (in_array($name, ['gba','game boy advance','gameboy advance','nintendo game boy advance','nintendo gameboy advance','nintendo gba'], true)) return 'gameboy advance';
   if (in_array($name, ['gbc','game boy color','gameboy color'], true)) return 'gameboy color';
   if (in_array($name, ['game boy','gameboy'], true)) return 'gameboy';
   if (in_array($name, ['genesis','saturn','dreamcast'], true)) return 'sega ' . $name;
@@ -413,7 +425,8 @@ function floor_ai_amazon(array $raw, string $key): void {
     $format['required'][] = 'ps1Case';
     $request['instructions'] .= ' For PS1 identify the photographed retail packaging separately from the title. A visibly tall original PlayStation retail case with its full outline is long_box, including tall plastic jewel longboxes. The ordinary nearly square CD jewel case is jewel_case. A cropped artwork scan, loose disc, indeterminate perspective, unrelated image or conflicting pictured case formats is unclear. Use the physical case edges, not the image dimensions or the presence of PlayStation lettering. A matching game name or barcode cannot override a different case format.';
   }
-  floor_ai_cached(hash('sha256', 'amazon-identity-v9|' . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
+  $version = floor_ai_cover_platform($raw['platform']) === 'gameboy advance' ? 'amazon-identity-v10|' : 'amazon-identity-v9|';
+  floor_ai_cached(hash('sha256', $version . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
     $response = floor_ai_request($request, $key);
     if (($response['status'] ?? '') === 'completed') foreach ($response['output'] ?? [] as $message) {
       foreach ($message['content'] ?? [] as $part) {
@@ -525,6 +538,12 @@ function floor_ai_sale(array $raw, string $key): void {
   }
   $withDescription = ($raw['checkDescription'] ?? false) === true;
   $retryPhoto = ($raw['retryPhoto'] ?? false) === true;
+  if (($raw['inspectCartridge'] ?? false) === true && $withDescription
+      && $input['condition'] === 'loose' && $raw['state'] === 'sold') {
+    $request['text']['format']['schema']['properties']['looseCartridge'] = ['type'=>'boolean'];
+    $request['text']['format']['schema']['required'][] = 'looseCartridge';
+    $request['instructions'] .= ' Set looseCartridge true only when actual seller photos clearly show a single matching loose physical cartridge as the entire sale. A generic protective sleeve is fine. Require a legible matching regional label. Check seller description and all views. Return false for original box, manual, extra items, reproduction or replacement labels, ambiguous contents, stock images, packaging conflicts, or any uncertainty. Describe the evidence in observation.';
+  }
   floor_ai_cached(hash('sha256', 'original-sale-v6|' . (int)$retryPhoto . (int)$withDescription . json_encode($request)), function () use ($request, $key, $raw, $withDescription, $retryPhoto, $titlePhoto) {
     if (($retryPhoto || $titlePhoto) && !$raw['photos']) {
       $raw['photos'] = floor_ai_original_gallery($raw['item'], $titlePhoto);
@@ -578,6 +597,9 @@ function floor_ai_sale(array $raw, string $key): void {
         return ['exactTitle'=>$exact, 'sellerSupported'=>$exact && strlen($support) >= 8 && strlen($support) <= 300
             && str_contains($description, $support) && stripos($raw['title'], $support) === false
             && array_diff(explode(' ', floor_ai_cover_words($support)), explode(' ', floor_ai_cover_words($raw['title'])), ['']) !== [],
+          'looseCartridge'=>isset($request['text']['format']['schema']['properties']['looseCartridge'])
+            && ($row['looseCartridge'] ?? false) === true && !empty($raw['photos'])
+            && $row['photo'] === 'consistent' && trim($row['observation']) !== '' && $conflict === '',
           'descriptionRead'=>$description !== '', 'descriptionConflict'=>$conflict !== '' && strlen($conflict) <= 500 && str_contains($description, $conflict) ? $conflict : '',
           'saleConfirmed'=>$quote !== '' && ($row['statusQuote'] ?? '') === $quote && preg_match('/\bsold\b/i', $quote) === 1,
           'photosRead'=>!empty($raw['photos']), 'photo'=>$raw['photos'] && trim($row['observation']) !== '' ? $row['photo'] : 'unclear',

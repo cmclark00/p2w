@@ -1,6 +1,11 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/../trade-in/floor-ai.php';
+if (!floor_ai_same_cover_title('Advance Wars 2: Black Hole Rising', 'Advance Wars 2', 'Advance Wars 2: Black Hole Rising - Nintendo Game Boy Advance', 'Game Boy Advance')
+    || floor_ai_same_cover_title('Advance Wars 2: Black Hole Rising', 'Advance Wars 2', 'Advance Wars 2: Black Hole Rising - Nintendo DS', 'Game Boy Advance')
+    || !floor_ai_same_cover_title('Super Mario Advance 2: Super Mario World','Super Mario World: Super Mario Advance 2','Super Mario Advance 2 GBA','Game Boy Advance')
+    || floor_ai_same_cover_title('Super Mario Advance 3: Super Mario World','Super Mario World: Super Mario Advance 2','Super Mario Advance 2 GBA','Game Boy Advance'))
+  throw new RuntimeException('GBA cover, platform and installment agreement');
 
 $listings = floor_ai_input(['game'=>'Twisted Metal 4', 'platform'=>'Playstation', 'condition'=>'cib', 'listings'=>[
   ['source'=>'Sale', 'title'=>'Twisted Metal 4 with bonus figurine'],
@@ -84,6 +89,19 @@ try {
   try { review_fixture($input); } finally { fclose($busyStripe); }
   if (count($sent) !== 1 || floor_ai_usage()['calls'] !== 501) throw new RuntimeException('Request 501 blocked or cache hit counted');
   $savedAnswer = $answer;
+  $cart = array_replace($input, ['item'=>'111111111111','game'=>'Metroid Fusion','title'=>'Metroid Fusion GBA',
+    'condition'=>'loose','platform'=>'GameBoy Advance','state'=>'sold','inspectCartridge'=>true,'checkDescription'=>true]);
+  $fixtureDescription='This is a single cartridge.';
+  $answer['looseCartridge']=true;
+  $answer['observation']='One loose US cartridge with readable label.';
+  if (!review_fixture($cart)['looseCartridge']
+      || !in_array('looseCartridge', end($sent)['text']['format']['schema']['required'], true))
+    throw new RuntimeException('Missing original loose-cartridge check');
+  $answer['editionCheck']='unclear';
+  if (review_fixture(array_replace($cart,['price'=>6100]))['looseCartridge'])
+    throw new RuntimeException('Unclear edition accepted as loose stock');
+  unset($fixtureDescription);
+  $answer=$savedAnswer;
   $setInput = array_replace($input, ['game'=>'Example Game', 'title'=>'Example Game CIB PS1']);
   $answer['observation'] = 'Inner game case matches';
   $answer['editionCheck'] = 'different';

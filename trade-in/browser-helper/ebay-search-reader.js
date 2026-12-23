@@ -33,7 +33,7 @@ function parseEbaySearchCard(card) {
   // Keep the named origin even if a city includes a postal code. Do not
   // include the postal code or accept a shipping destination as the origin.
   const origin = String(card.location || '').match(/^Located in(?:\s*:\s*|\s+)(.{2,120})$/i)?.[1]?.trim() || '';
-  const trimmed = origin.replace(/(?:^|[,|•·\s]+)(?:ships?|shipping|deliver(?:y|s)?)\s+to\b.*$/i,'').trim()
+  const trimmed = ebayOriginLabel(origin).replace(/(?:^|[,|•·\s]+)(?:ships?|shipping|deliver(?:y|s)?)\s+to\b.*$/i,'').trim()
     .replace(/\b(United States(?: of America)?|USA|US)\s+\d{5}(?:-\d{4})?$/i, '$1')
     .replace(/\b(Canada)\s+[A-Z]\d[A-Z] ?\d[A-Z]\d$/i, '$1');
   const label = /\d/.test(trimmed) && trimmed.includes(',') ? trimmed.split(',').at(-1).trim() : trimmed;
@@ -166,4 +166,13 @@ if (typeof chrome !== 'undefined') {
     return true;
   });
   chrome.runtime.sendMessage({ type: 'P2W_EBAY_SEARCH_READY' }).catch(() => {});
+}
+
+// Keep the seller origin separate from delivery and destination labels.
+function ebayOriginLabel(text){
+  return String(text||'')
+    .replace(/(?:^|[,|•·\s]+)(?:(?:ships?|shipping|delivery|deliver(?:s)?)\s*:\s*|(?:ships?|shipping)\s+from\s+[^|•·]{1,60}?\s+to\b).*$/i,'')
+    .trim().replace(/[\s|,•·-]+$/,'')
+    .replace(/\b(Puerto Rico|US Virgin Islands)\s+\d{5}(?:-\d{4})?$/i,'$1')
+    .replace(/\b(Canada)\s*\(CA\)$/i,'$1');
 }

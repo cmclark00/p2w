@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Play2Win Market Helper",
-  "version": "1.1.22",
+  "version": "1.1.23",
   "action": {
     "default_title": "Play2Win eBay diagnostics",
     "default_popup": "diagnostics.html"

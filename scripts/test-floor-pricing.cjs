@@ -23,6 +23,43 @@ const run = (js) => vm.runInContext(js, context);
 const json = (js) => JSON.parse(JSON.stringify(run(js)));
 const invoke = (name, ...args) => run(`${name}(...${JSON.stringify(args)})`);
 let checks = 0;
+test('Floor title aliases keep release, generation, packaging and installment evidence', () => {
+  for (const [game,alias,rival] of [
+    ['Advance Wars 2','Advance Wars 2 Black Hole Rising','Advance Wars 2 Black Flag'],
+    ['Super Mario World: Super Mario Advance 2','Super Mario Advance 2','Super Mario Advance 3'],
+    ["Yoshi's Island: Super Mario Advance 3",'Super Mario Advance 3','Super Mario Advance 2'],
+    ['Super Mario Advance 4: Super Mario Bros. 3','Super Mario Advance 4','Super Mario Advance 3'],
+    ['Final Fantasy V Advance','Final Fantasy V FF5','Final Fantasy V FFVI'],
+    ['Final Fantasy IV Advance','FFIV','FFVI'],
+    ['Final Fantasy VI Advance','Final Fantasy 6 Advance FFVI','Final Fantasy V']
+  ]) {
+    const p={'product-name':game,'console-name':'GameBoy Advance'};
+    const mismatch=title=>invoke('floorSaleListingMismatch',{title,directEbay:true},p);
+    assert.ok(!mismatch(alias+' GBA Cartridge Only'),alias);
+    assert.ok(!invoke('floorAmazonCandidateMismatch',{title:alias+' GBA',platforms:['Game Boy Advance']},p,'loose',true,true),alias);
+    assert.ok(mismatch(rival+' GBA Cartridge Only'),rival);
+    assert.ok(mismatch(alias+' Nintendo DS Cartridge Only'));
+    assert.ok(mismatch(alias+' GBA No Game'));
+    if (alias.startsWith('Super Mario Advance')) assert.equal(invoke('floorEbaySearchQuery',p),alias+' GBA');
+    if (game==='Advance Wars 2') assert.equal(invoke('floorShortQuery',p,[1,2]),'');
+  }
+  const system={'console-name':'Sega 32X','product-name':'Virtua Racing Deluxe'};
+  assert.ok(!invoke('floorListingMismatch','Virtua Racing Deluxe Sega Genesis 32X CIB',system));
+  assert.ok(invoke('floorListingMismatch','Virtua Racing Deluxe Sega Genesis 32X x2',system));
+});
+test('Floor editor rejects invalid drafts, and matching offers survive a second search', () => {
+  for (const amount of ['19..99','', '0', '1.001', '-3', '1e2']) assert.equal(invoke('floorEntryCents',amount),null);
+  assert.equal(invoke('floorEntryCents','$1,200.99'),120099);
+  const a={id:'333333333333',date:'2026-12-07',price:3600,state:'sold',title:'Game',conditionText:'Used'};
+  const page=row=>({result:{state:'ready',sales:[row]}});
+  const hidden=page({...a,state:'offer'});
+  const read=row=>invoke('floorComparisonEvidence',page(row),hidden).result.sales[0].state;
+  assert.equal(read(a),'offer');
+  assert.equal(read({...a,date:'2026-12-08'}),'sold');
+  assert.equal(a.state,'sold');
+  const premium={floorPremiums:[{phrase:'pokemon red',system:'GameBoy',pct:25}]};
+  assert.equal(invoke('floorPricingRule','Pokemon Red','Game Boy',premium)?.pct,25);
+});
 {
   const cur = { product: {id:'123','product-name':'Example RPG','console-name':'Playstation','cib-price':2100},
     quickPricingEnabled:true, condition:'cib', salesLoading:true, sales:{cib:[]} };
@@ -4233,11 +4270,11 @@ test('audit mismatches cannot drive eBay or Amazon baselines', () => {
 test('helper status reports installed versions and capability readiness without claiming absent means uninstalled', () => {
   assert.equal(invoke('floorHelperStatusInfo', null).text, 'Not connected');
   const capability = { available: true, protocol: 2, targeted: 1, search: 1, pagination: 1, location: 1, searchRetry: 1, recentSearch: 1 };
-  for (const version of ['1.1.22', '1.2.0', '2.0.0']) {
+  for (const version of ['1.1.23', '1.2.0', '2.0.0']) {
     const status = invoke('floorHelperStatusInfo', { ...capability, version });
     assert.equal(status.state, 'connected'); assert.equal(status.text, `Connected · v${version}`);
   }
-  for (const version of ['1.1.3', '1.1.4', '1.1.5', '1.1.6', '1.1.8', '1.1.9', '1.1.10', '1.1.11', '1.1.12', '1.1.13', '1.1.14', '1.1.15', '1.1.16', '1.1.17', '1.1.18', '1.1.19', '1.1.20', '1.1.21', '1.0.99', undefined, '<script>']) {
+  for (const version of ['1.1.3', '1.1.4', '1.1.5', '1.1.6', '1.1.8', '1.1.9', '1.1.10', '1.1.11', '1.1.12', '1.1.13', '1.1.14', '1.1.15', '1.1.16', '1.1.17', '1.1.18', '1.1.19', '1.1.20', '1.1.21', '1.1.22', '1.0.99', undefined, '<script>']) {
     const status = invoke('floorHelperStatusInfo', { ...capability, version });
     assert.equal(status.state, 'update'); assert.ok(status.text.includes('Update needed'));
     assert.ok(!status.text.includes('<script>'));
