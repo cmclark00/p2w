@@ -5558,6 +5558,16 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
         }
         if (firstFailure) throw firstFailure;
         await finishOffers();
+        // Try the catalog spelling without a repeated system name only
+        // after a complete search failed to find a usable regular offer.
+        if (reviewAmazon) {
+          const short = floorMarioAdvanceName(product) || floorAmazonPortName(product)?.base;
+          const query = short && short + ' ' + floorMarketSearchPlatform(product);
+          if (query && !queries.includes(query) && !priced().length) {
+            await catalog({ q:query });
+            await finishOffers();
+          }
+        }
         if (reviewAmazon && floorPs1Game(product) && condition !== 'loose' && !priced().length) {
           const packaging = FLOOR_LONG_BOX.test(product['product-name']) ? 'long box' : 'jewel case';
           await catalog({ q:`${floorVariantName(product)} PS1 ${packaging}` });
@@ -10291,7 +10301,7 @@ function floorShortenedSeries(title, name, distinctive) {
 // Expand only words actually in the catalog name. An abbreviation needs
 // another distinctive title word, or a known series + installment + system.
 // Standalone initials can reach title/photo review but never prove identity.
-function floorGameAbbreviation(title, product) {
+function floorGameAbbreviation(title, product, catalogPlatform = false) {
   if (typeof title !== 'string' || !product || floorIsHardware(product) || floorToyFamily(product)) return null;
   const name = floorVariantName(product);
   if (!name || /[+&/|]/.test(name)) return null;
@@ -10334,7 +10344,7 @@ function floorGameAbbreviation(title, product) {
     const systems = (' '+norm(expanded)+' ').replace(' '+catalog+' ',' ');
     if (FLOOR_PLATFORMS.filter(re => re.test(systems)).length > 1)
       return { expanded, conflict:'Multiple platforms on abbreviated listing' };
-    if (initials && !anchor && !floorAmazonPlatformConfirmed({title},product)) return null;
+    if (initials && !anchor && !catalogPlatform && !floorAmazonPlatformConfirmed({title},product)) return null;
     return { expanded, review: !anchor && !numbered };
   };
   for (const token of title.matchAll(/\b([a-z]{2,8}|(?:[a-z]\.){1,7}[a-z])(\d{1,2})?\b/gi)) {
@@ -10373,13 +10383,13 @@ function floorMarioAdvanceName(product) {
 
 // Expand only confirmed numbered releases. Leave all remaining words
 // (including rival numbers, edition labels and other systems) for screening.
-function floorAdvanceListing(title, product) {
+function floorAdvanceListing(title, product, catalogPlatform = false) {
   if (floorGbGame(product) !== 'gameboy advance') return title;
   const name = floorVariantName(product);
   if (/^advance wars 2$/i.test(name))
     return title.replace(/\b(advance wars 2)\s*[:–—-]?\s*black hole rising\b/i, '$1');
   const signal = floorGbCheck(title, 'gameboy advance', product);
-  if (!signal.confirmed || signal.conflict) return title;
+  if ((!signal.confirmed && !catalogPlatform) || signal.conflict) return title;
   const mario = floorMarioAdvanceName(product);
   if (mario) {
     const other = name.split(': ').find(part => part !== mario);
@@ -12008,6 +12018,51 @@ function floorAmazonTitleCondition(title, product) {
   if (floorExplicitLooseMedia(media, product) || NOT_COMPLETE_RE.test(contents)) return 'loose';
   return /\b(?:pre ?(?:played|owned)|used)\b/.test(norm(title)) ? 'used' : '';
 }
+// Only a trailing platform name can be omitted, never a number or a
+// leading/internal word such as Advance in Advance Wars or Mario Advance 2.
+function floorAmazonPortName(product) {
+  const name = floorVariantName(product);
+  const port = /^(.+) (Advance|DS|3DS|Wii|PSP|Vita)$/i.exec(name);
+  if (!port || floorTitleWords(port[1]).length < 2) return null;
+  const system = floorGamePlatform(product);
+  if (norm(port[2]) === 'advance' ? floorGbGame(product) !== 'gameboy advance'
+    : !system.split(' ').includes(norm(port[2]))) return null;
+  return { base:port[1], name };
+}
+
+// Amazon often separates the console banner from the title. Use it only to
+// propose a reading of a short name, never as a missing installment or edition.
+function floorAmazonShortTitle(title, product, platforms, coverPlatform) {
+  if (!title || !platforms?.length || floorIsHardware(product) || floorToyFamily(product)
+    || floorOtherCatalogTitle(title, product)) return null;
+  const system = floorGamePlatform(product);
+  const wanted = FLOOR_PLATFORMS.filter(re => re.test(system));
+  if (wanted.length !== 1) return null;
+  const different = label => FLOOR_PLATFORMS.some(re => re !== wanted[0] && re.test(label));
+  if (different(norm(title)) || ![...platforms, ...(coverPlatform ? [coverPlatform] : [])].every(value => {
+    const label = floorAmazonPlatformLabel(value);
+    return wanted[0].test(label) && !different(label);
+  })) return null;
+
+  const mario = floorMarioAdvanceName(product);
+  const series = mario && new RegExp('\\bSMA\\s?' + mario.slice(-1) + '\\b', 'i');
+  const numbered = floorAdvanceListing(series ? title.replace(series, mario) : title, product, true);
+  if (numbered !== title) return numbered;
+  const short = floorGameAbbreviation(title, product, true);
+  if (short && !short.conflict && short.expanded !== title) return short.expanded;
+
+  // Ports such as Final Fantasy Tactics Advance and Super Mario 64 DS.
+  // Require the entire base title. Do not drop a leading or internal word.
+  const port = floorAmazonPortName(product);
+  if (port) {
+    // Condition labels are checked separately. Preserve them when retesting
+    // the expanded name so a game-only or Renewed copy cannot change grades.
+    const tag = title.match(/\s*\((?:renewed|refurbished|(?:pre[ -]?(?:played|owned)|used)(?:\s*-\s*game only)?|game only)\)\s*$/i)?.[0] || '';
+    if (norm(title.slice(0, title.length - tag.length)) === norm(port.base)) return port.name + tag;
+  }
+  return null;
+}
+
 function floorAmazonMismatch(cur, catalogPreview = false) {
   if (floorGamePlatform(cur.product) === 'sega 32x' && cur.amazon?.title)
     cur = {...cur, amazon:{...cur.amazon, title:cur.amazon.title.replace(/\b(?:sega\s+)?genesis\s+32x\b/i,'Sega 32X')}};
@@ -12124,7 +12179,12 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
     if (!catalogPreview && cur.condition !== 'loose' && cur.product.hasLongBoxEdition && !wantsLong
       && !namedJewel && pictured !== 'jewel_case') return 'Amazon PS1 case format unconfirmed for this edition';
   }
-  const mismatch = floorListingMismatch(matchingTitle, cur.product, `${regionEvidence} ${floorAmazonRegionTitle(cur.amazon)}`);
+  const context = `${regionEvidence} ${floorAmazonRegionTitle(cur.amazon)}`;
+  let mismatch = floorListingMismatch(matchingTitle, cur.product, context);
+  if (mismatch === 'Listing does not confirm the selected game or product') {
+    const expanded = floorAmazonShortTitle(matchingTitle, cur.product, cur.amazon.platforms, identity?.coverPlatform);
+    if (expanded) mismatch = floorListingMismatch(expanded, cur.product, context) || FLOOR_ABBREVIATION_REVIEW;
+  }
   // Let a reviewable abbreviation reach the independent cover check. The
   // server only returns an image match after checking game, system and release.
   // Never promote an ASIN, barcode, text-only decision or unreviewed cache hit.

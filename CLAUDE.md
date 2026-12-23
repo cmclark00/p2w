@@ -831,6 +831,14 @@ The site's **only server-side code**. Everything else is static.
     listing for review. Amazon needs an independent matching cover and platform
     before an abbreviated title requiring review can supply pricing, publisher
     or MSRP evidence. An ASIN or barcode alone cannot establish that match.
+    When Amazon lists the console separately, a single consistent catalog
+    platform can qualify an existing game abbreviation or numbered GBA alias
+    for that same cover review. A port can also omit its trailing platform
+    word when the entire multiword base matches. Keep the original title and
+    recheck the offer, including region, edition and condition. After a complete
+    search with no usable regular price, try one additional title query for
+    these ports or numbered Super Mario Advance releases before Renewed.
+    Never remove a leading or internal word such as Advance in Advance Wars.
     See `test-amazon-matching.cjs` and `test-floor-pricing.cjs`.
     Named content packs (e.g. Fighting Chance Pack) are different editions even
     after platform/year or "with" wording. They cannot price the standard copy

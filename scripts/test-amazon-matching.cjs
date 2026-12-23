@@ -23,6 +23,82 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Amazon platform fields qualify shortened game titles only with an independent matching cover', async () => {
+    const gba = 'GameBoy Advance';
+    const lookup = async (game, title, system = gba, options = {}) => {
+      const p = { ...product, 'product-name':game, 'console-name':system };
+      const platforms = options.platforms || [system === gba ? 'Game Boy Advance' : system];
+      const item = { ...candidate('B000LY4IDK', title, platforms), barcodes:[p.upc] };
+      const queries = [];
+      let reviews = 0;
+      const e = engine(async (route, params) => {
+        if (route === 'amazon/catalog') {
+          if (params.q) queries.push(params.q);
+          return { candidates:options.only && params.q !== options.only ? [] : [item] };
+        }
+        if (route === 'floor/ai-amazon') {
+          reviews++;
+          assert.equal(params.game,game);
+          return { decision:'match', source:'image', coverPlatform:system, ...options.review };
+        }
+        return offer(item, 2599);
+      });
+      e.run('floorAiSet=' + !options.disabled);
+      const result = await e.fetch(p,options.condition || 'loose');
+      return {result,reviews,queries};
+    };
+    for (const [game,title,system] of [
+      ['Final Fantasy IV Advance','Final Fantasy IV'],
+      ['Final Fantasy V Advance','Final Fantasy 5'],
+      ['Final Fantasy VI Advance','Final Fantasy VI'],
+      ['Final Fantasy VI Advance','FFVI'],
+      ['Final Fantasy VI Advance','Final Fantasy VI (Pre-Played - Game Only)'],
+      ['Final Fantasy Tactics Advance','Final Fantasy Tactics'],
+      ['Final Fantasy Tactics Advance','Final Fantasy Tactics (Pre-Played - Game Only)'],
+      ['Super Mario World: Super Mario Advance 2','Super Mario Advance 2'],
+      ['Super Mario World: Super Mario Advance 2','SMA2'],
+      ["Yoshi's Island: Super Mario Advance 3",'Super Mario Advance 3'],
+      ['Super Mario Advance 4: Super Mario Bros. 3','Super Mario Advance 4'],
+      ['Super Mario 64 DS','Super Mario 64','Nintendo DS'],
+      ['New Super Mario Bros. Wii','New Super Mario Bros.','Wii'],
+      ['Grand Theft Auto V','GTA V','Playstation 4'],
+      ['The Legend of Zelda: Breath of the Wild','BOTW','Nintendo Switch']
+    ]) {
+      const {result,reviews,queries} = await lookup(game,title,system);
+      assert.equal(reviews,1,title);
+      assert.equal(result.title,title);
+      assert.equal(result.offers[0].price,2599);
+      assert.equal(queries.length,1,'redundant query for '+title);
+      assert.equal((await lookup(game,title,system,{review:{source:'title'}})).result.found,false,title);
+    }
+    const game = 'Final Fantasy VI Advance', title = 'Final Fantasy VI';
+    for (const options of [
+      {disabled:true}, {review:{decision:'unclear'}}, {review:{decision:'mismatch'}},
+      {review:{coverPlatform:''}}, {review:{coverPlatform:'Nintendo DS'}},
+      {review:{coverPlatform:'Game Boy Advance / PlayStation'}},
+      {platforms:[]}, {platforms:['Nintendo DS']}, {platforms:['GBA','PlayStation']},
+      {platforms:['GBA / Nintendo DS']}
+    ]) assert.equal((await lookup(game,title,gba,options)).result.found,false,JSON.stringify(options));
+    for (const bad of ['Final Fantasy IV','FFV','Final Fantasy','Final Fantasy VI PAL',
+      'Final Fantasy VI Nintendo DS','Final Fantasy VI + Final Fantasy IV',
+      'Final Fantasy VI Deluxe Edition','Final Fantasy VI Complete Collection',
+      "Final Fantasy VI Player's Guide",'Final Fantasy VI Digital Code','Final Fantasy VI Box Only']) {
+      const {result,reviews} = await lookup(game,bad);
+      assert.equal(result.found,false,bad);
+      assert.equal(reviews,0,bad);
+    }
+    for (const [name,bad] of [['Advance Wars 2','Wars 2'],['Super Mario World: Super Mario Advance 2','Super Mario Advance 3'],
+      ['Super Mario World: Super Mario Advance 2','SMA3'],
+      ['Super Mario World: Super Mario Advance 2',"Super Mario Advance 2 Yoshi's Island"]])
+      assert.equal((await lookup(name,bad)).result.found,false,bad);
+    assert.equal((await lookup(game,title+' (Pre-Played - Game Only)',gba,{condition:'cib'})).result.found,false);
+    for (const [name,short] of [[game,title],['Super Mario World: Super Mario Advance 2','Super Mario Advance 2']]) {
+      const only = short+' '+gba;
+      const {result,queries} = await lookup(name,short,gba,{only});
+      assert.deepEqual(queries,[name+' '+gba,only]);
+      assert.equal(result.offers[0].price,2599);
+    }
+  });
   await test('PSP UMD Dual Packs retain both games through Amazon catalog and offer checks', async () => {
     const p = {id:'53929', 'product-name':"Syphon Filter: Logan's Shadow & Killzone: Liberation [Dual Pack]",
       'console-name':'PSP', upc:'711719876328', asin:'B000059TMB'};
