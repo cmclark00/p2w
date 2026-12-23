@@ -23,6 +23,40 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('River City Ransom GBA searches both names and checks the EX cover for the short catalog title', async () => {
+    const p = {...product,id:'2490','product-name':'River City Ransom','console-name':'GameBoy Advance'};
+    const lookup = async (title, review = {}, platforms = ['Game Boy Advance']) => {
+      const item = candidate('B00009YXDR',title,platforms);
+      const queries = [], targets = [];
+      const e = engine(async (route,params) => {
+        if (route === 'amazon/catalog') {
+          if (params.q) queries.push(params.q);
+          return {candidates:params.q === 'River City Ransom EX GameBoy Advance' ? [item] : []};
+        }
+        if (route === 'floor/ai-amazon') {
+          targets.push(params.game);
+          return {decision:'match',source:'image',coverPlatform:'Game Boy Advance',...review};
+        }
+        return offer(item,3299);
+      });
+      e.run('floorAiSet=true');
+      const result = await e.fetch(p);
+      return {result,queries,targets};
+    };
+    const short = 'River City Ransom - Game Boy Advance';
+    for (const title of [short,'River City Ransom EX','River City Ransom EX - Game Boy Advance']) {
+      const {result,queries,targets} = await lookup(title);
+      assert.deepEqual(queries,['River City Ransom GameBoy Advance','River City Ransom EX GameBoy Advance']);
+      assert.deepEqual(targets,['River City Ransom EX']);
+      assert.equal(result.title,title);
+      assert.equal(result.offers[0].price,3299);
+    }
+    for (const review of [{decision:'unclear'},{source:'title'},{coverPlatform:'NES'},{decision:'mismatch'}])
+      assert.equal((await lookup(short,review)).result.found,false);
+    assert.equal((await lookup('River City Ransom EX',{},['NES'])).result.found,false);
+    for (const title of ['River City Ransom EX 2','River City Ransom EX PAL','River City Ransom EX - Box Only'])
+      assert.equal((await lookup(title)).result.found,false,title);
+  });
   await test('Amazon platform fields qualify shortened game titles only with an independent matching cover', async () => {
     const gba = 'GameBoy Advance';
     const lookup = async (game, title, system = gba, options = {}) => {

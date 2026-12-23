@@ -4600,12 +4600,35 @@ function closeFloorResults() {
   renderFloorResults();
 }
 
+// PriceCharting #2490 omits the printed suffix. Scope each reviewed name
+// to its US game and platform. EX is significant on unrelated releases.
+const FLOOR_GBA_RELEASES = [
+  { guide:'River City Ransom', retail:'River City Ransom EX',
+    stock:'https://www.gamestop.com/video-games/retro-gaming/products/river-city-ransom-ex---game-boy-advance/123264.html' }
+];
+function floorGbaRelease(product) {
+  if (!/^(?:game ?boy advance|gba)$/i.test(product?.['console-name'])) return null;
+  return FLOOR_GBA_RELEASES.find(r => r.guide.toLowerCase() === product['product-name']?.toLowerCase()) || null;
+}
+function floorReviewGame(product) {
+  return floorGbaRelease(product)?.retail || product['product-name'];
+}
+function floorPrintedProduct(title, product) {
+  const release = floorGbaRelease(product);
+  return release && hasPhrase(norm(title), release.retail) ? { ...product, 'product-name':release.retail } : product;
+}
+function floorGuideQuery(q) {
+  const title = norm(q).replace(/^(?:nintendo )?(?:gba|game ?boy advance) /,'')
+    .replace(/ (?:nintendo )?(?:gba|game ?boy advance)$/,'');
+  const release = FLOOR_GBA_RELEASES.find(r => norm(r.retail) === title);
+  return release ? release.guide + ' GBA' : q;
+}
 async function runFloorSearch(q) {
   const seq = ++floorSearch.seq;
   Object.assign(floorSearch, { q, results: null, loading: true, error: null, variantProduct: null, note: '' });
   renderFloorResults();
   try {
-    const results = await PC.search(q);
+    const results = await PC.search(floorGuideQuery(q));
     if (seq !== floorSearch.seq) return;
     floorSearch.results = results;
   } catch (err) {
@@ -5364,7 +5387,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
           // Retain an explicit identity conflict with that same progress.
           // A missing or inconclusive review must still be able to recover.
           identityReviews.set(offer.asin, progress.rejections.get(offer.asin) || request('floor/ai-amazon', {
-            game: product['product-name'], platform: product['console-name'], asin: offer.asin,
+            game: floorReviewGame(product), platform: product['console-name'], asin: offer.asin,
           }, catalogCovers.get(offer.asin)).catch(err => ({ decision: 'unavailable', apiLimit:floorAiBudgetError(err) })));
         }
         const response = await identityReviews.get(offer.asin);
@@ -5510,7 +5533,7 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
       };
       try {
         const searchPlatforms = [...new Set([product['console-name'], floorMarketSearchPlatform(product)])];
-        const queries = [...new Set([product['product-name'], floorToyFamily(product) ? product['product-name'] : floorVariantName(product)]
+        const queries = [...new Set([product['product-name'], floorReviewGame(product), floorToyFamily(product) ? product['product-name'] : floorVariantName(product)]
           .flatMap(name => searchPlatforms.map(platform => `${name.replace(/[\[\]]/g, ' ')} ${platform}`.replace(/\s+/g, ' ').trim())))];
         if (floorNetworkAdapterProduct(product)) queries.push(floorEbaySearchQuery(product));
         // Fetch independent first pages two at a time, but apply matching in
@@ -7292,7 +7315,7 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
   for (let attempt = 0; attempt <= Number(requirePhoto); attempt++) {
     if (abandoned()) return { state:'unknown' };
     try {
-      const body = { game: target.product['product-name'], platform: floorReviewPlatform(target.product), condition,
+      const body = { game: floorReviewGame(target.product), platform: floorReviewPlatform(target.product), condition,
         item: result.id, title: result.title, price: result.price, state: result.state, statusText: result.statusText || '', photos, checkDescription, retryPhoto: attempt === 1 };
       cur.marketWindow?.activity?.();
       const timeout = AbortSignal.timeout(25000);
@@ -8075,6 +8098,8 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
 // title as usual. A link alone never supplies a price or minimum.
 function floorStockLink(product, url) {
   if (url) return url;
+  const release = floorGbaRelease(product);
+  if (release) return release.stock;
   if (norm(product['console-name']) === 'gameboy advance'
       && /^yoshi['’]s island: super mario advance 3$/i.test(product['product-name']))
     return 'https://www.gamestop.com/video-games/retro-gaming/products/yoshis-island-super-mario-advance-3---game-boy-advance/122885.html';
@@ -10076,6 +10101,11 @@ function floorSaleListingMismatch(sale, product, title = sale.title, reviewedIde
   // evidence must name the selected Xbox generation, even on its own PC page.
   // Keep the verified Amazon catalog exception separate from seller titles.
   const system = floorGamePlatform(product), text = norm(title);
+  // The guide name is shared with the NES game. The direct search query
+  // alone cannot establish the platform of the card or original listing.
+  if (sale.directEbay && floorGbaRelease(product) && hasPhrase(text, product['product-name'])
+      && !floorAmazonPlatformConfirmed({title}, product))
+    return 'Platform unconfirmed: sale title must identify Game Boy Advance';
   if (system === 'xbox one' && !/\b(?:xbox ?one|xbone|xb1)\b|\bxbox ?360 (?:and )?one\b/.test(text)) {
     return 'Platform unconfirmed: sale title must identify Xbox One';
   }
@@ -10442,6 +10472,8 @@ function floorReleaseWording(title,p) {
 }
 
 function floorListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
+  const printed = floorPrintedProduct(title, product);
+  if (printed !== product && floorAmazonPlatformConfirmed({title}, product)) product = printed;
   const wording = floorReleaseWording(title, product);
   if (wording.issue) return wording.issue;
   title = wording.title;
@@ -12180,7 +12212,11 @@ function floorAmazonMismatch(cur, catalogPreview = false) {
       && !namedJewel && pictured !== 'jewel_case') return 'Amazon PS1 case format unconfirmed for this edition';
   }
   const context = `${regionEvidence} ${floorAmazonRegionTitle(cur.amazon)}`;
-  let mismatch = floorListingMismatch(matchingTitle, cur.product, context);
+  const target = floorPrintedProduct(matchingTitle, cur.product);
+  let mismatch = floorListingMismatch(matchingTitle, target, context);
+  // The guide name alone is shared with an older console. Only an
+  // independent image match against the printed release can price it.
+  if (!mismatch && target === cur.product && floorGbaRelease(cur.product)) mismatch = FLOOR_ABBREVIATION_REVIEW;
   if (mismatch === 'Listing does not confirm the selected game or product') {
     const expanded = floorAmazonShortTitle(matchingTitle, cur.product, cur.amazon.platforms, identity?.coverPlatform);
     if (expanded) mismatch = floorListingMismatch(expanded, cur.product, context) || FLOOR_ABBREVIATION_REVIEW;
@@ -12748,7 +12784,7 @@ function runFloorTitleChecks(cur) {
 // still enforces platform, region, condition, bundle and sale restrictions.
 async function floorCheckTitlePhoto(cur, state, sale, active) {
   const item = floorSaleKey(sale);
-  const body = { game:cur.product['product-name'], platform:floorReviewPlatform(cur.product), condition:cur.condition,
+  const body = { game:floorReviewGame(cur.product), platform:floorReviewPlatform(cur.product), condition:cur.condition,
     item, title:sale.title, price:sale.itemPrice ?? sale.price, state:'unknown', statusText:'', photos:[],
     titlePhoto:true, checkDescription:true };
   const helper = globalThis.window?.P2WEbayHelper;
@@ -12880,7 +12916,7 @@ function runFloorAi(cur, owner = cur) {
   if (!fresh.length && !photoLeader) return;
   const listings = fresh.map(({ source, title, reconsider, numbered }) => ({ source, title: title.slice(0, 240),
     ...(reconsider ? { reconsider: numbered ? 'Confirm this number is a known alias for this exact release on this platform. If certain, quote the full numbered title.' : reconsider } : {}) }));
-  const evidence = { game: cur.product['product-name'], platform: floorReviewPlatform(cur.product), condition: cur.condition, listings };
+  const evidence = { game: floorReviewGame(cur.product), platform: floorReviewPlatform(cur.product), condition: cur.condition, listings };
   state.calls++;
   state.pending = true;
   if (!quick) owner.marketWindow?.activity?.();

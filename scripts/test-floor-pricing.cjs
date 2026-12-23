@@ -23,6 +23,43 @@ const run = (js) => vm.runInContext(js, context);
 const json = (js) => JSON.parse(JSON.stringify(run(js)));
 const invoke = (name, ...args) => run(`${name}(...${JSON.stringify(args)})`);
 let checks = 0;
+test('GBA printed titles keep the floor guide, release and stock link separate', () => {
+  const p = {id:'2490','product-name':'River City Ransom','console-name':'GameBoy Advance'};
+  const nes = {...p,'console-name':'NES'};
+  const check = (title,product=p) => invoke('floorSaleListingMismatch',{title,directEbay:true},product);
+  for (const q of ['River City Ransom EX','River City Ransom EX GBA','Game Boy Advance River City Ransom Ex'])
+    assert.equal(invoke('floorGuideQuery',q),'River City Ransom GBA');
+  for (const q of ['River City Ransom NES','River City Ransom EX Nintendo DS','Street Fighter EX GBA'])
+    assert.equal(invoke('floorGuideQuery',q),q);
+  assert.equal(invoke('floorEbaySearchQuery',p),'River City Ransom GBA');
+  assert.equal(invoke('floorReviewGame',p),'River City Ransom EX');
+  assert.equal(invoke('floorReviewGame',nes),'River City Ransom');
+  assert.match(invoke('floorStockLink',p,null),/123264\.html$/);
+  assert.equal(invoke('floorStockLink',p,'existing'),'existing');
+  assert.equal(invoke('floorStockLink',nes,null),null);
+  assert.equal(invoke('floorStockLink',{...p,'console-name':'JP GameBoy Advance'},null),null);
+  assert.equal(invoke('floorStockLink',{...p,'product-name':"Yoshi's Island: Super Mario Advance 3"},null).endsWith('/122885.html'),true);
+  assert.equal(invoke('floorListingMismatch','River City Ransom EX - Game Boy Advance',p),null);
+  for (const title of ['River City Ransom EX (Nintendo Game Boy Advance, GBA 2004) Cartridge Only',
+    'Atlus River City Ransom EX Nintendo Game Boy Advance T NTSC-U/C Cartridge Only',
+    'USED AUTHENTIC USA GAME CART ONLY -) RIVER CITY RANSOM EX (- GBA',
+    'River City Ransom EX CART ONLY (Nintendo Game Boy Advance) TESTED, Free Ship',
+    'River City Ransom GBA Cartridge Only']) {
+    assert.equal(check(title),null,title);
+    assert.equal(invoke('floorLooseConditionMismatch',title,'loose',p),null,title);
+  }
+  for (const title of ['River City Ransom EX Cartridge Only','River City Ransom NES Cartridge Only',
+    'River City Ransom EX GBA NES','River City Ransom EX GBA + Double Dragon Advance',
+    'River City Ransom EX 2 GBA','River City Ransom EX Deluxe Edition GBA',
+    'River City Ransom Underground GBA','River City Ransom EX GBA JP Import',
+    'River City Ransom EX GBA Box Only','River City Ransom EX GBA NO GAME'])
+    assert.ok(check(title),title);
+  assert.ok(check('River City Ransom EX GBA',nes));
+  assert.ok(check('Metroid Fusion EX GBA',{...p,'product-name':'Metroid Fusion'}));
+  for (const title of ['River City Ransom EX Nintendo Game Boy Advance (GBA) Cartridge & Manual!',
+    'River City Ransom EX (Nintendo Game Boy Advance, 2004) - FAST SHIP!'])
+    assert.ok(invoke('floorLooseConditionMismatch',title,'loose',p),title);
+});
 test('Floor title aliases keep release, generation, packaging and installment evidence', () => {
   for (const [game,alias,rival] of [
     ['Advance Wars 2','Advance Wars 2 Black Hole Rising','Advance Wars 2 Black Flag'],

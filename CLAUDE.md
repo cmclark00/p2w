@@ -839,6 +839,12 @@ The site's **only server-side code**. Everything else is static.
     search with no usable regular price, try one additional title query for
     these ports or numbered Super Mario Advance releases before Renewed.
     Never remove a leading or internal word such as Advance in Advance Wars.
+    Floor Pricing maps the US GBA guide title River City Ransom (#2490)
+    to the printed River City Ransom EX for listing and cover checks and
+    GameStop product 123264 when the stock link is missing. Amazon searches
+    both names. The short name needs independent cover confirmation. Keep
+    NES separate and preserve EX on other games. This mapping supplies no
+    price or stock evidence.
     See `test-amazon-matching.cjs` and `test-floor-pricing.cjs`.
     Named content packs (e.g. Fighting Chance Pack) are different editions even
     after platform/year or "with" wording. They cannot price the standard copy
