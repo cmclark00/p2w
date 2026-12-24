@@ -2318,6 +2318,37 @@ const cur = (product = item, extra = {}) => {
   return result;
 };
 
+test('Shelf premiums preserve half cents before rounding to a shelf tier', () => {
+  const game = {...item,'product-name':'Pokemon SoulSilver','console-name':'Nintendo DS','cib-price':41150};
+  const result = invoke('floorResult',cur(game,{sales:{cib:[{title:'Pokemon SoulSilver Nintendo DS complete',price:41150}]}}));
+  assert.equal(result.r.premiumBasis,46500);
+  assert.equal(result.r.price,47000);
+  assert.equal(invoke('floorPrice',41149,{premium:{pct:13}}).price,46000);
+  assert.equal(invoke('floorPrice',24130,{premium:{pct:15}}).price,28000);
+  assert.equal(invoke('floorPremiumBasis',1004,{pct:-12.5}),879);
+  assert.equal(invoke('floorToyPrice',8850,{family:'amiibo',premium:{pct:13}}).premiumBasis,10001);
+});
+test('Small CIB samples explain a high sale without changing eligibility or accepting an unclear offer', () => {
+  for (const name of ['Ratchet & Clank Going Commando','Jak and Daxter The Precursor Legacy']) {
+    const game = {...item,'product-name':name,'console-name':'Playstation 2','cib-price':1597,'gamestop-price':999};
+    const sample = prices => cur(game,{sales:{cib:prices.map(price=>({price,title:name+' PS2 CIB'}))},
+      amazon:{found:false,rejected:[{title:name,aiDecision:'unclear',reason:'Cover <unclear>'}]}});
+    const scan = sample([4850,1597,1499]);
+    scan.sales.cib.push({price:4800,title:name+' PS2 Greatest Hits CIB'});
+    const result = invoke('floorResult',scan);
+    assert.equal(result.r.price,5000);
+    assert.ok(result.b.ebayReview);
+    assert.match(result.b.highSaleWarning,/48\.50.*3 eligible sales.*15\.97/);
+    assert.equal(invoke('floorResult',sample([4850,1597,1499,1400])).r.price,1500);
+    assert.ok(!invoke('floorResult',sample([4850,4700])).b.highSaleWarning);
+    assert.ok(!invoke('floorResult',{...scan,typed:5000}).b.highSaleWarning);
+    const previous = run('amazonSet');
+    try {
+      run('amazonSet = true');
+      assert.match(invoke('floorAmazonHtml',scan,result.b),/Cover &lt;unclear&gt;/);
+    } finally {run('amazonSet = '+previous);}
+  }
+});
 test('trade game and box without manual is distinct, persists, and totals its component estimate', () => {
   const result = json(`(() => {
     const previousLines = trade.lines, previousCommit = commit, previousFlash = flash, previousHardware = hardware;

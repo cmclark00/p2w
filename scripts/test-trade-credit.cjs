@@ -18,6 +18,10 @@ run(`toast=()=>{};focusScan=()=>{};commit=()=>saveTrade();renderHeld=()=>{};
 const fresh=()=>run(`Object.assign(trade,{lines:[{id:'1',name:'Example Game',category:'game',condition:'cib',qty:1,cash:2000,credit:3000}],cashTotal:null,creditTotal:null,split:null,staff:'Test Staff',customer:'Test Customer'});`);
 const credit = value => {ctx.value=value;return run('applyCreditTotal(value)');};
 (async()=>{
+  assert.equal(run("splitPayout({cash:1000,credit:1500},900,'cash').credit"),200);
+  assert.equal(run("splitPayout({cash:600,credit:1200},500,'credit').cash"),400);
+  assert.equal(run("splitPayout({cash:1000,credit:1400},900,'cash').credit"),100);
+  assert.equal(run("splitPayout({cash:1000,credit:1500},1100,'cash').credit"),0);
   fresh();const original=run('JSON.stringify(trade.lines)');
   assert.equal(credit('45.50'),true);assert.equal(run('tradeTotals().credit'),4600);
   assert.equal(run('tradeTotals().cash'),2000);assert.equal(run('JSON.stringify(trade.lines)'),original);

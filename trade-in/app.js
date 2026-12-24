@@ -2909,7 +2909,8 @@ function splitPayout(t, amount, by = 'cash') {
   const other = by === 'cash' ? 'credit' : 'cash';
   if (amount == null || Number.isNaN(amount) || t[by] <= 0) return null;
   const typed = roundTotal(Math.min(Math.max(0, amount), t[by]));
-  return { [by]: typed, [other]: roundTotal(t[other] * (1 - typed / t[by])) };
+  // Subtract in cents first. 1 - 9/10 otherwise puts $1.50 just below the tie.
+  return { [by]: typed, [other]: roundTotal(t[other] * (t[by] - typed) / t[by]) };
 }
 
 const SPLIT_INPUTS = { cash: '#splitCash', credit: '#splitCredit' };
@@ -4090,9 +4091,19 @@ function floorToyRound(price, family) {
   const candidates = [200, 400, 600, 800, 1000, 1200, 1400, 1500];
   return candidates.sort((a, b) => Math.abs(a - price) - Math.abs(b - price) || b - a)[0];
 }
+// Apply the percentage in integer units before dividing. A fractional
+// multiplier such as 1.13 can put an exact half cent below the rounding tie.
+function floorPremiumBasis(basis, premium) {
+  if (!premium) return basis;
+  const pct = Number(premium.pct);
+  const scale = 10 ** (String(pct).split('.')[1]?.length || 0);
+  const numerator = basis * (100 * scale + Math.round(pct * scale));
+  return Math.round(Number.isSafeInteger(numerator) ? numerator / (100 * scale) : basis * (100 + pct) / 100);
+}
+
 function floorToyPrice(basis, { family, group, premium }) {
   if (basis == null) return null;
-  const premiumBasis = premium ? Math.round(basis * (1 + premium.pct / 100)) : basis;
+  const premiumBasis = floorPremiumBasis(basis, premium);
   const min = group === 'rare' ? 2000 : family === 'amiibo' ? 500 : 200;
   const beforeShelfRound = Math.max(min, premiumBasis);
   return { full: beforeShelfRound, ded: 0, price: floorToyRound(beforeShelfRound, family), beforeShelfRound,
@@ -4214,7 +4225,7 @@ function floorLowRound(price) {
 function floorPrice(basis, { shitbox, manualMissing, gs = null, premium = null, referenceMin = null, amazonRounding = false, sportsAdjustment = false }) {
   if (basis == null) return null;
   const min = shitbox ? FLOOR_MIN_SHITBOX : FLOOR_MIN;
-  const premiumBasis = premium ? Math.round(basis * (1 + premium.pct / 100)) : basis;
+  const premiumBasis = floorPremiumBasis(basis, premium);
   const lowRound = floorLowRound;
   const full = Math.max(min, premiumBasis <= 8000 ? lowRound(premiumBasis) : premiumBasis);
   const ded = manualMissing ? manualDeduction(full) : 0;
@@ -12534,7 +12545,19 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
       const stable = Math.max(gs || 0, confirmed?.price || 0);
       amazonNeedsSaleCheck = floorAmazonAboveMarket(amz, stable || peers.at(-1)?.price);
     }
-    return { basis, from, sale, checks, waiting, referenceMin, renewedReference, renewedReferenceOnly,
+    // A small sample cannot exclude a sale under the four-sale rule. Flag a
+    // large gap for staff without changing the basis or counting excluded rows.
+    let highSaleWarning = '';
+    if (from === 'sale' && game && !specificRule && cur.pick == null && pc > 0
+        && auto.count < FLOOR_SALE_OUTLIER_MIN && cur.condition !== 'new') {
+      const peer = sales.find(s => !s.odd && !s.outlier && s !== sale);
+      const comparison = Math.max(pc, peer?.price || 0, gs || 0, eligibleAmazon || 0);
+      if (basis > Math.max(comparison * FLOOR_SALE_OUTLIER_RATIO, comparison + FLOOR_SALE_OUTLIER_GAP) + FLOOR_PRICE_CUTOFF_BUFFER) {
+        highSaleWarning = `Check the ${money(basis)} sale before labeling. Only ${auto.count} eligible sale${auto.count === 1 ? '' : 's'}. The highest other comparison is ${money(comparison)}.`;
+        checks.push(highSaleWarning);
+      }
+    }
+    return { basis, from, sale, checks, waiting, referenceMin, renewedReference, renewedReferenceOnly, highSaleWarning,
       expensiveGameBasis, amazonOutlier, amazonNeedsSaleCheck };
   }
   if (waiting) return { basis: null, sale, checks, waiting };
@@ -13077,7 +13100,9 @@ function floorAiBasis(cur, b) {
 
 function floorConditionResult(cur, display = null) {
   cur = floorConditionCur(cur);
-  return floorConditionPrice(cur, floorAiBasis(cur, floorBasis(cur, display)));
+  const b = floorAiBasis(cur, floorBasis(cur, display));
+  if (b.highSaleWarning && b.from === 'sale') b.ebayReview = true;
+  return floorConditionPrice(cur, b);
 }
 function floorConditionPrice(cur, b) {
   const p = cur.product;
@@ -13570,6 +13595,7 @@ function renderFloorPricer() {
     <div class="floor-price-context">
         ${deadGameNotice(p['product-name'], p['console-name'])}
         ${result ? `<div class="floor-math muted">${esc(floorMath(b, result))}</div>` : ''}
+        ${result && b.from === 'sale' && b.highSaleWarning ? `<p class="floor-need">${esc(b.highSaleWarning)}</p>` : ''}
         ${b.waiting ? `<p class="muted small-print"><span class="spinner"></span>${estimate ? 'Estimate may change · ' : ''}${b.checkingLoose ? 'Checking original listings for loose condition…' : b.cibWaiting ? 'Checking CIB comparison…' : b.checkingTitlePhoto ? 'Checking original listing photos…' : b.aiChecking ? 'Checking listing titles…' : b.ebayChecking || cur.targetedEbay?.running ? 'Checking eBay sales…' : cur.fullLoading ? 'Checking product…' : b.from === 'msrp' ? 'Checking MSRP…' : !cur.sales && !cur.salesError ? 'Checking sold prices…' : cur.salesLoading ? 'Checking related editions…' : floorGs(cur.product) && cur.gamestopStock?.state === 'loading' ? 'Checking GameStop stock…' : cur.directEbay?.loading ? 'Searching eBay sold listings…' : 'Checking Amazon…'}</p>` : ''}
         ${b.need ? `<p class="floor-need">${b.ownerReview ? 'Set aside for owner review. See review notes.' : esc(b.need)}</p>` : ''}
         ${b.cibReview && !quick && !cur.marketWindow.expired && floorCibEbayFailure(cur)
@@ -13579,7 +13605,7 @@ function renderFloorPricer() {
         <div class="floor-review-summary">
           ${floorAiBadges(cur, b)}
           ${b.msrpReview ? '<span class="badge info">Automatic price · MSRP review later</span>' : ''}
-          ${b.ebayReview ? `<span class="badge warn">Price needs review · ${b.photoWarning ? esc(b.photoWarning) : b.multiSoldReview ? 'eBay multi-quantity price' : b.searchReview ? esc(floorSearchReviewWarnings(cur).map(w => w.label).join(' · ')) : 'eBay sale unverified'}</span>` : ''}
+          ${b.ebayReview ? `<span class="badge warn">Price needs review · ${b.photoWarning ? esc(b.photoWarning) : b.multiSoldReview ? 'eBay multi-quantity price' : b.searchReview ? esc(floorSearchReviewWarnings(cur).map(w => w.label).join(' · ')) : b.highSaleWarning ? 'Few comparable sales' : 'eBay sale unverified'}</span>` : ''}
           ${b.renewedReference ? '<span class="badge info">Renewed reference</span>' : ''}
           ${b.renewedReferenceOnly ? '<span class="badge info">Renewed above 2× PriceCharting + $2 · reference only</span>' : ''}
           ${b.amazonOutlier ? '<span class="badge info">Amazon outlier · reference only</span>' : ''}
@@ -13718,8 +13744,10 @@ function floorAmazonHtml(cur, b) {
   if (!a.found) {
     if (a.identityUnavailable) return `<div class="eyebrow floor-amz-head">${label}</div>${floorAmazonReferencesHtml(cur, b)}${matchNote}`;
     const edition = floorStandardGame(cur.product) || NINTENDO_SELECTS_EDITION.test(norm(cur.product['product-name']));
+    const unclear = a.rejected?.find(row => row.aiDecision === 'unclear');
     const summary = a.catalogCount === 0 ? 'Amazon returned no catalog results.'
-      : a.rejected?.some(row => row.aiDecision === 'unclear') ? 'Amazon returned listings, but the identity check was inconclusive.'
+      : unclear ? 'Amazon returned listings, but the identity check was inconclusive.' +
+        (unclear.reason ? ' ' + esc([unclear.title, unclear.reason].filter(Boolean).join(' — ')) : '')
       : a.rejected?.length ? 'Amazon returned listings. See match details for exclusions.'
       : 'No eligible offer was available.';
     return `<div class="eyebrow floor-amz-head">${label}</div>${floorAmazonReferencesHtml(cur, b)}<p class="muted">No verified Amazon match${edition ? ' for this edition' : ''}. ${summary}</p>${matchNote}`;

@@ -964,6 +964,12 @@ The site's **only server-side code**. Everything else is static.
     gap and median-group tests exclude only above that buffered limit. Toy
     thresholds, specific premiums, minimums, condition/date/identity checks,
     sports cutoff, MSRP and rounding tiers keep their explicit policies.
+    With one to three eligible sales in full research, flag an automatic
+    used-game sale for review if it clears the same buffered gap against
+    the highest of the condition guide, next eligible sale, GameStop and
+    eligible Amazon offer. Require a guide and skip specific pricing rules.
+    This warning alone never excludes a sale or changes the shelf price.
+    Show the first unclear Amazon identity reason alongside the summary.
     With at least four comparable sales, the isolated high sale stays
     reference only when it exceeds max(1.5 × next price, next price + $5)
     plus $2. Photos, seller descriptions and sale confirmation cannot clear
@@ -1561,7 +1567,8 @@ The site's **only server-side code**. Everything else is static.
     Above $80, amounts stay unrounded through the baseline and adjustments.
     When a nonzero premium/discount or CIB missing-manual rule applies,
     `floorResult()` omits both `referenceMin` and the GameStop clamp:
-    apply the premium to the basis, then deduct the manual amount (the low-price
+    apply the premium to the basis (round half cents up before shelf tiers),
+    then deduct the manual amount (the low-price
     rounding still precedes manual deductions through $80). Specific rules
     therefore outrank the baseline. Finally, `floorShelfRound()` rounds results
     over $80 once to the nearest multiple of either $10 or $25, with ties going
@@ -2049,7 +2056,9 @@ The site's **only server-side code**. Everything else is static.
   back, and if a trade is open it goes on hold in its place (a swap).
   Refused while lookups are pending.
 - **Split payouts** are proportional (`splitPayout()`): taking $X of the
-  cash total converts the rest at the trade's own credit/cash ratio, so
+  cash total converts the rest at the trade's own credit/cash ratio. Subtract
+  the typed amount in cents before applying the ratio to keep half-dollar
+  ties exact. This way
   mixed categories (games +50%, hardware +20%) stay fair. Staff can type
   either part: `trade.split` is `{ by: 'cash'|'credit', amount }` and the
   other box is worked out from it (the same both ways in the Complete
