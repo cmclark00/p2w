@@ -5262,6 +5262,27 @@ test('Tekken 4 verified original can use a lower multi-sold listing but never co
   assert.ok(invoke('floorSales',x)[0].outlier);
 });
 
+test('PS1 and PS2 sold titles preserve disc, publisher, genre and print details', () => {
+  const check=(name,title,system)=>invoke('floorSaleListingMismatch',{title,directEbay:true},
+    {'product-name':name,'console-name':system});
+  for (const [name,title] of [
+    ['Metal Gear Solid','Metal Gear Solid Tactical Espionage Action (Sony PlayStation 1, 1998) Tested'],
+    ['Resident Evil 2','Resident Evil 2 Sony PlayStation 1 PS1 - CIB + Reg Card! PRISTINE + Mint Discs!'],
+    ['Blood Omen Legacy of Kain','Sony PlayStation 1 PS1 Disc Only Tested Blood Omen: Legacy of Kain BL'],
+    ['Spyro the Dragon','Spyro the Dragon PS1 PlayStation 1 Complete CIB Mint Disc + Warranty Included']
+  ]) assert.equal(check(name,title,'Playstation'),null,title);
+  for (const [name,title] of [
+    ['Ratchet & Clank Going Commando','Ratchet and Clank Going Commando PS2 PlayStation 2 Immaculate Disc Only Tested'],
+    ['Grand Theft Auto San Andreas','Grand Theft Auto San Andreas GTA PS2 PlayStation 2 Disc Only Tested Working'],
+    ['Final Fantasy X','Final Fantasy X (PlayStation 2 PS2 RPG JRPG) Disc Only'],
+    ['Final Fantasy X','Final Fantasy X Sqe - Sony PlayStation 2/CIB']
+  ]) assert.equal(check(name,title,'Playstation 2'),null,title);
+  assert.ok(check('Final Fantasy X','Final Fantasy X-2 Sqe - Sony PlayStation 2/CIB','Playstation 2'));
+  assert.ok(check('Metal Gear Solid','Metal Gear Solid Tactical Espionage Action + Metal Gear Solid 2 PS1','Playstation'));
+  assert.ok(check('Spyro the Dragon','Spyro the Dragon PS1 CIB + Memory Card + Warranty Included','Playstation'));
+  assert.ok(check('Blood Omen Legacy of Kain [Greatest Hits]','Blood Omen Legacy of Kain PS1 Disc Only BL','Playstation'));
+});
+
 test('Blood Omen CIB disc grading keeps shipping and requires original sale checks', () => {
   const p={...item,'product-name':'Blood Omen Legacy of Kain','console-name':'Playstation','cib-price':3000};
   const date=invoke('floorSaleAgeWindow').today;

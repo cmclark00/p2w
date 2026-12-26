@@ -10588,6 +10588,25 @@ function floorReleaseWording(title,p) {
  if (floorDownloadOnly(title,p)) return {issue:'Digital voucher, physical game unconfirmed'};
  if(typeof title!=='string'||!p||floorToyFamily(p)||floorIsHardware(p))return {title};
  const system=floorGamePlatform(p);
+ // Preserve the media, print and condition evidence when sellers abbreviate
+ // packaging or append catalog details to a PS1/PS2 title.
+ if (/^(?:playstation(?: [12])?|ps[12]|psx)$/.test(system)) {
+   const name=p['product-name'] || '';
+   if (!/\bbl\b/i.test(name) && /\b(?:disc|disk|complete|cib)\b/i.test(title))
+     title=title.replace(/\bBL(?=[!.\s]*$)/i,'Black Label');
+   if (!/\bimmaculate\b/i.test(name))
+     title=title.replace(/\bimmaculate\s+(?=dis[ck]s?\b)/gi,'');
+   if (/\b(?:disc|disk|complete|cib)\b/i.test(title))
+     title=title.replace(/\+\s*(?:\d+\s*[- ]?(?:yr|year)s?\s+)?warranty(?:\s+included)?[!.\s]*$/i,' ');
+   if (!/\b(?:rpg|jrpg)\b/i.test(name))
+     title=title.replace(/\b(ps[12])\s+rpg\s+jrpg\b/gi,'$1');
+   if (/^grand theft auto\b/i.test(name) && /\bgrand theft auto\b/i.test(title))
+     title=title.replace(/\bGTA\s+(?=grand theft auto\b)|\bGTA(?=\s+PS[12]\b)/gi,' ');
+   if (/^metal gear solid$/i.test(name))
+     title=title.replace(/\bmetal gear solid\s+tactical espionage action\b/i,'Metal Gear Solid');
+   if (/^final fantasy\b/i.test(name))
+     title=title.replace(/\bSQE(?=\s*-\s*Sony PlayStation\b)/i,' ');
+ }
  // PlayStation budget-print shorthand needs a release or condition anchor.
  if (/^(?:playstation(?: [123]| portable)?|ps[123]|psx|psp)$/.test(system)
      && !/\b(?:gh|guitar hero)\b/i.test(p['product-name']) && !/\bguitar hero\b/i.test(title)) {
