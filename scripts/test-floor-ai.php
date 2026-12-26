@@ -1,6 +1,18 @@
 <?php
 declare(strict_types=1);
 require __DIR__ . '/../trade-in/floor-ai.php';
+$policy = 'Parts or accessories that do not meet our condition standards are replaced with high-quality third-party components such as plastic cases for the games, batteries, and cables.';
+if (floor_ai_item_description($policy) !== ''
+    || floor_ai_item_description($policy . ' Brand new replacement case.') !== 'Brand new replacement case.'
+    || floor_ai_item_description('This game case has been replaced.') !== 'This game case has been replaced.')
+  throw new Exception('Keep item-specific conflicts separate from conditional seller policies');
+$ps1Title = 'Thunder Force V: Perfect System';
+if (!floor_ai_same_cover_title($ps1Title, 'Thunder Force V', $ps1Title, 'Sony PlayStation')
+    || floor_ai_same_cover_title($ps1Title, 'Thunder Force V', $ps1Title, 'Saturn')
+    || floor_ai_same_cover_title($ps1Title, 'Thunder Force V', $ps1Title . ' Import', 'PS1')
+    || floor_ai_cover_platform('Sony PlayStation 1') !== 'playstation 1'
+    || floor_ai_cover_platform('Sony PlayStation 2') === 'playstation 1')
+  throw new Exception('Check PS1 banner and corroborated subtitle without crossing platforms');
 if (!floor_ai_same_cover_title('Advance Wars 2: Black Hole Rising', 'Advance Wars 2', 'Advance Wars 2: Black Hole Rising - Nintendo Game Boy Advance', 'Game Boy Advance')
     || floor_ai_same_cover_title('Advance Wars 2: Black Hole Rising', 'Advance Wars 2', 'Advance Wars 2: Black Hole Rising - Nintendo DS', 'Game Boy Advance')
     || !floor_ai_same_cover_title('Super Mario Advance 2: Super Mario World','Super Mario World: Super Mario Advance 2','Super Mario Advance 2 GBA','Game Boy Advance')
