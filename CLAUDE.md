@@ -959,7 +959,12 @@ The site's **only server-side code**. Everything else is static.
     price cap: eligible Amazon/GameStop and specific premiums still apply.
     Toys-to-life keep their specific pricing and looser outlier policies.
     Full research can lift this cutoff for recent matching sales on distinct
-    eBay item IDs with confirmed original sold prices. The highest total must
+    eBay item IDs with confirmed original sold prices. Count repeated listing
+    details only once for this exception, both when scheduling checks and
+    when pricing. Group matches on any two of normalized title, price
+    (item or delivered), and detailed city/state/country location. A shared
+    country alone is insufficient. Prefer confirmed sales over quantity counts.
+    The highest total must
     be at most 125% of the lowest in one group, including known shipping.
     A peer below the cutoff can count. A matching multi-sold listing with at
     least five units sold and a distinct verified sale in that same band can

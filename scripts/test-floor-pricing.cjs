@@ -5262,6 +5262,45 @@ test('Tekken 4 verified original can use a lower multi-sold listing but never co
   assert.ok(invoke('floorSales',x)[0].outlier);
 });
 
+test('Kingdom Hearts repeated high listings cannot corroborate each other across dates or IDs', () => {
+  const product={...item,'product-name':'Kingdom Hearts','console-name':'Playstation 2','cib-price':1582};
+  const title='Kingdom Hearts (SONY PlayStation 2, 2002) PS2 COMPLETE PRISTINE CONDITION MINT';
+  const today=Date.parse(invoke('floorSaleAgeWindow').today);
+  const sales=[15995,15995,15995,4498].map((price,i)=>{
+    const id=String(123456789100+i);
+    return {id,price,shipping:0,url:'https://www.ebay.com/itm/'+id,state:'sold',
+      date:new Date(today-i*86400000*11).toISOString().slice(0,10),
+      title:i===3?'Kingdom Hearts / PlayStation 2 PS2 / CIB W Reg Card / Clean / Tested / Read':title,
+      conditionText:i===3?'Excellent - Refurbished':'New (Other)',sellerCountry:'United States'};
+  });
+  const results={};
+  const x=cur(product,{manualMissing:true,sales:{cib:[]},directEbay:{result:{state:'ready',sales}},ebayChecks:{results}});
+  const rows=()=>invoke('floorSales',x);
+  assert.equal(invoke('floorHighCandidate',x),null,'repeated cards alone do not trigger extra reads');
+  for(const s of sales) results[s.id]={state:'sold',price:s.price,sellerCountry:'Indianapolis, Indiana, United States',locationSource:'ebay-located-in'};
+  assert.equal(rows().filter(s=>s.outlier?.pcLimit===4946 && s.repeatedHigh && !s.odd).length,3);
+  assert.equal(invoke('floorBasis',x).basis,4498);
+  assert.ok(invoke('floorResult',x).r.price<5000);
+  const screen={...x,product:{...product,'gamestop-price':999},amazon:{found:true,
+    title:'Kingdom Hearts - PlayStation 2',platforms:['PlayStation 2'],offers:[{price:4990,sub:'very_good'}]}};
+  const replay=invoke('floorResult',screen);
+  assert.equal(replay.b.from,'amazon');
+  assert.equal(replay.r.price,4500,'manual missing with the visible $49.90 offer');
+  assert.match(invoke('floorBasis',x).checks.join(' '),/Repeated high listings count as one/);
+  x.manualMissing=false;
+  sales[1].title=title.toUpperCase().replace('2002','2002!');
+  results[sales[2].id].state='multi-sold';
+  results[sales[2].id].unitsSold=25;
+  assert.equal(invoke('floorBasis',x).basis,4498);
+  sales[2].title='Kingdom Hearts PS2 Complete Black Label';
+  assert.equal(invoke('floorBasis',x).basis,4498,'same detailed location and price');
+  results[sales[2].id].sellerCountry='United States';
+  assert.equal(invoke('floorBasis',x).sale.pcMultiUnits,25,'different title and no shared city');
+  results[sales[2].id].state='sold';
+  assert.equal(invoke('floorBasis',x).sale.pcSupport,2,'one independent peer cannot turn repeats into three sales');
+  assert.ok(invoke('floorBasis',x).ebayReview);
+});
+
 test('Tekken 4 and Ratchet Deadlocked need distinct verified high sales in one 25% band', () => {
   const date=invoke('floorSaleAgeWindow').today;
   function sample(name, prices) {

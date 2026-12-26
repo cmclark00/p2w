@@ -7929,6 +7929,22 @@ function floorLoosePhotoCandidate(cur) {
   }
   return null;
 }
+// The helper supplies listing IDs and locations, not seller account IDs.
+// Treat repeated listing details as one source for the high-price exception.
+// Country-only locations are shared across much of the entire search.
+function floorHighSourceKeys(row) {
+  const title = norm(row.title);
+  const place = String(row.sellerCountry || '').split(',').map(norm).filter(Boolean);
+  const location = place.length >= 3 ? place.join(',') : '';
+  const amounts = new Set([row.price, row.itemPrice ?? row.price]);
+  const keys = [];
+  for (const amount of amounts) {
+    if (title) keys.push(JSON.stringify(['title', title, amount]));
+    if (location) keys.push(JSON.stringify(['place', location, amount]));
+  }
+  if (title && location) keys.push(JSON.stringify(['both', title, location]));
+  return keys;
+}
 // Rows are sorted by delivered price. Anchor each group at its highest
 // sale so overlapping pairs cannot chain into a wider three-sale group.
 function floorHighPeers(cur, rows, high, cutoff, today, planning = false) {
@@ -7945,7 +7961,17 @@ function floorHighPeers(cur, rows, high, cutoff, today, planning = false) {
       && v.price === (row.itemPrice ?? row.price) && !floorSaleEvidenceChanged(row, v);
     if (eligible || planning && (!v || v.state === 'search')) peers.set(id, row);
   }
-  return [...peers.values()];
+  // Prefer a confirmed transaction to a quantity count or an unchecked
+  // repeat. Apply the same grouping before scheduling extra original reads.
+  const sources = new Set(), independent = [];
+  const rank = row => row.verification?.state === 'sold' ? 0 : row.verification?.state === 'multi-sold' ? 1 : 2;
+  for (const row of [...peers.values()].sort((a,b) => rank(a) - rank(b))) {
+    const keys = floorHighSourceKeys(row);
+    if (keys.some(key => sources.has(key))) continue;
+    keys.forEach(key => sources.add(key));
+    independent.push(row);
+  }
+  return independent;
 }
 function floorHighCandidate(cur) {
   if (cur.pick != null || cur.typed != null || (cur.targetedEbay?.highChecks || 0) >= 4) return null;
@@ -8348,8 +8374,14 @@ function floorSales(cur = floorCur, previewMatches = false) {
   // generic price-only exclusions. Invalid listing evidence still stays out.
   // Toys-to-life retain their specific common-average / uncommon-high-sale policy.
   if (Number.isFinite(pcLimit)) {
+    const sourceCounts = new Map();
+    for (const row of sales) {
+      if (row.odd || row.price <= pcLimit) continue;
+      for (const key of floorHighSourceKeys(row)) sourceCounts.set(key, (sourceCounts.get(key) || 0) + 1);
+    }
     for (const sale of sales) {
       if (!sale.odd && Number.isFinite(sale.price) && sale.price > pcLimit) {
+        sale.repeatedHigh = floorHighSourceKeys(sale).some(key => sourceCounts.get(key) > 1);
         const peers = floorHighPeers(cur, sales, sale, cutoff, today);
         const confirmed = peers.filter(p => p.verification.state === 'sold');
         if (confirmed.length && peers.length >= 2 && peers.includes(sale)) {
@@ -12543,6 +12575,7 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (picked?.mismatch) checks.push(`Manually included listing: ${picked.mismatch}`);
   const amazonMismatch = floorAmazonMismatch(cur);
   if (amazonMismatch) checks.push(`Amazon excluded from pricing: ${amazonMismatch}. Review the linked listing`);
+  if (sales.some(s => s.repeatedHigh)) checks.push('Repeated high listings count as one source. Matching title and price, title and detailed location, or price and detailed location cannot independently lift the PriceCharting cutoff.');
   for (const s of sales.filter(s => s.pcSupport)) {
     checks.push(`${money(s.price)} above PriceCharting — corroborated by eBay · ${floorHighSupportLabel(s)}`);
   }
@@ -13315,7 +13348,7 @@ function floorHighSupportLabel(s) {
 }
 function floorSaleTable(rows, b, selectable = true) {
   return `<table class="floor-sales"><tbody>${rows.map(s => `<tr${selectable ? ` data-sale="${s.i}"` : ''} class="${['sale', 'pcsale'].includes(b.from) && b.sale?.i === s.i ? 'picked' : ''}${s.odd || s.outlier ? ' odd' : ''}">
-    <td class="num">${money(s.price)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay</span><br><small>${esc(floorHighSupportLabel(s))}</small>` : ''}</td>
+    <td class="num">${money(s.price)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay</span><br><small>${esc(floorHighSupportLabel(s))}</small>` : ''}${s.repeatedHigh ? '<br><small>Repeated listing details · counts once</small>' : ''}</td>
     <td>${s.url ? `<a href="${esc(floorOriginalSaleUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.titlePhoto ? ' <span class="badge info" title="' + esc(s.titlePhoto.detail || '') + '">' + esc(s.titlePhoto.label) + '</span>' : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
     <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>Direct eBay · ${esc(s.conditionText)}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
