@@ -1746,6 +1746,9 @@ The site's **only server-side code**. Everything else is static.
     responses and cached references. Named-game bundles also treat "Super" as
     meaningful title text, excluding Luigi's Mansion 3 + Super Mario Maker 2
     without changing specific premiums or generic outlier thresholds.
+    If no eligible PS1 offer is found, try the title plus PS1 before the
+    packaging-specific search. New-only references do not stop the Used
+    search. Keep region, identity, packaging and condition checks on every ASIN.
     PS1 Thunder Force V also accepts its full Perfect System subtitle
     and Working Designs publisher credit across Amazon and sold evidence. This
     alias keeps platform, region, bundle, condition and premium rules intact.

@@ -5412,7 +5412,8 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
           : review.evidence || (review.decision === 'unavailable' ? 'Amazon identity check unavailable' : 'Amazon game or edition unconfirmed');
         if (reason) {
           if (!rejected.some(row => row.asin === offer.asin && row.aiIdentity))
-            rejected.push({ asin:offer.asin, title:offer.title, aiIdentity:true, aiDecision:review.decision, reason:`AI · ${review.source || 'catalog'}: ${reason}` });
+            rejected.push({ asin:offer.asin, title:offer.title, aiIdentity:true, aiDecision:review.decision,
+              reason:review.source === 'none' ? reason : `AI · ${review.source || 'catalog'}: ${reason}` });
           return null;
         }
         return checked;
@@ -5602,7 +5603,19 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
             await finishOffers();
           }
         }
-        if (reviewAmazon && floorPs1Game(product) && condition !== 'loose' && !priced().length) {
+        // A bare PlayStation search can return later generations. Retry
+        // without requiring packaging words in the catalog title. A New
+        // reference alone cannot close the search for pre-owned copies.
+        const missingPs1Offer = () => reviewAmazon && floorPs1Game(product)
+          && !priced().some(a => condition === 'new' || !a.newReference);
+        if (missingPs1Offer()) {
+          const alias = product['product-name'].replace(/[\[\]]/g, ' ').replace(/\s+/g, ' ').trim() + ' PS1';
+          if (!queries.includes(alias) && alias.length <= 240) {
+            await catalog({ q:alias });
+            await finishOffers();
+          }
+        }
+        if (condition !== 'loose' && missingPs1Offer()) {
           const packaging = FLOOR_LONG_BOX.test(product['product-name']) ? 'long box' : 'jewel case';
           await catalog({ q:`${floorVariantName(product)} PS1 ${packaging}` });
           await finishOffers();

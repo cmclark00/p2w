@@ -340,7 +340,7 @@ function floor_ai_cover_platform(string $text): string {
   if ($name === 'nintendo wii') return 'wii';
   if (in_array($name, ['xboxone','xbone','xb1'], true)) return 'xbox one';
   if (in_array($name, ['xbox360','xb360','x360'], true)) return 'xbox 360';
-  if (in_array($name, ['playstation','psx','sony playstation','sony playstation 1','sony ps1','sony psx'], true)) return 'playstation 1';
+  if (preg_match('/^(?:sony )?(?:playstation(?: 1)?(?: ps1| psx)?|ps1|psx)$/D', $name)) return 'playstation 1';
   return preg_replace('/^(?:ps|playstation)\s*([1-5])$/', 'playstation $1', $name);
 }
 
@@ -350,6 +350,11 @@ function floor_ai_amazon_decision(array $row, array $fields, array $photos, arra
   $supported = $proof !== '' && strlen($proof) <= 600 && ($source === 'image' ? (bool)$photos
     : isset($fields[$source]) && strpos($fields[$source], $proof) !== false);
   $unclear = ['decision'=>'unclear','source'=>'none','evidence'=>''];
+  $ps1 = floor_ai_cover_platform($target['platform']) === 'playstation 1';
+  if ($ps1) {
+    $unclear['evidence'] = !$photos ? 'No catalog photos and no conclusive text match.'
+      : 'Catalog evidence did not confirm the PS1 game, edition and region together.';
+  }
   if ($row['decision'] === 'mismatch') return $supported
     ? ['decision'=>'mismatch','source'=>$source,'evidence'=>$proof] : $unclear;
 
@@ -377,7 +382,12 @@ function floor_ai_amazon_decision(array $row, array $fields, array $photos, arra
     if ($differentNumber || $differentPlayStation) return ['decision'=>'mismatch','source'=>'image','evidence'=>$evidence];
     // A readable conflict remains evidence even when the other part of
     // the box is cropped. A partial match alone cannot verify a cover.
-    if (($platform !== '' && !$samePlatform) || ($game !== '' && !$sameTitle)) return $unclear;
+    if (($platform !== '' && !$samePlatform) || ($game !== '' && !$sameTitle)) {
+      if ($ps1) $unclear['evidence'] = ($platform !== '' && !$samePlatform)
+        ? 'Cover platform could not be matched to PS1. ' . $evidence
+        : 'Cover title could not be matched to the requested game. ' . $evidence;
+      return $unclear;
+    }
     if (($row['releaseContext'] ?? '') === 'consistent' && $cover !== '' && $sameTitle && $samePlatform && $platform !== '')
       return ['decision'=>'match','source'=>'image','evidence'=>$evidence,'coverPlatform'=>$platform];
   }
@@ -431,7 +441,11 @@ function floor_ai_amazon(array $raw, string $key): void {
     $format['required'][] = 'ps1Case';
     $request['instructions'] .= ' For PS1 identify the photographed retail packaging separately from the title. A visibly tall original PlayStation retail case with its full outline is long_box, including tall plastic jewel longboxes. The ordinary nearly square CD jewel case is jewel_case. A cropped artwork scan, loose disc, indeterminate perspective, unrelated image or conflicting pictured case formats is unclear. Use the physical case edges, not the image dimensions or the presence of PlayStation lettering. A matching game name or barcode cannot override a different case format.';
   }
-  $version = floor_ai_cover_platform($raw['platform']) === 'gameboy advance' ? 'amazon-identity-v10|' : 'amazon-identity-v9|';
+  $version = match (floor_ai_cover_platform($raw['platform'])) {
+    'playstation 1' => 'amazon-identity-v11|',
+    'gameboy advance' => 'amazon-identity-v10|',
+    default => 'amazon-identity-v9|',
+  };
   floor_ai_cached(hash('sha256', $version . $asin . json_encode($request)), function () use ($request, $key, $fields, $item, $raw) {
     $response = floor_ai_request($request, $key);
     if (($response['status'] ?? '') === 'completed') foreach ($response['output'] ?? [] as $message) {

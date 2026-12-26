@@ -1209,6 +1209,28 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
       }
     }
   });
+  await test('PS1 retries plain PS1 before case wording and still verifies platform and packaging', async () => {
+    for (const name of ['Planet of the Apes','Tomb Raider Chronicles']) {
+      const p = {'product-name':name,'console-name':'Playstation',id:'99'};
+      const match = candidate('B000000201',name + ' - Sony PlayStation 1 (PS1)',['PlayStation']);
+      const other = candidate('B000000202',name + ' - PS4',['PlayStation 4']);
+      const calls = [];
+      const e = engine(async (route, params) => {
+        if (route === 'amazon/catalog') {
+          calls.push(params.q);
+          return {candidates:params.q === name+' PS1' ? [match,other] : [other]};
+        }
+        assert.equal(params.asin,match.asin);
+        if (route === 'floor/ai-amazon') return {decision:'match',source:'image',coverPlatform:'Sony PlayStation 1 (PS1)',ps1Case:'jewel_case'};
+        return offer(match,2400);
+      });
+      e.run('floorAiSet=true');
+      const result = await e.fetch(p,'cib');
+      assert.equal(result.references.used?.asin,match.asin);
+      assert.equal(calls.filter(q=>q===name+' PS1').length,1);
+      assert.ok(!calls.some(q=>q?.endsWith('jewel case')));
+    }
+  });
   await test('PS1 re-searches by case format and verifies ambiguous Amazon candidates once per ASIN', async () => {
     const title = 'WWF Wrestlemania The Arcade Game';
     const p = {id:'4924','product-name':title,'console-name':'Playstation',hasLongBoxEdition:true};
