@@ -5210,8 +5210,25 @@ test('Pristine Tested warranty language keeps real PS2 candidates subject to ori
   const x=cur(product,{sales:{cib:[]},directEbay:{result:{state:'ready',sales}},ebayChecks:{results}});
   assert.equal(invoke('floorEbayCandidates',x,1)[0]?.key,sales[0].id);
   assert.equal(invoke('floorBasis',x).basis,5020);
-  results[sales[0].id]={state:'multi-sold',price:5999,unitsSold:3};
+  results[sales[0].id]={state:'multi-sold',price:5999,unitsSold:4};
   assert.equal(invoke('floorBasis',x).basis,5020);
+  results[sales[0].id].unitsSold=5;
+  const mixed=invoke('floorBasis',x);
+  assert.equal(mixed.basis,5999);
+  assert.equal(mixed.ebayReview,true);
+  assert.equal(invoke('floorResult',x).r.price,6000);
+  assert.match(mixed.checks.join(' '),/listing with 5 sold/);
+  results[sales[0].id].unitsSold=25;
+  delete results[sales[1].id];
+  assert.equal(invoke('floorEbayCandidates',x,1)[0].key,sales[1].id);
+  results[sales[1].id]={state:'multi-sold',price:4000,unitsSold:12};
+  assert.ok(invoke('floorSales',x)[0].outlier);
+  results[sales[1].id]={state:'sold',price:4000};
+  sales[1].shipping=799;
+  assert.ok(invoke('floorSales',x)[0].outlier);
+  sales[1].shipping=800;
+  assert.equal(invoke('floorBasis',x).basis,5999);
+  sales[1].shipping=1020;
   results[sales[0].id]={state:'sold',price:5999};
   assert.equal(invoke('floorBasis',x).basis,5999);
   assert.equal(invoke('floorBasis',x).ebayReview,true);
@@ -5225,6 +5242,24 @@ test('Pristine Tested warranty language keeps real PS2 candidates subject to ori
     assert.ok(check(title+' Greatest Hits'));
     assert.ok(check(title.replace('Pristine Tested','Pristine Edition')));
   }
+});
+
+test('Tekken 4 verified original can use a lower multi-sold listing but never count its units as sales', () => {
+  const product={...item,'console-name':'Playstation 2','product-name':'Tekken 4','cib-price':1498};
+  const sales=[
+    ['128058739352','TEKKEN 4 - BLACK LABEL - PS2 - COMPLETE CIB - TESTED - PRISTINE CONDITION',5499],
+    ['357369773923','Tekken 4 - Sony Playstation 2 PS2 Pristine Tested 1Y Guarantee',4499]
+  ].map(([id,title,price])=>({id,title,price,date:invoke('floorSaleAgeWindow').today,shipping:0,
+    conditionText:'New (Other)',state:'sold',url:'https://www.ebay.com/itm/'+id}));
+  const results={'128058739352':{state:'sold',price:5499},'357369773923':{state:'multi-sold',price:4499,unitsSold:12}};
+  const x=cur(product,{sales:{cib:[]},directEbay:{result:{state:'ready',sales}},ebayChecks:{results}});
+  const b=invoke('floorBasis',x);
+  assert.equal(b.basis,5499);
+  assert.equal(b.sale.pcMultiUnits,12);
+  assert.equal(b.ebayReview,true);
+  assert.equal(invoke('floorResult',x).r.price,5500);
+  sales[1].state='offer';
+  assert.ok(invoke('floorSales',x)[0].outlier);
 });
 
 test('Tekken 4 and Ratchet Deadlocked need distinct verified high sales in one 25% band', () => {

@@ -961,8 +961,11 @@ The site's **only server-side code**. Everything else is static.
     Full research can lift this cutoff for recent matching sales on distinct
     eBay item IDs with confirmed original sold prices. The highest total must
     be at most 125% of the lowest in one group, including known shipping.
-    A peer below the cutoff can count. No chaining, hidden offers, multi-sold
-    estimates, inferred status, text fallbacks or unknown direct shipping.
+    A peer below the cutoff can count. A matching multi-sold listing with at
+    least five units sold and a distinct verified sale in that same band can
+    support or set the higher price with mandatory review. Quantity never
+    counts toward the verified-sale count. No chaining, hidden offers,
+    inferred status, text fallbacks or unknown direct shipping.
     Two sales require review when driving the price. Three or more follow
     normal pricing. Do not reject a corroborated high pair again as a median
     group. Check up to four additional originals for plausible groups using

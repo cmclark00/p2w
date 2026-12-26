@@ -7812,7 +7812,8 @@ function floorBasis(cur = floorCur, display = null) {
   const checkedSales = inspected.flat();
   const photoHolds = checkedSales.filter(s => s.verification?.state === 'photo-unclear');
   const textSupport = driver?.sale.verification?.textSupport;
-  const evidenceWarning = driver?.sale.pcSupport === 2 ? 'Above PriceCharting · only two verified eBay sales'
+  const evidenceWarning = driver?.sale.pcMultiUnits ? 'Above PriceCharting · verified sale plus multi-quantity listing (' + driver.sale.pcMultiUnits + ' sold)'
+    : driver?.sale.pcSupport === 2 ? 'Above PriceCharting · only two verified eBay sales'
     : textSupport ? 'No original photos \u00b7 ' + (textSupport === 'seller' ? 'seller description matched' : 'comparable sale matched')
     : '';
   const photoReview = photoHolds.length > 0 || !!evidenceWarning;
@@ -7926,9 +7927,10 @@ function floorHighPeers(cur, rows, high, cutoff, today, planning = false) {
       || !(row.date >= cutoff && row.date <= today) || row.searchVerification?.state === 'offer'
       || row.directEbay && row.shipping == null || row.historicalCandidate) continue;
     if (cur.condition === 'cib' && row.cibUsedEvidence && floorExplicitLooseMedia(row.title, cur.product)) continue;
-    const verified = v?.state === 'sold' && !v.textSupport && !v.needsComparable && !v.inferredStatus
+    const multi = v?.state === 'multi-sold' && Number.isSafeInteger(v.unitsSold) && v.unitsSold >= 5;
+    const eligible = (v?.state === 'sold' || multi) && !v.textSupport && !v.needsComparable && !v.inferredStatus
       && v.price === (row.itemPrice ?? row.price) && !floorSaleEvidenceChanged(row, v);
-    if (verified || planning && (!v || v.state === 'search')) peers.set(id, row);
+    if (eligible || planning && (!v || v.state === 'search')) peers.set(id, row);
   }
   return [...peers.values()];
 }
@@ -7942,6 +7944,7 @@ function floorHighCandidate(cur) {
     for (const high of rows) {
       if (!high.outlier?.pcMarket && !high.pcSupport) continue;
       if (high.pcSupport >= 3 || high.price < floorResearchMinimum(target, rows)) break;
+      if (high.pcMultiUnits && high.verification.state === 'multi-sold') break;
       const peers = floorHighPeers(target, rows, high, cutoff, today, true);
       if (peers.length < 2 || !peers.includes(high)) continue;
       const sale = peers.find(s => !holder.ebayChecks?.results?.[floorSaleKey(s)]);
@@ -8335,10 +8338,20 @@ function floorSales(cur = floorCur, previewMatches = false) {
     for (const sale of sales) {
       if (!sale.odd && Number.isFinite(sale.price) && sale.price > pcLimit) {
         const peers = floorHighPeers(cur, sales, sale, cutoff, today);
-        if (peers.length >= 2 && peers.includes(sale)) {
+        const confirmed = peers.filter(p => p.verification.state === 'sold');
+        if (confirmed.length && peers.length >= 2 && peers.includes(sale)) {
+          const multi = peers.find(p => p.verification.state === 'multi-sold');
           for (const peer of peers) {
             if (peer.price <= pcLimit) continue;
-            peer.pcSupport = Math.max(peer.pcSupport || 0, peers.length);
+            // A quantity count is one supporting listing, never multiple
+            // verified prices. Prefer independent originals when available.
+            if (peer.verification.state === 'sold' && confirmed.length >= 2) {
+              peer.pcSupport = Math.max(peer.pcSupport || 0, confirmed.length);
+              delete peer.pcMultiUnits;
+            } else if (!peer.pcSupport) {
+              peer.pcSupport = 2;
+              peer.pcMultiUnits = (peer.verification.state === 'multi-sold' ? peer : multi).verification.unitsSold;
+            }
             delete peer.outlier;
           }
         } else if (!sale.pcSupport) sale.outlier = { pcMarket, pcLimit };
@@ -12518,7 +12531,7 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   const amazonMismatch = floorAmazonMismatch(cur);
   if (amazonMismatch) checks.push(`Amazon excluded from pricing: ${amazonMismatch}. Review the linked listing`);
   for (const s of sales.filter(s => s.pcSupport)) {
-    checks.push(`${money(s.price)} above PriceCharting — corroborated by eBay · ${s.pcSupport} verified sales within 25%${s.pcSupport === 2 ? ' · review' : ''}`);
+    checks.push(`${money(s.price)} above PriceCharting — corroborated by eBay · ${floorHighSupportLabel(s)}`);
   }
   for (const s of sales.filter((s) => s.outlier)) {
     const comparison = s.outlier.pcMarket
@@ -13283,9 +13296,13 @@ function floorOriginalSaleUrl(url) {
   const id = String(url).match(/^https:\/\/(?:www\.)?ebay\.com\/itm\/(?:[^/?#]+\/)?(\d{9,15})\/?(?:[?#]|$)/i)?.[1];
   return id ? 'https://www.ebay.com/itm/' + id + '?nordt=true&rt=nc' : url;
 }
+function floorHighSupportLabel(s) {
+  if (s.pcMultiUnits) return `Verified sale within 25% of listing with ${s.pcMultiUnits} sold · review`;
+  return `${s.pcSupport} verified sales within 25%${s.pcSupport === 2 ? ' · review' : ''}`;
+}
 function floorSaleTable(rows, b, selectable = true) {
   return `<table class="floor-sales"><tbody>${rows.map(s => `<tr${selectable ? ` data-sale="${s.i}"` : ''} class="${['sale', 'pcsale'].includes(b.from) && b.sale?.i === s.i ? 'picked' : ''}${s.odd || s.outlier ? ' odd' : ''}">
-    <td class="num">${money(s.price)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay · ${s.pcSupport} sales${s.pcSupport === 2 ? ' · review' : ''}</span>` : ''}</td>
+    <td class="num">${money(s.price)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay</span><br><small>${esc(floorHighSupportLabel(s))}</small>` : ''}</td>
     <td>${s.url ? `<a href="${esc(floorOriginalSaleUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.titlePhoto ? ' <span class="badge info" title="' + esc(s.titlePhoto.detail || '') + '">' + esc(s.titlePhoto.label) + '</span>' : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
     <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>Direct eBay · ${esc(s.conditionText)}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
@@ -13748,7 +13765,7 @@ function renderFloorPricer() {
             <li>Amazon is reference only when it exceeds twice the higher eligible eBay or GameStop price plus $2. One eligible comparison is enough. With neither, this limit does not apply.</li>
             <li>Games with a valid sale and either sold or lowest Amazon above $502 ($500 + $2 buffer): use sold evidence and the GameStop minimum; Amazon is reference-only.</li>
             <li>Amazon: use the lowest eligible offer for the selected condition, including shipping.</li>
-            <li>General price exclusions allow a $2 buffer, including Renewed above 2× PriceCharting and sales above 3× PriceCharting. Full research allows higher sales when distinct verified eBay sales agree within 25% of the lowest total. Two require review. Three or more use normal pricing. Specific premiums stay intact.</li>
+            <li>General price exclusions allow a $2 buffer, including Renewed above 2× PriceCharting and sales above 3× PriceCharting. Full research allows higher sales within 25% of the lowest total. Two verified sales or one verified sale plus a separate listing with at least five sold can set the higher price with review. Three or more verified sales use normal pricing. Specific premiums stay intact.</li>
             <li>When Renewed supplies the Amazon reference, compare it with eligible eBay sales and GameStop using the normal shelf-pricing rules.</li>
             <li>Outside the recent Switch fixed-price rule, specific premiums and deductions take priority. PriceCharting is the last fallback.</li>
             <li>General high-sale outlier filters do not apply when a specific pricing rule matches. Invalid listings remain excluded.</li>
