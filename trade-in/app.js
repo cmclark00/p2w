@@ -8618,6 +8618,10 @@ const FLOOR_EXTRA_ITEMS = ['figurines?|figures?|statues?', 'sound[ -]?tracks?|mu
 const FLOOR_PACK_IN = String.raw`(?:(?:original|included|pack[ -]?in|factory|fold[ -]?out)\s+)*(?:(?:registration|reg\.?|warranty)\s+cards?|registration|reg|instructions?(?:\s+(?:manuals?|booklets?))?|manuals?|(?:instruction|warranty)\s+booklets?|(?:paper|advertising|safety|warranty)\s+inserts?|inserts?|posters?|maps?|foam(?:\s+(?:inserts?|blocks?))?)\b`;
 const FLOOR_GAME_CONTENTS = String.raw`(?:(?:original|included|factory)\s+)*(?:(?:jewel\s+|game\s+)?cases?|box(?:es)?|packaging|(?:game\s+)?(?:discs?|disks?|cartridges?|carts?))\b`;
 function floorBundleTitle(title, gameContents = false) {
+  // In a complete game listing, a trailing "+ Mint Disc" grades the included disc.
+  // Leave other separators intact so a second game or bonus disc still counts.
+  if (gameContents && /\b(?:cib|complete)\b/i.test(title))
+    title = title.replace(/\+\s*(?=(?:near[ -]+)?(?:mint|pristine|immaculate)\s+dis[ck]s?[!.\s]*$)/i, ' ');
   const contents = gameContents ? `${FLOOR_PACK_IN}|${FLOOR_GAME_CONTENTS}` : FLOOR_PACK_IN;
   return String(title || '').replace(new RegExp(`(?:\\bwith\\b|\\bw/|\\+|\\bplus\\b|\\binclud(?:es?|ing)\\b|\\band\\b|&)\\s*(?:the\\s+|a\\s+|an\\s+)?(?:${contents})`, 'gi'), ' ');
 }

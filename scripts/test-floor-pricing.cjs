@@ -5262,6 +5262,24 @@ test('Tekken 4 verified original can use a lower multi-sold listing but never co
   assert.ok(invoke('floorSales',x)[0].outlier);
 });
 
+test('Blood Omen CIB disc grading keeps shipping and requires original sale checks', () => {
+  const p={...item,'product-name':'Blood Omen Legacy of Kain','console-name':'Playstation','cib-price':3000};
+  const date=invoke('floorSaleAgeWindow').today;
+  const sales=[
+    ['Blood Omen Legacy of Kain PlayStation 1 PS1 - CIB+Reg Card! PRISTINE + Mint Disc',5999,613,'New (Other)'],
+    ['Blood Omen Legacy of Kain PS1 PlayStation 1 Complete CIB Tested Immaculate Disc',5995,0,'Excellent - Refurbished']
+  ].map(([title,price,shipping,conditionText],i)=>({id:String(123456789310+i),title,price,shipping,conditionText,date,
+    state:'sold',url:'https://www.ebay.com/itm/'+(123456789310+i)}));
+  const x=cur(p,{sales:{cib:[]},directEbay:{result:{state:'ready',sales}}});
+  const rows=invoke('floorSales',x);
+  assert.deepEqual(Array.from(rows,r=>[r.price,r.verification?.state]),[[6612,'search'],[5995,'search']]);
+  assert.equal(invoke('floorEbayCandidates',x,1)[0]?.key,sales[0].id);
+  const mismatch=extra=>invoke('floorSaleListingMismatch',{directEbay:true,title:'Blood Omen Legacy of Kain PS1 CIB + '+extra},p);
+  for (const extra of ['Near Mint Disc','Pristine Disc','Immaculate Disc']) assert.equal(mismatch(extra),null);
+  for (const extra of ['Bonus Disc','Demo Disc','Memory Card','Mint Disc + Soul Reaver','Soul Reaver + Mint Disc',"Collector's Edition"])
+    assert.ok(mismatch(extra),extra);
+});
+
 test('Kingdom Hearts separates advertised prices, hidden offers and supported totals', () => {
   const p={...item,'product-name':'Kingdom Hearts','console-name':'Playstation 2','cib-price':1582};
   const date=invoke('floorSaleAgeWindow').today;
