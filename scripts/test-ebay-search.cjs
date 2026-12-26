@@ -9,6 +9,12 @@ const card = { title: 'The Order 1886 PS4 Game Steelbook PlayStation 4 Tested Cl
 const parse = values => invoke(reader, 'parseEbaySearchCard', { ...card, ...values });
 assert.equal(parse().price, 4000); assert.equal(parse().shipping, 612); assert.equal(parse().date, '2026-09-12');
 assert.equal(parse().state, 'sold', 'Offering negotiation is not proof an offer was accepted');
+const regCard = parse({title:'Kingdom Hearts Black Label Sony PlayStation 2 PS2 2002 Complete w/ Reg Card CIB',
+  sold:'Sold Dec 9, 2026', price:'$69.99', shipping:'+$10.80 delivery', details:'or Best Offer'});
+assert.equal(regCard.state,'sold');
+assert.equal(regCard.price+regCard.shipping,8079);
+assert.equal(parse({title:'Kingdom Hearts (Sony PlayStation 2, 2002) PS2 Black Label SquareSoft CIB',
+  sold:'Sold Nov 26, 2026', condition:'Pre-Owned', price:'$69.99', shipping:'+$6.23 delivery', struck:true, details:'Best offer accepted'}).state,'offer');
 assert.equal(parse().sellerCountry,'United States');
 assert.equal(parse({price:'US $ 1,290.75'}).price,129075);
 for (const price of ['$1,20.00','$1,2,3.00','US $4.0','$12,95']) assert.equal(parse({price}),null,price);

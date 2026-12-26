@@ -9682,7 +9682,7 @@ function floorDownloadOnly(title,product){
 function floorBudgetName(text){
   return String(text||'').replace(/\bplayer['’]?s[\s‐‑–-]*choice\b/gi,"Player's Choice")
     .replace(/\bnintendo[\s‐‑–-]*selects\b/gi,'Nintendo Selects')
-    .replace(/\b(greatest|playstation|platinum)[\s‐‑–-]*hits\b/gi,'$1 Hits');
+    .replace(/\b(greatest|playstation|platinum)[\s‐‑–-]*hit\s*s\b/gi,'$1 Hits');
 }
 function floorRemoteNotes(text) {
  return text.replace(/\b(?:requires?|works with|compatible with|needs?|without|no) (?:the )?(?:wii[ -]?(?:remote|mote)(?:[ -]plus)?)\s*(?:and|&|\+)\s*(?:wii )?nunchu(?:c)?k\b(?!\s+(?:included|provided))/gi,' ')
@@ -10597,6 +10597,10 @@ function floorReleaseWording(title,p) {
    }
    title = expanded;
  }
+ // A trailing disc service describes condition. Leave "resurfaced" in
+ // place so this can never qualify an opened game as factory sealed.
+ if (!/\bpro resurfaced\b/i.test(p['product-name']))
+   title = title.replace(/\bpro(?:fessionally)?[ -]+resurfaced(?=[.!\s]*$)/i,'resurfaced');
  let text=floorAdvanceListing(floorBudgetName(title),p);
  if(/^wii(?: u)?$/.test(system)&&!/\b(?:controller|remote|wiimote|bundle|nunchu(?:c)?k|motion[ -]?plus)\b/i.test(p['product-name'])){
    const withoutNotes=floorRemoteNotes(text);
@@ -10662,6 +10666,10 @@ const FLOOR_PUBLISHER_CREDIT = /\b(?:acclaim|activision|atlus|bandai namco(?: en
 function floorGameCredits(title, product) {
   const name = norm(floorVariantName(product));
   if (!name) return title;
+  if (/^(?:playstation 2|ps2)$/.test(floorGamePlatform(product))
+      && /^(?:kingdom hearts|final fantasy)\b/.test(name)
+      && (norm(title) + ' ').startsWith('square ' + name + ' '))
+    title = title.replace(/^\s*square\s+/i, '');
   const containsName = text => (' ' + norm(text) + ' ').includes(' ' + name + ' ');
   const afterName = before => containsName(before) && !/(?:[+&/|]|\b(?:and|plus|with))\s*[(\[]?\s*$/i.test(before);
   title = title.replace(FLOOR_FEATURE_COPY, (phrase, i) =>
@@ -13346,9 +13354,14 @@ function floorHighSupportLabel(s) {
   if (s.pcMultiUnits) return `Verified sale within 25% of listing with ${s.pcMultiUnits} sold · review`;
   return `${s.pcSupport} verified sales within 25%${s.pcSupport === 2 ? ' · review' : ''}`;
 }
+function floorHighLimitNote(s, b) {
+  if (!s.outlier?.pcLimit || b.quick) return '';
+  const low = Math.ceil(s.price * 4 / 5), high = Math.floor(s.price * 5 / 4);
+  return `<br><small>Above ${money(s.outlier.pcLimit)} cutoff · no qualifying pair<br>Independent comparison needed: ${money(low)}–${money(high)} delivered</small>`;
+}
 function floorSaleTable(rows, b, selectable = true) {
   return `<table class="floor-sales"><tbody>${rows.map(s => `<tr${selectable ? ` data-sale="${s.i}"` : ''} class="${['sale', 'pcsale'].includes(b.from) && b.sale?.i === s.i ? 'picked' : ''}${s.odd || s.outlier ? ' odd' : ''}">
-    <td class="num">${money(s.price)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay</span><br><small>${esc(floorHighSupportLabel(s))}</small>` : ''}${s.repeatedHigh ? '<br><small>Repeated listing details · counts once</small>' : ''}</td>
+    <td class="num">${s.verification?.state === 'offer' ? `<s>${money(s.price)}</s><br><small>Paid price hidden</small>` : money(s.price)}${floorHighLimitNote(s,b)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay</span><br><small>${esc(floorHighSupportLabel(s))}</small>` : ''}${s.repeatedHigh ? '<br><small>Repeated listing details · counts once</small>' : ''}</td>
     <td>${s.url ? `<a href="${esc(floorOriginalSaleUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.titlePhoto ? ' <span class="badge info" title="' + esc(s.titlePhoto.detail || '') + '">' + esc(s.titlePhoto.label) + '</span>' : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
     <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>Direct eBay · ${esc(s.conditionText)}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
 }

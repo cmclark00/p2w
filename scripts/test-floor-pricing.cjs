@@ -5262,6 +5262,35 @@ test('Tekken 4 verified original can use a lower multi-sold listing but never co
   assert.ok(invoke('floorSales',x)[0].outlier);
 });
 
+test('Kingdom Hearts separates advertised prices, hidden offers and supported totals', () => {
+  const p={...item,'product-name':'Kingdom Hearts','console-name':'Playstation 2','cib-price':1582};
+  const date=invoke('floorSaleAgeWindow').today;
+  const sales=[
+    ['Kingdom Hearts Black Label Sony PlayStation 2 PS2 2002 Complete w/ Reg Card CIB',1080,'sold','New (Other)'],
+    ['Kingdom Hearts (Sony PlayStation 2, 2002) PS2 Black Label SquareSoft CIB',623,'offer','Pre-Owned']
+  ].map(([title,shipping,state,conditionText],i)=>({id:String(123456789200+i),price:6999,title,shipping,date,state,conditionText,
+    url:'https://www.ebay.com/itm/'+(123456789200+i)}));
+  const results=Object.fromEntries(sales.map(s=>[s.id,{state:'sold',price:s.price}]));
+  const x=cur(p,{sales:{cib:[]},directEbay:{result:{state:'ready',sales}},ebayChecks:{results}});
+  const rows=invoke('floorSales',x);
+  assert.equal(rows[0].price,8079);
+  assert.equal(rows[0].outlier.pcLimit,4946);
+  assert.equal(rows[1].verification.state,'offer');
+  assert.ok(rows[1].odd);
+  const html=invoke('floorSaleTable',rows,{});
+  assert.ok(html.includes('$64.64–$100.98 delivered'));
+  assert.ok(html.includes('Paid price hidden'));
+  for (const name of ['Kingdom Hearts','Final Fantasy X']) {
+    const game={...p,'product-name':name};
+    const title=name+' - PlayStation 2, PS2, CIB, w/ Manual, PRO RESURFACED';
+    assert.equal(invoke('floorListingMismatch',title,game),null);
+    assert.equal(invoke('floorOdd',{title},'new',null,game),true);
+    assert.equal(invoke('floorListingMismatch','Square '+name+' PS2 2002 Manual Included Action RPG Fantasy CIB',game),null);
+    assert.ok(invoke('floorListingMismatch',name+' (Sony PlayStation 2, 2002) Greatest Hit s',game));
+    assert.ok(invoke('floorListingMismatch',name+' II PS2 CIB PRO RESURFACED',game));
+  }
+});
+
 test('Kingdom Hearts repeated high listings cannot corroborate each other across dates or IDs', () => {
   const product={...item,'product-name':'Kingdom Hearts','console-name':'Playstation 2','cib-price':1582};
   const title='Kingdom Hearts (SONY PlayStation 2, 2002) PS2 COMPLETE PRISTINE CONDITION MINT';
