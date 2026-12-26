@@ -7337,9 +7337,9 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
   if (candidate.saleCard?.direct && sale.shipping == null && !floorIsHardware(target.product))
     candidate.saleCard.awaitingDelivery = true;
   const basis = floorBasis(cur);
-  const checkDescription = inspect || !floorShelfSettled(cur, basis);
+  const checkDescription = inspect || sale.checkHighPair || !floorShelfSettled(cur, basis);
   const photos = Array.isArray(result.photos) ? result.photos : [];
-  const requirePhoto = inspect || (!floorIsHardware(target.product) && checkDescription && floorSaleCouldRaisePrice(cur, target, sale));
+  const requirePhoto = inspect || sale.checkHighPair || (!floorIsHardware(target.product) && checkDescription && floorSaleCouldRaisePrice(cur, target, sale));
   if (!ambiguous && !photos.length && !checkDescription) return original;
   let photoIssue, detail;
   // Do not start another paid photo request for a discarded scan. A
@@ -7398,7 +7398,7 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
       if (checkDescription) notes.push(review.descriptionRead ? 'AI checked seller description' : 'Seller description unavailable');
       if (ambiguous && value === candidate) notes.push(`AI checked eBay status · ${result.statusText}`);
       if (photos.length || requirePhoto) notes.push(review.photo === 'consistent' ? 'AI checked listing photos' : 'Listing photos inconclusive');
-      return { ...value, ...(original.state === 'sold' && havePhotos && review.photo === 'consistent'
+      return { ...value, ...(ambiguous && value === candidate ? { inferredStatus:true } : {}), ...(original.state === 'sold' && havePhotos && review.photo === 'consistent'
         && review.observation && checkDescription ? { photoMatched:true } : {}), aiNote: notes.join(' · ') };
     } catch (err) {
       if (abandoned()) return { state:'unknown' };
@@ -7803,7 +7803,7 @@ function floorBasis(cur = floorCur, display = null) {
   const state = cur.targetedEbay;
   const historical = !!(driver?.sale.historicalInfo?.retained);
   const multiSold = driver?.sale.verification?.state === 'multi-sold';
-  const checking = !!(driver && state?.running && !['sold', 'multi-sold'].includes(driver.sale.verification?.state));
+  const checking = !!(state?.running && (state.checkingHigh || driver && !['sold', 'multi-sold'].includes(driver.sale.verification?.state)));
   if (display) {
     display.own = inspected[0];
     display.standard = inspected[1];
@@ -7812,7 +7812,8 @@ function floorBasis(cur = floorCur, display = null) {
   const checkedSales = inspected.flat();
   const photoHolds = checkedSales.filter(s => s.verification?.state === 'photo-unclear');
   const textSupport = driver?.sale.verification?.textSupport;
-  const evidenceWarning = textSupport ? 'No original photos \u00b7 ' + (textSupport === 'seller' ? 'seller description matched' : 'comparable sale matched')
+  const evidenceWarning = driver?.sale.pcSupport === 2 ? 'Above PriceCharting · only two verified eBay sales'
+    : textSupport ? 'No original photos \u00b7 ' + (textSupport === 'seller' ? 'seller description matched' : 'comparable sale matched')
     : '';
   const photoReview = photoHolds.length > 0 || !!evidenceWarning;
   const topHold = photoHolds.reduce((top, sale) => !top || top.price < sale.price ? sale : top, null);
@@ -7914,7 +7915,44 @@ function floorLoosePhotoCandidate(cur) {
   }
   return null;
 }
+// Rows are sorted by delivered price. Anchor each group at its highest
+// sale so overlapping pairs cannot chain into a wider three-sale group.
+function floorHighPeers(cur, rows, high, cutoff, today, planning = false) {
+  const peers = new Map();
+  for (const row of rows) {
+    if (row.price * 5 < high.price * 4) break;
+    const id = floorSaleKey(row), v = row.verification;
+    if (row.odd || row.mismatch || row.price > high.price || !/^\d{9,15}$/.test(id)
+      || !(row.date >= cutoff && row.date <= today) || row.searchVerification?.state === 'offer'
+      || row.directEbay && row.shipping == null || row.historicalCandidate) continue;
+    if (cur.condition === 'cib' && row.cibUsedEvidence && floorExplicitLooseMedia(row.title, cur.product)) continue;
+    const verified = v?.state === 'sold' && !v.textSupport && !v.needsComparable && !v.inferredStatus
+      && v.price === (row.itemPrice ?? row.price) && !floorSaleEvidenceChanged(row, v);
+    if (verified || planning && (!v || v.state === 'search')) peers.set(id, row);
+  }
+  return [...peers.values()];
+}
+function floorHighCandidate(cur) {
+  if (cur.pick != null || cur.typed != null || (cur.targetedEbay?.highChecks || 0) >= 4) return null;
+  const { cutoff, today } = floorSaleAgeWindow();
+  for (const holder of [cur, cur.standardGame]) {
+    if (!holder) continue;
+    const target = holder === cur ? cur : {...holder, condition:cur.condition};
+    const rows = floorSales(target);
+    for (const high of rows) {
+      if (!high.outlier?.pcMarket && !high.pcSupport) continue;
+      if (high.pcSupport >= 3 || high.price < floorResearchMinimum(target, rows)) break;
+      const peers = floorHighPeers(target, rows, high, cutoff, today, true);
+      if (peers.length < 2 || !peers.includes(high)) continue;
+      const sale = peers.find(s => !holder.ebayChecks?.results?.[floorSaleKey(s)]);
+      if (sale) return {target, holder, key:floorSaleKey(sale), sale:{...sale, checkHighPair:true}};
+    }
+  }
+  return null;
+}
 function floorEbayCandidates(cur, limit, early = false) {
+  const high = limit > 0 && floorHighCandidate(cur);
+  if (high) return [high];
   const copy = value => ({ ...value, ebayChecks: { ...value.ebayChecks, results: { ...value.ebayChecks?.results } } });
   const shadow = copy(cur);
   if (cur.standardGame) shadow.standardGame = copy(cur.standardGame);
@@ -8007,6 +8045,8 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
       const candidates = next();
       if (!candidates.length) break;
       state.attempts += candidates.length;
+      state.checkingHigh = !!candidates[0].sale.checkHighPair;
+      if (state.checkingHigh) state.highChecks = (state.highChecks || 0) + 1;
       if (candidates[0].sale.inspectCartridge) state.cartridgeChecks = (state.cartridgeChecks || 0) + 1;
       for (const { holder, key, prior, changedCard } of candidates) {
         if (changedCard) {
@@ -8031,7 +8071,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
         let value;
         // A source can finish while the helper is reading this item. Keep
         // the raw response for a later re-plan, never a half-reviewed sale.
-        const superseded = () => holder === cur && !prior
+        const superseded = () => holder === cur && !prior && !sale.checkHighPair
           && (sale.price < floorGs(cur.product) || sale.price < floorAmazonLowest(cur))
           && sale.price < floorResearchMinimum(cur, cur.amazon?.found && !floorGsFor(cur) ? floorSales(cur) : null);
         try {
@@ -8294,7 +8334,14 @@ function floorSales(cur = floorCur, previewMatches = false) {
   if (Number.isFinite(pcLimit)) {
     for (const sale of sales) {
       if (!sale.odd && Number.isFinite(sale.price) && sale.price > pcLimit) {
-        sale.outlier = { pcMarket, pcLimit };
+        const peers = floorHighPeers(cur, sales, sale, cutoff, today);
+        if (peers.length >= 2 && peers.includes(sale)) {
+          for (const peer of peers) {
+            if (peer.price <= pcLimit) continue;
+            peer.pcSupport = Math.max(peer.pcSupport || 0, peers.length);
+            delete peer.outlier;
+          }
+        } else if (!sale.pcSupport) sale.outlier = { pcMarket, pcLimit };
       }
     }
   }
@@ -8345,6 +8392,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
       const threshold = Math.max(median * FLOOR_SALE_CLUSTER_MEDIAN_RATIO, below * ratio, below + gap);
       if (relaxedToys ? lowest < threshold : lowest <= threshold + FLOOR_PRICE_CUTOFF_BUFFER) continue;
       for (const sale of normal.slice(0, count)) {
+        if (sale.pcSupport) continue;
         sale.outlier = { nextPrice: below, lowerCount: normal.length - count, median, groupCount: count };
       }
       break;
@@ -9310,7 +9358,7 @@ function floorTitleIdentityMismatch(title, product) {
     // Leave other words after "genuine" subject to normal title checks.
     tail = tail.replace(/^genuine (?=(?:game )?(?:cartridge|cart|dis[ck]|umd) only\b)/, '');
     // Keep named editions and other words. The adjective describes only the media here.
-    tail = tail.replace(/^pristine (?=(?:cart(?:ridge)?|dis[ck]|umd) only\b)/, '');
+    tail = tail.replace(/^pristine (?=(?:cart(?:ridge)?|dis[ck]|umd) only\b|tested(?: 1(?:y| yr| year) guarantee)?$)/, '');
     // "Black" alone is not proof of a black-label printing. Keep the
     // next word when it names another game (Black Flag, Black Ops).
     const color = /^black ([a-z]{3,})\b/.exec(tail);
@@ -12469,6 +12517,9 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (picked?.mismatch) checks.push(`Manually included listing: ${picked.mismatch}`);
   const amazonMismatch = floorAmazonMismatch(cur);
   if (amazonMismatch) checks.push(`Amazon excluded from pricing: ${amazonMismatch}. Review the linked listing`);
+  for (const s of sales.filter(s => s.pcSupport)) {
+    checks.push(`${money(s.price)} above PriceCharting — corroborated by eBay · ${s.pcSupport} verified sales within 25%${s.pcSupport === 2 ? ' · review' : ''}`);
+  }
   for (const s of sales.filter((s) => s.outlier)) {
     const comparison = s.outlier.pcMarket
       ? `above ${FLOOR_SALE_PC_LIMIT_RATIO}× PriceCharting ${GAME_CONDITIONS[cur.condition]} ${money(s.outlier.pcMarket)} (including $2 buffer: ${money(s.outlier.pcLimit)})`
@@ -13064,6 +13115,7 @@ function* floorPossibleBases(cur, quick) {
 }
 
 function floorShelfSettled(cur, b) {
+  if (cur.targetedEbay?.running && cur.targetedEbay.checkingHigh) return false;
   if (b.waiting || b.need || !(b.basis > 0)) return false;
   if (['switchgs', 'msrp', 'typed'].includes(b.from)) return true;
   if (floorToyFamily(cur.product) || rhythmKind(cur.product['product-name']) === 'bundle' || cur.pick != null) return false;
@@ -13233,7 +13285,7 @@ function floorOriginalSaleUrl(url) {
 }
 function floorSaleTable(rows, b, selectable = true) {
   return `<table class="floor-sales"><tbody>${rows.map(s => `<tr${selectable ? ` data-sale="${s.i}"` : ''} class="${['sale', 'pcsale'].includes(b.from) && b.sale?.i === s.i ? 'picked' : ''}${s.odd || s.outlier ? ' odd' : ''}">
-    <td class="num">${money(s.price)}</td>
+    <td class="num">${money(s.price)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay · ${s.pcSupport} sales${s.pcSupport === 2 ? ' · review' : ''}</span>` : ''}</td>
     <td>${s.url ? `<a href="${esc(floorOriginalSaleUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.titlePhoto ? ' <span class="badge info" title="' + esc(s.titlePhoto.detail || '') + '">' + esc(s.titlePhoto.label) + '</span>' : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
     <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>Direct eBay · ${esc(s.conditionText)}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
@@ -13696,7 +13748,7 @@ function renderFloorPricer() {
             <li>Amazon is reference only when it exceeds twice the higher eligible eBay or GameStop price plus $2. One eligible comparison is enough. With neither, this limit does not apply.</li>
             <li>Games with a valid sale and either sold or lowest Amazon above $502 ($500 + $2 buffer): use sold evidence and the GameStop minimum; Amazon is reference-only.</li>
             <li>Amazon: use the lowest eligible offer for the selected condition, including shipping.</li>
-            <li>General price exclusions allow a $2 buffer, including Renewed above 2× PriceCharting and sales above 3× PriceCharting. Specific premiums stay intact.</li>
+            <li>General price exclusions allow a $2 buffer, including Renewed above 2× PriceCharting and sales above 3× PriceCharting. Full research allows higher sales when distinct verified eBay sales agree within 25% of the lowest total. Two require review. Three or more use normal pricing. Specific premiums stay intact.</li>
             <li>When Renewed supplies the Amazon reference, compare it with eligible eBay sales and GameStop using the normal shelf-pricing rules.</li>
             <li>Outside the recent Switch fixed-price rule, specific premiums and deductions take priority. PriceCharting is the last fallback.</li>
             <li>General high-sale outlier filters do not apply when a specific pricing rule matches. Invalid listings remain excluded.</li>

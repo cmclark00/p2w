@@ -958,6 +958,15 @@ The site's **only server-side code**. Everything else is static.
     a reviewed row or type a price. This excludes evidence, not a final shelf
     price cap: eligible Amazon/GameStop and specific premiums still apply.
     Toys-to-life keep their specific pricing and looser outlier policies.
+    Full research can lift this cutoff for recent matching sales on distinct
+    eBay item IDs with confirmed original sold prices. The highest total must
+    be at most 125% of the lowest in one group, including known shipping.
+    A peer below the cutoff can count. No chaining, hidden offers, multi-sold
+    estimates, inferred status, text fallbacks or unknown direct shipping.
+    Two sales require review when driving the price. Three or more follow
+    normal pricing. Do not reject a corroborated high pair again as a median
+    group. Check up to four additional originals for plausible groups using
+    normal pacing and outage handling. Quick pricing keeps its unverified cap.
     PC-rejected rows do not support recent-sales counts or median/gap checks.
     General price-only exclusion thresholds allow a $2 grace above their
     calculated limit (`FLOOR_PRICE_CUTOFF_BUFFER`). The 3× PC guard, isolated

@@ -5199,6 +5199,78 @@ test('3x PriceCharting excludes every sale at the boundary using only the select
   }
 });
 
+test('Pristine Tested warranty language keeps real PS2 candidates subject to original verification', () => {
+  const product={...item,'console-name':'Playstation 2','product-name':'Ratchet Deadlocked','cib-price':1649};
+  const card={date:invoke('floorSaleAgeWindow').today,conditionText:'New (Other)',state:'sold'};
+  const sales=[
+    {...card,id:'356524439975',title:'Ratchet Deadlocked - Sony Playstation 2 PS2 Pristine Tested 1Y Guarantee',price:5999,shipping:0},
+    {...card,id:'157786502232',title:'Ratchet Deadlocked PS2 Sony PlayStation 2 Complete CIB Black Label',price:4000,shipping:1020}
+  ].map(s=>({...s,url:'https://www.ebay.com/itm/'+s.id}));
+  const results={'157786502232':{state:'sold',price:4000}};
+  const x=cur(product,{sales:{cib:[]},directEbay:{result:{state:'ready',sales}},ebayChecks:{results}});
+  assert.equal(invoke('floorEbayCandidates',x,1)[0]?.key,sales[0].id);
+  assert.equal(invoke('floorBasis',x).basis,5020);
+  results[sales[0].id]={state:'multi-sold',price:5999,unitsSold:3};
+  assert.equal(invoke('floorBasis',x).basis,5020);
+  results[sales[0].id]={state:'sold',price:5999};
+  assert.equal(invoke('floorBasis',x).basis,5999);
+  assert.equal(invoke('floorBasis',x).ebayReview,true);
+  sales[1].shipping=null;
+  assert.ok(invoke('floorSales',x)[0].outlier);
+  for(const name of ['Ratchet Deadlocked','Tekken 4','Jak and Daxter']){
+    const p={...product,'product-name':name};
+    const check=title=>invoke('floorSaleListingMismatch',{title,directEbay:true},p);
+    const title=sales[0].title.replace('Ratchet Deadlocked',name);
+    assert.equal(check(title),null);
+    assert.ok(check(title+' Greatest Hits'));
+    assert.ok(check(title.replace('Pristine Tested','Pristine Edition')));
+  }
+});
+
+test('Tekken 4 and Ratchet Deadlocked need distinct verified high sales in one 25% band', () => {
+  const date=invoke('floorSaleAgeWindow').today;
+  function sample(name, prices) {
+    const product={...item,'console-name':'Playstation 2','product-name':name,'cib-price':1498};
+    const results={};
+    const cib=prices.map((price,i)=>{
+      const id=String(123456789000+i);
+      results[id]={state:'sold',price};
+      return {title:name+' PS2 complete',date,price,url:'https://www.ebay.com/itm/'+id};
+    });
+    return cur(product,{sales:{cib},ebayChecks:{results}});
+  }
+  const tek=sample('Tekken 4',[5499,5247,4499]);
+  const basis=x=>invoke('floorBasis',x);
+  assert.equal(basis(tek).basis,5499);
+  assert.equal(basis(tek).sale.pcSupport,3);
+  assert.ok(!basis(tek).ebayReview);
+  delete tek.ebayChecks.results['123456789002'];
+  assert.equal(basis(tek).sale.pcSupport,2);
+  assert.equal(basis(tek).ebayReview,true);
+  assert.match(basis(tek).checks.join(' '),/corroborated by eBay/);
+  tek.ebayChecks.results={};
+  assert.equal(invoke('floorEbayCandidates',tek,1)[0].key,'123456789000');
+  tek.ebayChecks.results['123456789000']={state:'sold',price:5499};
+  assert.equal(invoke('floorEbayCandidates',tek,1)[0].key,'123456789001');
+  assert.equal(basis(tek).basis,4499);
+  for(const proof of [{state:'offer'},{state:'multi-sold',price:5247},{state:'sold',price:5246},
+    {state:'sold',price:5247,textSupport:'sale'},{state:'unknown'}]){
+    tek.ebayChecks.results['123456789001']=proof;
+    assert.ok(invoke('floorSales',tek)[0].outlier);
+  }
+  const ratchet=prices=>sample('Ratchet Deadlocked',prices);
+  assert.equal(basis(ratchet([5999,4800])).basis,5999);
+  assert.equal(basis(ratchet([5999,4800,3900])).sale.pcSupport,2);
+  assert.ok(invoke('floorSales',ratchet([5999,4799]))[0].outlier);
+  const duplicate=ratchet([5999,5999]);
+  duplicate.sales.cib[1].url=duplicate.sales.cib[0].url;
+  assert.ok(invoke('floorSales',duplicate)[0].outlier);
+  const wrong=ratchet([5999,5100]);
+  wrong.sales.cib[1].title+=' Greatest Hits';
+  assert.ok(invoke('floorSales',wrong)[0].outlier);
+  assert.equal(basis(sample('Final Fantasy X',[5700,5200,1800,1600,1500])).basis,5700);
+});
+
 test('PriceCharting guard works with one sale, preserves fallbacks, premiums and staff overrides', () => {
   const product={...item,'product-name':'Final Fantasy IX','cib-price':3000,'gamestop-price':2000};
   const example=highSaleCur([12000,10000,9201,6000,5500,5000],product);
