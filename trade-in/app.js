@@ -6446,7 +6446,17 @@ function floorShortRetryEvidence(backup, cur) {
       && proof.saleCard.total === row.price + (row.shipping || 0)
       && !floorSaleEvidenceChanged({ ...row, directEbay:true, price:proof.saleCard.total }, proof);
   });
-  return { offered, confirmed, keep:short?.keep, query:short?.query, at:short?.readAt ?? backup.openedAt };
+  const unreadable = [...primary, ...(short?.sales || [])].filter(row =>
+    row.state === 'sold' && !offered.has(row.id) && cur.ebayChecks?.results?.[row.id]?.retryUnreadable);
+  return { offered, confirmed, unreadable, keep:short?.keep, query:short?.query, at:short?.readAt ?? backup.openedAt };
+}
+// A refreshed card can move between ranked and supplemental results.
+// Only schedule a new original read. Never copy a verdict onto the fresh card.
+function floorPlanUnreadableRetry(cur, state, row, prior) {
+  const verdict = cur.ebayChecks?.results?.[row.id];
+  if (row.state === 'sold' && verdict?.retryUnreadable && verdict.skipped && verdict.state === 'unknown'
+    && prior?.unreadable?.some(old => floorSameSearchTransaction(old, row)))
+    (state.retryOriginals ||= new Map()).set(row.id, verdict);
 }
 // On an explicit refresh the price can change under the same item ID.
 // The previous sold proof no longer qualifies. Let the ordinary planner
@@ -6468,6 +6478,12 @@ function floorPlanChangedOriginal(cur, state, row, prior) {
 // A temporary error isn't evidence that the query was too specific.
 const floorSearchServiceError = result => result?.issues?.some(issue => issue.code === 'service-error');
 const floorMarksBySearch = new WeakMap();
+function floorPlayStationSearch(product) {
+  const query = floorEbaySearchQuery(product);
+  if (!/ PS[12]$/.test(query) || !floorSearchTitleWords(product).length) return '';
+  const expanded = query.replace(/ PS([12])$/, ' PlayStation $1');
+  return expanded.length <= 180 ? expanded : '';
+}
 async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   const state = cur.directEbay;
   if ([state.result, state.standard?.result].some(r => r?.interruptedAt || floorSearchServiceError(r))) return;
@@ -6477,7 +6493,12 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   if (!request || !helper?.search || !floorAiGame(cur) || state.loading || state.shortSearch || state.result?.state !== 'ready'
     || cur.fullLoading || cur.salesLoading || (!cur.sales && !cur.salesError)) return;
   const words = floorSearchTitleWords(cur.product);
-  if (words.length < 2 || floorRecentMatchingCount(floorSales(cur)) >= FLOOR_RECENT_SALE_MIN) return;
+  const alternate = floorPlayStationSearch(cur.product);
+  if (!alternate && words.length < 2) return;
+  const sales = floorSales(cur);
+  const enough = floorRecentMatchingCount(sales) >= FLOOR_RECENT_SALE_MIN;
+  // A catalog sale alone says nothing about coverage of the direct query.
+  if (enough && (!alternate || sales.some(s => s.directEbay && floorEbaySearchMatches(s)))) return;
   const attempt = state.shortSearch = { pending:true };
   const prior = state.shortRetry;
   delete state.shortRetry;
@@ -6487,7 +6508,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   try {
     cur.marketWindow?.activity?.();
     let keep;
-    try {
+    if (!enough && words.length >= 2) try {
       const proposal = await request('floor/ai-search', { method:'POST', signal:AbortSignal.timeout(15000),
         body:{ game:cur.product['product-name'], platform:cur.product['console-name'], words } });
       keep = proposal?.keep;
@@ -6503,9 +6524,9 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
       keep = prior.keep;
     }
     if (stopped()) return;
-    const query = floorShortQuery(cur.product, keep);
+    const query = floorShortQuery(cur.product, keep) || alternate;
     if (!query) return;
-    attempt.keep = [...keep];
+    if (query !== alternate) attempt.keep = [...keep];
     attempt.query = query;
     const page = await helper.search(query, 1, !!state.refreshPages, cur.marketWindow?.ebayController?.signal);
     if (stopped()) return;
@@ -6521,6 +6542,8 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
     const offerMarks=floorMarksBySearch.get(state);
     if(offerMarks)attempt.sales=offerMarks.page(page);
     attempt.partial = !!(page.partial || page.skipped || attempt.sales.length !== page.sales.length);
+    if (state.refreshPages && prior?.unreadable?.length)
+      for (const row of attempt.sales) floorPlanUnreadableRetry(cur, state, row, prior);
     if (state.refreshPages && prior?.query === query && prior.confirmed.length) {
       const earlier = new Map(prior.confirmed.map(row => [row.id, row]));
       const primaryIds = new Set(state.result.sales.map(row => row.id));
@@ -7175,12 +7198,8 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       && !state.result.interruptedAt && !floorSearchServiceError(state.result)) {
       const prior = new Map((state.backup.result.sales || []).map(row => [row.id, row]));
       for (const row of state.result.sales) {
-        const verdict = cur.ebayChecks?.results?.[row.id], old = prior.get(row.id);
-        floorPlanChangedOriginal(cur, state, row, old);
-        if (verdict?.retryUnreadable && verdict.skipped && verdict.state === 'unknown'
-          && old?.state === 'sold' && row.state === 'sold' && floorSameSearchTransaction(old, row)) {
-          (state.retryOriginals ||= new Map()).set(row.id, verdict);
-        }
+        floorPlanChangedOriginal(cur, state, row, prior.get(row.id));
+        floorPlanUnreadableRetry(cur, state, row, state.shortRetry);
       }
     }
     delete state.backup;
@@ -7191,7 +7210,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     // Staff and the original-item checker can use the completed evidence while
     // the shared snapshot is saving. Surface any late write failure on this item.
     if (cacheWrites.length) {
-      if(!stopped() && aiRequest && helper?.search && floorAiGame(cur) && !state.shortSearch && floorPendingHistory(cur) && floorSearchTitleWords(cur.product).length>=2){
+      if(!stopped() && aiRequest && helper?.search && floorAiGame(cur) && !state.shortSearch && floorPendingHistory(cur) && (floorSearchTitleWords(cur.product).length>=2 || floorPlayStationSearch(cur.product))){
         floorWaitingWrites.set(state,{at:Date.now(),key:floorSearchEvidenceKey(cur),jobs:cacheWrites});
       }else if(!stopped())await Promise.all(cacheWrites.map(commit=>commit()));
       if (state.cacheNote && !stopped()) progress();
@@ -13182,7 +13201,8 @@ function* floorPossibleBases(cur, quick) {
     && (quick || ['sold', 'multi-sold'].includes(s.verification?.state) && s.date >= cutoff && s.date <= today));
   const search = cur.directEbay?.result;
   if (!quick && search?.state === 'ready' && !cur.directEbay.shortSearch && floorAiGame(cur)
-    && floorSearchTitleWords(cur.product).length > 1 && floorRecentMatchingCount(stable) < FLOOR_RECENT_SALE_MIN) {
+    && ((floorSearchTitleWords(cur.product).length > 1 && floorRecentMatchingCount(stable) < FLOOR_RECENT_SALE_MIN)
+      || (floorPlayStationSearch(cur.product) && (!stable.some(s => s.directEbay) || floorRecentMatchingCount(stable) < FLOOR_RECENT_SALE_MIN)))) {
     yield null; // Further exclusions can trigger discovery of an unseen higher sale.
     return;
   }

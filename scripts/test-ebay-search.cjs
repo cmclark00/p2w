@@ -561,6 +561,37 @@ async function checkScarfaceShortSearch() {
   enough.directEbay={condition:'cib',result:ready([primarySale,recovered,scarRow(9,primarySale.title)])};
   await scanScar(enough);
   assert.equal(proposals,1,'Three distinct recent matches are sufficient');
+  for (const [name,system,number] of [['Blood Omen Legacy of Kain','Playstation',1],['Tekken 4','Playstation 2',2]]) {
+    const p={...scarface,'product-name':name,'console-name':system};
+    const primary=name+' PS'+number, expanded=name+' PlayStation '+number;
+    const card=scarRow(90,expanded+' Complete CIB');
+    for (const mode of ['same','changed','offer','catalog','moved']) {
+      const c=makeScar(p), queries=[];
+      if (mode==='catalog') c.sales.cib=[91,92,93].map(n=>({...scarRow(n,card.title),price:2000}));
+      let refresh=false;
+      const scan=()=>invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{search:async q=>{
+        queries.push(q);
+        if(q===primary)return ready(refresh&&mode==='moved'?[card]:[]);
+        return ready([!refresh?card:mode==='changed'?{...card,price:5100}:mode==='offer'?{...card,state:'offer'}:card]);
+      }},null,async()=>({keep:[]}));
+      await scan();
+      assert.deepEqual(queries,[primary,expanded],mode);
+      const row=rows(c).find(s=>s.id===card.id);
+      assert.equal(row.verification.state,'search');
+      assert.equal(invoke(ctx,'floorEbayResult',row,p,card,'cib').state,'sold');
+      if(mode==='catalog')continue;
+      const proof={state:'unknown',skipped:true,retryUnreadable:true,price:row.price};
+      c.ebayChecks={results:{[card.id]:proof}};
+      assert.equal(invoke(ctx,'floorEbayCandidates',c,1).length,0);
+      invoke(ctx,'prepareFloorSearchRetry',c);
+      refresh=true;
+      await scan();
+      const next=invoke(ctx,'floorEbayCandidates',c,1);
+      assert.equal(next.length,mode==='same'||mode==='moved'?1:0,mode);
+      if(next.length) assert.equal(next[0].prior,proof);
+      assert.equal(c.ebayChecks.results[card.id],proof);
+    }
+  }
   for (const [name,platform,bad,good,expected] of [
     ['Wii Sports Resort','Wii',[0],[0,1],'Wii Sports'],
     ['Mario Kart Wii','Wii',[2],[0,1],'Mario Kart Wii'],
@@ -682,7 +713,8 @@ async function checkScarfaceShortSearch() {
       const get=()=>invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{
         search:async(q,page,refresh,signal,worldwide)=>{
           assert.equal(worldwide,false,'Both ranked and short searches use North America');
-          reads.push([q===small,!!refresh]);
+          const alternate=stage && mode==='no-proposal' && system==='Playstation' && q===name+' PlayStation 1';
+          reads.push([alternate?'expanded':q===small,!!refresh]);
           if(q!==small)return ready([stage && mode==='relisted'?{...visible,date:new Date(Date.now()-86400000).toISOString().slice(0,10),price:7950}:visible,lower]);
           if(!stage)return {...ready([extra,hidden]),checkedAt:Math.floor(Date.now()/1000)};
           if(mode==='removed'||mode==='relisted'||mode==='suggestion-removed')return ready([]);
@@ -706,7 +738,9 @@ async function checkScarfaceShortSearch() {
       stage++;
       invoke(ctx,'prepareFloorSearchRetry',c);
       await get();await get();
-      assert.deepEqual(reads,[[false,false],[true,false],[false,true],...(['no-proposal','suggestion-expired'].includes(mode)?[]:[[true,true]])]);
+      const followup=mode==='no-proposal' && system==='Playstation' ? [['expanded',true]]
+        : ['no-proposal','suggestion-expired'].includes(mode)?[]:[[true,true]];
+      assert.deepEqual(reads,[[false,false],[true,false],[false,true],...followup]);
       const refreshed=rows(c).find(s=>s.id===item.id);
       assert.equal(refreshed.searchVerification.state,mode==='relisted'?'search':'offer',mode);
       const kept=['offline','partial','suggestion-failed'].includes(mode);
