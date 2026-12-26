@@ -313,8 +313,8 @@ function engine(request) {
       e.run("floorCur={product:p,condition:'loose',quickPricingEnabled:true,quickSales:{sales:{loose:samples}},typed:null}; const tested=floorCur");
       const go="checkFloorQuickLoose(tested,()=>floorCur===tested,getSeller,helper)";
       const checking=e.run(go);await tick();
-      assert.equal(timers.length,1);
-      assert.equal(timers[0].ms,5500);
+      assert.deepEqual(timers.map(t=>t.ms),action==='error'?[5500,3000]:[5500],
+        'Quick Loose keeps one deadline and paired error pages share one recovery timer');
       if(action==='timeout') timers[0].fn();
       if(action==='cancel') e.run('releaseFloorCard()');
       await checking;

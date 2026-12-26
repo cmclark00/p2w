@@ -1286,8 +1286,12 @@ The site's **only server-side code**. Everything else is static.
     separate reader timer once for the expected tab and URL. The overall
     limits are 40s for a search and 32s for an item including queue time.
     Count skipped cards only for page load progress. Keep them unverified.
-    Error pages pause automatic item and search requests in the pricing tab
-    for three seconds. Keep the warning without reloading a partial page if
+    After an eBay error page, pause helper reads in this pricing tab for
+    three seconds, then allow one recovery request at a time. Another error
+    page pauses new helper tabs for one minute across games, including loose
+    and title photo checks. Shared cache lookups still run. Never treat a
+    paused request as a sale or automatically retry it during the pause.
+    Keep the warning without reloading a partial page if
     at least ten valid rows per skipped card include an eligible direct match.
     Otherwise app.js retries a failed/unverified/partial page once,
     bypassing that query/page's cached result. Successful pages remain cached;

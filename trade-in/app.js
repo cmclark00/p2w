@@ -6573,21 +6573,43 @@ function floorComparisonRead(cur, cache, parts, fetchRaw, reusable) {
   pending.then(value => { if (!reusable(value)) discard(); }, discard);
   return pending;
 }
-// A temporary eBay error affects all automatic reads on this pricing page.
-// Let the existing retry delay overlap the pause. Keep the handshake, cache
-// lookups and other sources moving. Never carry a failed verdict forward.
+// Share one recovery probe across search, item and photo reads in this tab.
+// Check the shared cache before entering this gate. Never cache an outage as a sale.
 const floorEbayPauses = new WeakMap();
+const FLOOR_EBAY_COOLDOWN_MS = 60000;
+function floorEbayCooldown(helper = globalThis.window?.P2WEbayHelper) {
+  return Math.max(0, (floorEbayPauses.get(helper)?.until || 0) - Date.now());
+}
 async function floorPacedEbayRead(helper, signal, request) {
-  while (floorEbayPauses.has(helper) && !signal?.aborted) await floorEbayPauses.get(helper);
-  if (signal?.aborted) return {state:'unknown', reason:'cancelled'};
-  const value = await request();
-  if (value?.serviceError || value?.reason === 'ebay-service-error') {
-    const pause = delay(3000).then(() => {
-      if (floorEbayPauses.get(helper) === pause) floorEbayPauses.delete(helper);
-    });
-    floorEbayPauses.set(helper, pause);
+  let gate;
+  while (!signal?.aborted && (gate = floorEbayPauses.get(helper))) {
+    if (floorEbayCooldown(helper)) {
+      return {state:'unknown', serviceError:true, reason:'ebay-service-error', paused:true, sales:[]};
+    }
+    if (!gate.wait) break;
+    await gate.wait;
   }
-  return value;
+  if (signal?.aborted) return {state:'unknown', reason:'cancelled'};
+  let release;
+  if (gate) gate.wait = new Promise(resolve => { release = resolve; });
+  try {
+    const value = await request();
+    if (value?.serviceError || value?.reason === 'ebay-service-error') {
+      if (gate) gate.until = Date.now() + FLOOR_EBAY_COOLDOWN_MS;
+      else if (!floorEbayPauses.has(helper)) {
+        // Two errors already in flight belong to the same incident.
+        const first = {};
+        first.wait = delay(3000).then(() => { first.wait = null; });
+        floorEbayPauses.set(helper, first);
+      }
+    } else if (gate && !signal?.aborted && value && !value.disconnected
+        && (value.state === 'ready' || value.id && value.reason !== 'cancelled')) {
+      floorEbayPauses.delete(helper);
+    }
+    return value;
+  } finally {
+    if (gate) { gate.wait = null; release(); }
+  }
 }
 function floorComparisonReader(cur, helper) {
   if (!helper?.search) return helper;
@@ -6966,7 +6988,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         && validSales(value).length === value.sales.length
         && floorSales({ ...evidence, product, condition, directEbay:{ result:{...value, sales:validSales(value)} } })
           .some(s => s.directEbay && floorEbaySearchMatches(s));
-      if (value?.disconnected || (value?.state !== 'unavailable' && (!validPage(value, page) || unreadable(value) && !usefulPartial))) {
+      if (!value?.paused && (value?.disconnected || (value?.state !== 'unavailable' && (!validPage(value, page) || unreadable(value) && !usefulPartial)))) {
         const first = value;
         // Protect readable cards even if the staff deadline expires while
         // waiting for the refresh. Keep the cursor BEFORE this partial page.
@@ -7404,7 +7426,7 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
   try {
     if (!helper || !await helper.available()) { checks.unavailable = true; return checks; }
     if (cancelled()) return checks;
-    const result = await helper.check(sale.url);
+    const result = await floorPacedEbayRead(helper, null, () => cancelled() ? null : helper.check(sale.url));
     if (!cancelled()) {
       if (result?.reason === 'ebay-service-error') {
         checks.serviceError = true;
@@ -7591,7 +7613,8 @@ function checkFloorQuickLoose(cur, active = () => true, request = api, helper = 
         if (!originals.has(item)) {
           originals.set(item, Promise.allSettled([
             read(() => request('floor/loose-description', { params: { item }, signal })),
-            read(() => cur.quickLooseServiceError ? undefined : helper?.checkTargeted(sale.url, signal))
+            read(() => cur.quickLooseServiceError || !helper ? undefined :
+              floorPacedEbayRead(helper, signal, () => active() ? helper.checkTargeted(sale.url, signal) : undefined))
           ]));
         }
         const [seller, original] = await originals.get(item);
@@ -8021,7 +8044,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
           if (superseded()) { delete holder.ebayChecks.results[key]; return; }
           // One delayed retry per lookup, shared across sale pairs. A repeated
           // service failure is a source outage, not evidence against the game.
-          if (result?.reason === 'ebay-service-error' && !state.serviceRetried) {
+          if (result?.reason === 'ebay-service-error' && !result.paused && !state.serviceRetried) {
             state.serviceRetried = true;
             await delay(1500);
             if (stopped()) return;
@@ -12815,7 +12838,8 @@ async function floorCheckTitlePhoto(cur, state, sale, active) {
   if (helper?.checkTargeted) {
     // The helper already bounds navigation and expansion of archived
     // listings. Cutting it off before the reader finishes loses the gallery.
-    try { original = await helper.checkTargeted(sale.url, state.photoController?.signal); }
+    const signal = state.photoController?.signal;
+    try { original = await floorPacedEbayRead(helper, signal, () => active() ? helper.checkTargeted(sale.url, signal) : null); }
     catch (_) { /* The server can still read the original gallery. */ }
   }
   if (!active()) return;
@@ -13596,6 +13620,7 @@ function renderFloorPricer() {
         ${deadGameNotice(p['product-name'], p['console-name'])}
         ${result ? `<div class="floor-math muted">${esc(floorMath(b, result))}</div>` : ''}
         ${result && b.from === 'sale' && b.highSaleWarning ? `<p class="floor-need">${esc(b.highSaleWarning)}</p>` : ''}
+        ${floorEbayCooldown() && !quick ? '<p class="floor-need">Repeated eBay errors. New eBay tabs pause for one minute. Cached evidence remains available. Retry after the pause.</p>' : ''}
         ${b.waiting ? `<p class="muted small-print"><span class="spinner"></span>${estimate ? 'Estimate may change · ' : ''}${b.checkingLoose ? 'Checking original listings for loose condition…' : b.cibWaiting ? 'Checking CIB comparison…' : b.checkingTitlePhoto ? 'Checking original listing photos…' : b.aiChecking ? 'Checking listing titles…' : b.ebayChecking || cur.targetedEbay?.running ? 'Checking eBay sales…' : cur.fullLoading ? 'Checking product…' : b.from === 'msrp' ? 'Checking MSRP…' : !cur.sales && !cur.salesError ? 'Checking sold prices…' : cur.salesLoading ? 'Checking related editions…' : floorGs(cur.product) && cur.gamestopStock?.state === 'loading' ? 'Checking GameStop stock…' : cur.directEbay?.loading ? 'Searching eBay sold listings…' : 'Checking Amazon…'}</p>` : ''}
         ${b.need ? `<p class="floor-need">${b.ownerReview ? 'Set aside for owner review. See review notes.' : esc(b.need)}</p>` : ''}
         ${b.cibReview && !quick && !cur.marketWindow.expired && floorCibEbayFailure(cur)
