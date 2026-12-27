@@ -11,7 +11,7 @@ function ebayTarget(value) {
   } catch (_) { return null; }
 }
 const ebayUnknown = () => ({ state: 'unknown', source: 'browser-helper', checkedAt: Math.floor(Date.now() / 1000) });
-async function finishEbay(job, result) {
+async function finishEbay(job, result, timedOut = false) {
   if (job.done) return;
   job.done = true; clearTimeout(job.timer); clearTimeout(job.queueTimer); ebayJobs.delete(job.target.id);
   if (job.running) ebayRunning--;
@@ -37,8 +37,8 @@ async function finishEbay(job, result) {
   else if (job.waiters.length && job.running) ebayCache.set(job.target.id, value);
   if (ebayCache.size > 500) ebayCache.delete(ebayCache.keys().next().value);
   if (job.tabId != null) globalThis.recordEbayRead?.('item', job.startedAt,
-    !job.waiters.length ? 'cancelled' : value.reason === 'ebay-service-error' ? 'error' :
-    value.state === 'unknown' ? 'unreadable' : 'read', job.target.id, result?.ref);
+    !job.waiters.length ? 'cancelled' : timedOut ? (job.readerReady ? 'reader-timeout' : 'tab-timeout') : value.reason === 'ebay-service-error' ? 'error' :
+    value.state === 'unknown' ? 'unreadable' : 'read', job.target.id, result?.ref, result?.httpStatus);
   for (const { respond } of job.waiters) respond(value);
   if (job.tabId != null) try { await chrome.tabs.remove(job.tabId); } catch (_) { /* already closed */ }
   pumpEbay();
@@ -86,7 +86,7 @@ function pumpEbay() {
     if (job.running || job.done) continue;
     job.running = true; ebayRunning++;
     job.startedAt = Date.now();
-    job.timer = setTimeout(() => finishEbay(job, null), 20000);
+    job.timer = setTimeout(() => finishEbay(job, null, true), 20000);
     chrome.tabs.create({ url: job.target.url, active: false }).then(async tab => {
       job.tabId = tab.id;
       if (job.done) { try { await chrome.tabs.remove(tab.id); } catch (_) {} return; }
@@ -115,7 +115,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const job = { target, waiters: [{ owner: sender.tab.id, nonce: message.nonce, respond }], done: false };
     // Eight requests at two per wave can exceed the client
     // deadline. Bound queue + active time, not just time in the tab.
-    job.queueTimer = setTimeout(() => finishEbay(job, null), 32000);
+    job.queueTimer = setTimeout(() => finishEbay(job, null, true), 32000);
     ebayJobs.set(target.id, job);
     pumpEbay(); return true;
   }
@@ -129,7 +129,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       if (!job.readerReady) {
         job.readerReady = true;
         clearTimeout(job.timer);
-        job.timer = setTimeout(() => finishEbay(job, null), 12000);
+        job.timer = setTimeout(() => finishEbay(job, null, true), 12000);
       }
       readEbay(job);
     } else if (!job.statusRequested) {
@@ -142,7 +142,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       job.statusRequested = true;
       chrome.tabs.sendMessage(job.tabId, { type:'P2W_EBAY_ITEM_STATUS' }).then(status => {
         if (!job.done && !job.returnedToOriginal && status?.serviceError === true)
-          finishEbay(job, { state:'unknown', id:job.target.id, reason:'ebay-service-error', ref:status.ref });
+          finishEbay(job, { state:'unknown', id:job.target.id, reason:'ebay-service-error', ref:status.ref, httpStatus:status.httpStatus });
       }).catch(() => {}); // A navigation still has its original deadline.
     }
   }

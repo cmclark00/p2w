@@ -45,7 +45,13 @@ function parseEbaySearchCard(card) {
 }
 function ebaySearchReference(doc) {
   const ref = (doc.body?.innerText || '').slice(0,700).match(/\b0\.[a-f0-9]{1,32}\.[0-9]{8,13}\.[a-f0-9]{1,32}\b/i)?.[0];
-  return ref ? { ref } : {};
+  const details = ref ? { ref } : {};
+  // Only the top-level error document. Never inspect subresources or make another request.
+  try {
+    const status = doc.defaultView?.performance?.getEntriesByType('navigation')?.[0]?.responseStatus;
+    if (Number.isInteger(status) && status >= 100 && status <= 599) details.httpStatus = status;
+  } catch (_) { /* Timing is optional. Keep the error verdict. */ }
+  return details;
 }
 function ebaySearchErrorPage(doc) {
   return !doc.querySelector('#srp-results-heading') && /\bsorry[.!: ]+something went wrong on our end\b.{0,200}please go back and try again\b/i.test((doc.body?.innerText || '').slice(0, 700).replace(/\s+/g, ' '));
@@ -143,12 +149,12 @@ if (typeof chrome !== 'undefined') {
     if (sender.id !== chrome.runtime.id || typeof message?.query !== 'string') return false;
     if (message.type === 'P2W_EBAY_SEARCH_STATUS') {
       // The worker owns this tab but a redirect dropped a filter. Only
-      // return the error flag. Never read results or send page text.
+      // return error diagnostics. Never read results or send page text.
       const u = new URL(location.href);
       const terms = u.searchParams.getAll('_nkw');
       if (u.protocol === 'https:' && !u.port && !u.username && !u.password && ['www.ebay.com','ebay.com'].includes(u.hostname)
         && u.pathname === '/sch/i.html' && terms.length <= 1 && (terms[0] || '') === message.query)
-        respond({ ...ebaySearchReference(document), serviceError:ebaySearchErrorPage(document) });
+        respond(ebaySearchErrorPage(document) ? { ...ebaySearchReference(document), serviceError:true } : { serviceError:false });
       return false;
     }
     if (message.type !== 'P2W_EBAY_SEARCH_READ') return false;

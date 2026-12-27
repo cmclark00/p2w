@@ -1139,7 +1139,7 @@ The site's **only server-side code**. Everything else is static.
     promotion or managed-enrollment flow. Update needed expands the same guide.
     Connection checks run on entering Floor Pricing, window focus and
     individual eBay checks. Concurrent checks share an in-flight probe. Ready
-    requires 1.1.24+ and protocol 2/targeted/search/pagination/location/searchRetry/
+    requires 1.1.25+ and protocol 2/targeted/search/pagination/location/searchRetry/
     recentSearch capabilities. A missed handshake gets a delayed recheck and
     a dropped ranked search can retry once. Only a responding helper can be
     marked outdated. Keep manual search retry available after missed replies. Staff extract to a permanent folder, Load unpacked once, then replace
@@ -1307,7 +1307,8 @@ The site's **only server-side code**. Everything else is static.
     page wait three seconds before the next read of that type, serialize
     probes and back off eight seconds after a repeated error. Keep cached
     evidence and resume the unchanged visible lookup once. The helper logs
-    sanitized error references and random same-page IDs locally.
+    sanitized error references, navigation HTTP status when available on error
+    pages, timeout stage and random same-page IDs locally.
     Keep the warning without reloading a partial page if
     at least ten valid rows per skipped card include an eligible direct match.
     Otherwise app.js retries a failed/unverified/partial page once,

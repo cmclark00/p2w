@@ -2,7 +2,13 @@
 // Read only the original item's status/title/price, never recommendations or seller prose.
 function ebayItemReference(doc) {
   const ref = (doc.body?.innerText || '').slice(0,700).match(/\b0\.[a-f0-9]{1,32}\.[0-9]{8,13}\.[a-f0-9]{1,32}\b/i)?.[0];
-  return ref ? { ref } : {};
+  const details = ref ? { ref } : {};
+  // Only the top-level error document. Never inspect subresources or make another request.
+  try {
+    const status = doc.defaultView?.performance?.getEntriesByType('navigation')?.[0]?.responseStatus;
+    if (Number.isInteger(status) && status >= 100 && status <= 599) details.httpStatus = status;
+  } catch (_) { /* Timing is optional. Keep the error verdict. */ }
+  return details;
 }
 function ebayItemErrorPage(doc) {
   return !doc.querySelector('#mainContent h1.x-item-title__mainTitle') && /\bsorry[.!: ]+something went wrong on our end\b.{0,200}please go back and try again\b/i.test((doc.body?.innerText || '').slice(0, 700).replace(/\s+/g, ' '));
@@ -130,11 +136,11 @@ function readEbaySale(doc, id, href) {
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return false;
   if (message?.type === 'P2W_EBAY_ITEM_STATUS') {
-    // No ID on an error redirect. Report only the outage flag.
+    // No ID on an error redirect. Report only error diagnostics.
     const u = new URL(location.href);
     if (u.protocol === 'https:' && !u.port && !u.username && !u.password
         && ['www.ebay.com', 'ebay.com'].includes(u.hostname) && u.pathname.startsWith('/itm/'))
-      respond({ ...ebayItemReference(document), serviceError:ebayItemErrorPage(document) });
+      respond(ebayItemErrorPage(document) ? { ...ebayItemReference(document), serviceError:true } : { serviceError:false });
     return false;
   }
   if (message?.type !== 'P2W_EBAY_READ' || !/^\d{9,15}$/.test(message.id)

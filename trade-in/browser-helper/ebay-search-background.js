@@ -7,7 +7,7 @@ function ebaySearchUrl(query, page = 1, order = 'price', worldwide = false) {
   return 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=' + (order === 'recent' ? '13' : '16') + '&_ipg=120&_pgn=' + page + (worldwide ? '' : '&LH_PrefLoc=3');
 }
 const ebaySearchUnknown = (reason = 'The helper could not verify the eBay sold-results page.') => ({ state: 'unknown', sales: [], reason });
-async function finishEbaySearch(job, result) {
+async function finishEbaySearch(job, result, timedOut = false) {
   if (job.done) return;
   job.done = true; clearTimeout(job.timer); clearTimeout(job.activeTimer); ebaySearchJobs.delete(job.key);
   const valid = result?.state === 'ready' && result.page === job.page && result.sorted === true
@@ -32,8 +32,8 @@ async function finishEbaySearch(job, result) {
   else if (job.waiters.length) ebaySearchCache.set(job.key, value);
   if (ebaySearchCache.size > 40) ebaySearchCache.delete(ebaySearchCache.keys().next().value);
   if (job.tabId != null) globalThis.recordEbayRead?.('search', job.startedAt,
-    !job.waiters.length ? 'cancelled' : value.serviceError ? 'error' :
-    !valid ? 'unreadable' : value.partial ? 'partial' : 'read', job.key, result?.ref);
+    !job.waiters.length ? 'cancelled' : timedOut ? (job.readerReady ? 'reader-timeout' : 'tab-timeout') : value.serviceError ? 'error' :
+    !valid ? 'unreadable' : value.partial ? 'partial' : 'read', job.key, result?.ref, result?.httpStatus);
   for (const w of job.waiters) w.respond(value);
   if (job.tabId != null) try { await chrome.tabs.remove(job.tabId); } catch (_) {}
   pumpEbaySearch();
@@ -47,7 +47,7 @@ function ebaySearchWatch(job, ms) {
   clearTimeout(job.activeTimer);
   job.activeTimer = setTimeout(() => finishEbaySearch(job, ebaySearchUnknown(job.readerReady
     ? 'The eBay results reader did not finish before the timeout.'
-    : 'The eBay search tab did not return readable results before the timeout.')), ms);
+    : 'The eBay search tab did not return readable results before the timeout.'), true), ms);
 }
 function pumpEbaySearch() {
   if ([...ebaySearchJobs.values()].some(j => j.running)) return;
@@ -77,7 +77,7 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
     if (ebaySearchJobs.size >= 3) { respond(ebaySearchUnknown('The helper is busy with other eBay searches.')); return false; }
     const job = { query, page, order, worldwide, key, waiters: [{ owner: sender.tab.id, nonce: m.nonce, respond }] };
     // Includes time in queue so callers never abandon a still-running job silently.
-    job.timer = setTimeout(() => finishEbaySearch(job, ebaySearchUnknown('The eBay search exceeded the helper time limit.')), 40000);
+    job.timer = setTimeout(() => finishEbaySearch(job, ebaySearchUnknown('The eBay search exceeded the helper time limit.'), true), 40000);
     ebaySearchJobs.set(key, job); pumpEbaySearch(); return true;
   }
   if (m?.type === 'P2W_EBAY_SEARCH_READY' && sender.frameId === 0) {
@@ -102,7 +102,7 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
         job.statusRequested = true;
         chrome.tabs.sendMessage(job.tabId, { type:'P2W_EBAY_SEARCH_STATUS', query:terms[0] || '' }).then(status => {
           if (!job.done && status?.serviceError === true)
-            finishEbaySearch(job, { ...ebaySearchUnknown('eBay returned its temporary error page. Sold results unavailable.'), serviceError:true, ref:status.ref });
+            finishEbaySearch(job, { ...ebaySearchUnknown('eBay returned its temporary error page. Sold results unavailable.'), serviceError:true, ref:status.ref, httpStatus:status.httpStatus });
         }).catch(() => {}); // Normal timeout still applies on navigation.
       }
     }

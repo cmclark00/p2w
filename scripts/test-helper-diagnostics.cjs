@@ -49,9 +49,19 @@ for (const file of ['ebay-reader.js','ebay-search-reader.js']) {
   const reader = vm.createContext({ URL, chrome:{runtime:{onMessage:{addListener(){}}, sendMessage:async()=>{}}} });
   vm.runInContext(source(file), reader);
   const doc = {querySelector:()=>null,body:{innerText:'SORRY Something went wrong on our end 0.abcdef12.1799999999.c0ffee Please go back and try again'}};
-  const value = reader.readEbaySale
+  const read = () => reader.readEbaySale
     ? reader.readEbaySale(doc,'123456789012','https://www.ebay.com/itm/123456789012')
     : reader.readEbaySearch(doc,'https://www.ebay.com/sch/i.html?_nkw=Tekken&LH_Sold=1&LH_Complete=1&_sop=16','Tekken',1);
+  const value = read();
+  assert.equal(value.httpStatus,undefined);
+  for (const code of [200,403,429,503,0,600,403.5,'403',undefined]) {
+    doc.defaultView={performance:{getEntriesByType:type=>type==='navigation'?[{responseStatus:code}]:[]}};
+    const verdict=read();
+    assert.equal(verdict.httpStatus,[200,403,429,503].includes(code)?code:undefined);
+    assert.equal(verdict.state,'unknown');
+  }
+  doc.defaultView={get performance(){throw Error('timing unavailable');}};
+  assert.equal(read().httpStatus,undefined);
   assert.equal(value.ref,'0.abcdef12.1799999999.c0ffee');
   assert.equal(value.state,'unknown');
 }
@@ -66,7 +76,7 @@ const item = { type: 'P2W_EBAY_CHECK', mode: 'manual', url: 'https://www.ebay.co
 const ready = { state: 'ready', sorted: true, sales: [], page: 1 };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 (async () => {
-  reply = ready;
+  reply = {...ready,httpStatus:200};
   await Promise.all([send(search), send(search)]);
   await send(search);
   await tick();
@@ -76,12 +86,15 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   await send(item);
   await send(item);
   now += 1000;
-  reply = { state: 'unknown', serviceError: true, ref:'0.abcd.1799999999.abc', reason: 'private page text' };
+  reply = { state: 'unknown', serviceError: true, httpStatus:429, ref:'0.abcd.1799999999.abc', reason: 'private page text' };
   const refresh = { ...search, refresh: true };
-  await send(refresh);
+  const errorReply=await send(refresh);
+  assert.equal(errorReply.httpStatus,undefined);
+  assert.equal(errorReply.ref,undefined);
+  reply.httpStatus='untrusted';
   await send(refresh);
   now += 1000;
-  reply = { state: 'unknown', reason: 'ebay-service-error', ref:'private page text', id: '223456789012' };
+  reply = { state: 'unknown', reason: 'ebay-service-error', httpStatus:403, ref:'private page text', id: '223456789012' };
   await send({ ...item, url: 'https://www.ebay.com/itm/223456789012' });
   reply = { ...ready, partial: true };
   await send(refresh);
@@ -102,10 +115,14 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(results.items, 1);
   assert.equal(tabs, dbRows.length);
   for (const row of dbRows) {
-    assert.deepEqual(Object.keys(row).filter(k=>!['attempt','ref'].includes(k)).sort(), ['end','kind','outcome','start']);
+    assert.deepEqual(Object.keys(row).filter(k=>!['attempt','ref','httpStatus'].includes(k)).sort(), ['end','kind','outcome','start']);
     assert.ok(['search', 'item'].includes(row.kind));
     assert.ok(Number.isFinite(row.start) && Number.isFinite(row.end));
   }
+  assert.equal(results.httpStatus,429);
+  assert.equal(listing.httpStatus,403);
+  assert.equal(dbRows[0].httpStatus,undefined);
+  assert.equal(dbRows[3].httpStatus,undefined);
   assert.equal(results.ref,'0.abcd.1799999999.abc');
   assert.equal(listing.ref,undefined);
   assert.equal(dbRows[2].attempt,dbRows.at(-1).attempt);
@@ -118,6 +135,18 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal((await pending).reason, 'cancelled');
   await tick();
   assert.equal(dbRows.at(-1).outcome, 'cancelled');
+  // Explicit watchdog expirations in owned tabs are distinct from service pages.
+  for (const readerReady of [false,true]) {
+    const outcome=readerReady?'reader-timeout':'tab-timeout';
+    const job={readerReady,startedAt:now,tabId:++tabs,waiters:[{respond:r=>assert.equal(r.state,'unknown')}]};
+    await ctx.finishEbaySearch({...job,key:'test',query:'Tekken 4 PS2',page:1,order:'price'},null,true);
+    await tick();
+    assert.equal(dbRows.at(-1).outcome,outcome);
+    await ctx.finishEbay({...job,target:{id:'333333333333'}},null,true);
+    await tick();
+    assert.equal(dbRows.at(-1).outcome,outcome);
+    assert.equal(dbRows.at(-1).httpStatus,undefined);
+  }
   dbRows = Array.from({ length: 500 }, () => dbRows[0]);
   await send(refresh);
   await tick();
