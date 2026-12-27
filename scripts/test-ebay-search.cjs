@@ -997,6 +997,44 @@ async function checkScarfaceShortSearch() {
       assert.equal(renders,1);
       assert.equal(schedule(),false);
     }
+    // One recovery budget for New and its independent CIB comparison.
+    for (const mode of ['search','item','both','shared','short','replaced','manual','busy','edited']) {
+      const ps1=mode==='item'||mode==='short';
+      const c={condition:'new',marketWindow:{condition:'new'},sales:{new:[],cib:[]},
+        product:{id:'485','product-name':ps1?'Blood Omen Legacy of Kain':'Tekken 4',
+          'console-name':ps1?'Playstation':'Playstation 2','cib-price':3200,'new-price':6000}};
+      const failed={state:'unknown',issues:[{code:'service-error'}]};
+      const primary=c.directEbay={condition:'new',result:mode==='shared'?failed:ready([sold])};
+      const original=c.targetedEbay={};
+      const cib=c.cibComparison=invoke(ctx,'floorCibCur',c);
+      const checked=cib.ebayChecks={results:{[sold.id]:{state:'sold'}}};
+      cib.directEbay={condition:'cib',result:['item','short'].includes(mode)?ready([]):failed};
+      if(mode==='short') cib.directEbay.shortSearch={serviceError:true};
+      cib.targetedEbay={serviceError:['item','both'].includes(mode)};
+      ctx.activeCard=c;
+      vm.runInContext('floorCur=activeCard',ctx);
+      let fire,scheduled=0,renders=0;
+      ctx.setTimeout=(fn,ms)=>{assert.equal(ms,100);scheduled++;fire=fn;};
+      const schedule=()=>invoke(ctx,'floorScheduleEbayRecovery',c,helper,()=>renders++);
+      assert.ok(schedule(),'Comparison-only failure should recover: '+mode);
+      assert.ok(schedule());
+      assert.equal(scheduled,1);
+      if(mode==='replaced') c.cibComparison={...cib};
+      if(mode==='manual') cib.directEbay=null;
+      if(mode==='busy') cib.targetedEbay.running=true;
+      if(mode==='edited') c.typed=5500;
+      fire();
+      const cancelled=['replaced','manual','busy','edited'].includes(mode);
+      assert.equal(renders,cancelled?0:1,mode);
+      assert.equal(c.directEbay===primary,mode!=='shared');
+      assert.equal(c.targetedEbay,original);
+      assert.equal(cib.ebayChecks,checked);
+      if(!cancelled) {
+        assert.equal(cib.directEbay===null,mode!=='item');
+        assert.equal(cib.targetedEbay===null,['item','both'].includes(mode));
+        assert.equal(schedule(),false);
+      }
+    }
     vm.runInContext('floorCur=null',ctx);
     helper.search=async()=>{calls++;return ready([sold]);};
     assert.equal((await search.search('Kuon PS2',1,false)).state,'ready');

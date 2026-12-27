@@ -4945,11 +4945,15 @@ function expireFloorMarket(cur, win) {
 
 // New pricing has an independent CIB minimum. An error on just that
 // comparison must be recoverable without discarding the New checks.
+function floorSearchOutage(search) {
+  return !!(floorSearchServiceError(search?.result) || floorSearchServiceError(search?.standard?.result)
+    || search?.shortSearch?.serviceError);
+}
 function floorCibEbayFailure(cur) {
   if (!floorNeedsCibFloor(cur) || floorQuickPricing(cur)) return null;
   const c = cur.cibComparison, search = c?.directEbay, checks = c?.targetedEbay;
   if (!c || search?.loading || checks?.running) return null;
-  const retrySearch = !!(search?.result?.interruptedAt || search?.standard?.result?.interruptedAt
+  const retrySearch = !!(floorSearchOutage(search) || search?.result?.interruptedAt || search?.standard?.result?.interruptedAt
     || search?.result && search.result.state !== 'ready' && !search.result.sales?.length);
   const retryItems = !!(checks?.serviceError || checks?.unavailable);
   return retrySearch || retryItems ? { retrySearch, retryItems } : null;
@@ -6625,17 +6629,26 @@ const FLOOR_EBAY_COOLDOWN_MS = 8000;
 // Use the existing retry paths so partial pages and verified prices survive.
 const floorRecoveryTimers = new WeakMap();
 function floorScheduleEbayRecovery(cur, helper = globalThis.window?.P2WEbayHelper, redraw = renderFloorPricer) {
-  const win = cur.marketWindow, search = cur.directEbay, items = cur.targetedEbay;
-  const searchFailed = () => floorSearchServiceError(search?.result)
-    || floorSearchServiceError(search?.standard?.result) || search?.shortSearch?.serviceError;
+  const win = cur.marketWindow;
+  // New and CIB share a single recovery timer. Either grade may need an
+  // additional page or original listing after the other has finished.
+  const comparison = () => floorNeedsCibFloor(cur) && cur.cibComparison
+    && !floorQuickPricing(cur.cibComparison) ? cur.cibComparison : null;
+  const cib = comparison();
+  const scans = (cib ? [cur, cib] : [cur]).map(card =>
+    ({ card, search:card.directEbay, items:card.targetedEbay }));
+  const searchFailed = () => scans.some(({search}) => floorSearchOutage(search));
+  const itemsFailed = () => scans.some(({items}) => items?.serviceError);
   const active = () => floorCur === cur && cur.marketWindow === win && win && !win.expired
     && !win.ebayController?.signal.aborted && cur.condition === win.condition
     && cur.typed == null && cur.pick == null && cur.priceDraft == null && !floorQuickPricing(cur)
-    && !search?.loading && !items?.running && !cur.ebayChecks?.loading;
+    && comparison() === cib && scans.every(({card,search,items}) =>
+      card.directEbay === search && card.targetedEbay === items
+      && !search?.loading && !items?.running && !card.ebayChecks?.loading);
   // A parallel check may finish after backoff. An elapsed deadline still
   // identifies a repeated error, whereas a first error has no deadline.
   const deadline = Math.max(searchFailed() ? floorSearchPauses.get(helper)?.until || 0 : 0,
-    items?.serviceError ? floorEbayPauses.get(helper)?.until || 0 : 0);
+    itemsFailed() ? floorEbayPauses.get(helper)?.until || 0 : 0);
   if (!deadline || !active()) return false;
   const remaining = Math.max(0, deadline - Date.now());
   const prior = floorRecoveryTimers.get(cur);
@@ -6644,15 +6657,17 @@ function floorScheduleEbayRecovery(cur, helper = globalThis.window?.P2WEbayHelpe
   floorRecoveryTimers.set(cur, entry);
   const timer = setTimeout(() => {
     entry.pending = false;
-    if (!active() || cur.directEbay !== search || cur.targetedEbay !== items
+    if (!active()
       || (searchFailed() && floorEbayCooldown(helper, floorSearchPauses))
-      || (items?.serviceError && floorEbayCooldown(helper)) || globalThis.document?.hidden
-      || (!searchFailed() && !items?.serviceError)) return;
+      || (itemsFailed() && floorEbayCooldown(helper)) || globalThis.document?.hidden
+      || (!searchFailed() && !itemsFailed())) return;
     if (win.finished) floorMarketWindow(cur, true);
-    if (searchFailed()) prepareFloorSearchRetry(cur);
-    if (items?.serviceError) {
-      floorComparisonItems.delete(win);
-      cur.targetedEbay = null;
+    for (const {card,search,items} of scans) {
+      if (floorSearchOutage(search)) prepareFloorSearchRetry(card);
+      if (items?.serviceError) {
+        floorComparisonItems.delete(win);
+        card.targetedEbay = null;
+      }
     }
     redraw();
   }, remaining + 100);
