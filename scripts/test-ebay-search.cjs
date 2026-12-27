@@ -1484,6 +1484,43 @@ async function checkScarfaceShortSearch() {
     assert.equal(rows(c)[0].verification.state,same?'offer':'search');
     assert.equal(current.state,'sold');
   }
+  // A verified page number alone cannot authorize resuming past a filter gap.
+  for(const [name,system,title] of [
+    ['Tekken 4','Playstation 2','Tekken 4 PS2 CIB Complete'],
+    ['Blood Omen Legacy of Kain','Playstation','Blood Omen Legacy of Kain PS1 CIB Complete']
+  ]) for(const mode of ['local','shared','legacy','failed-again','ordinary']) {
+    const make=()=>({...searchCur(),product:{id:'981','product-name':name,'console-name':system,'cib-price':3500}});
+    const c=make(), calls=[], saved=[];
+    const wrong={...older,title:title+' Manual Only',price:4900,shipping:0};
+    const low={...anchor,title,price:3100,shipping:0};
+    const high={...newSale,title,price:3900,shipping:0};
+    const reason=invoke(reader,'readEbaySearch',doc,href+'&_ipg=60',query).reason;
+    let retry=false;
+    const helper={search:async(q,page,refresh)=>{
+      calls.push(page);
+      if(retry&&mode!=='failed-again')return {...ready([page===1?high:low]),page,more:false};
+      if(retry||page===2)return {state:'unavailable',sales:[]};
+      return {...ready([wrong]),page,partial:true,more:true,skipped:1,reason:mode==='ordinary'?'Some result cards could not be read.':reason};
+    }};
+    const cache=async(route,{method,body})=>{
+      if(method==='POST'){if(route==='ebay/search-progress')saved.push(body);return {};}
+      const old={checkedAt:now,fullAt:now,pages:1,more:true,sales:[wrong],issues:[{code:'page-unverified',page:1}],retriedPages:[1]};
+      return {now,fresh:true,entry:retry&&mode==='legacy'&&route==='ebay/search-progress'?old:null};
+    };
+    await cachedScan(c,helper,cache);
+    assert.equal(c.directEbay.result.interruptedAt,2);
+    assert.deepEqual(calls,[1,1,2]);
+    retry=true;calls.length=0;
+    const next=['shared','legacy'].includes(mode)?make():c;
+    if(next===c)invoke(ctx,'prepareFloorSearchRetry',next);
+    await cachedScan(next,helper,cache);
+    assert.deepEqual(calls,[mode==='ordinary'?2:1],name+' '+mode);
+    assert.equal(saved.length,mode==='ordinary'?1:0);
+    if(mode==='failed-again'){
+      assert.equal(next.directEbay.result.sales[0].title,wrong.title);
+      assert.equal(next.directEbay.result.partial,true);
+    }else assert.equal(rows(next).find(s=>!s.odd&&!s.outlier)?.price,mode==='ordinary'?3100:3900);
+  }
   // Helper 1.1.27 can report both a coverage gap and a skipped card.
   // The latter alone may refresh a review-only snapshot, the former cannot.
   for(const [name,system,title] of [

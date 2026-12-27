@@ -4996,16 +4996,22 @@ function restoreFloorSearch(state, cur, failure) {
       issues:[...issues,{code:'previous-results'}] } });
   return true;
 }
+// An unreadable card leaves the page offset intact. A page whose
+// filters or pagination could not be verified cannot establish that offset.
+function floorUnverifiedOffset(result) {
+  return result?.issues?.some(issue => issue.code === 'page-unverified' && issue.page <= result.pages);
+}
 function prepareFloorSearchRetry(cur) {
   // Staff explicitly requested fresh evidence, even within the same window.
   floorComparisonPages.delete(cur.marketWindow);
   floorComparisonItems.delete(cur.marketWindow);
   const search = cur.directEbay;
   const interrupted = search?.result?.interruptedAt || search?.standard?.result?.interruptedAt || search?.timedOut;
-  const resume = interrupted && search.condition === cur.condition && search.prefix;
+  const restart = interrupted && floorUnverifiedOffset(search.prefix?.page);
+  const resume = interrupted && !restart && search.condition === cur.condition && search.prefix;
   const keep = !resume && floorRecentSearch(search, cur);
-  cur.forceRankedEbaySearch = !interrupted || !!keep;
-  cur.directEbay = resume || keep ? { ...search, retryInterrupted:true } : null;
+  cur.forceRankedEbaySearch = !interrupted || !!restart || !!keep;
+  cur.directEbay = resume || keep ? { ...search, prefix:resume || null, retryInterrupted:true } : null;
 }
 function retryFloorMarket(cur) {
   resetFailedCibEbay(cur);
@@ -7051,7 +7057,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     if(checkpoint?.fresh===true)offerMarks.snapshot(checkpoint);
     let progressStartedAt = seed?.progressStartedAt ?? checkpoint?.now;
     if (!seed && !forceRankedSearch && checkpoint?.fresh && saved?.pages >= 1 && saved.pages < 50
-      && Array.isArray(saved.sales) && saved.more === true) {
+      && Array.isArray(saved.sales) && saved.more === true && !floorUnverifiedOffset(saved)) {
       const age = checkpoint.now - saved.fullAt;
       // Both hosts supply their own clocks. Keep the original scan age when
       // writing completed evidence to the upstream server.
@@ -7201,7 +7207,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       }
       if (!validPage(value, page)) {
         if (value?.helperUpdate) result.helperUpdate = true;
-        if (!supplemental && !result.localResume && checkpoint && result.pages > 0 && result.more && rows.size > 0 && rows.size <= FLOOR_EBAY_CACHE_MAX_ROWS) {
+        if (!supplemental && !result.localResume && checkpoint && !floorUnverifiedOffset(result) && result.pages > 0 && result.more && rows.size > 0 && rows.size <= FLOOR_EBAY_CACHE_MAX_ROWS) {
           // Save only pages actually read. A failed page and its warning belong
           // to this attempt, so the next search retries that page.
           try {
