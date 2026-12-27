@@ -6523,8 +6523,34 @@ function floorPlanChangedOriginal(cur, state, row, prior) {
 }
 // A temporary error isn't evidence that the query was too specific.
 // A local pause has the same recovery rules as an outage, but no page was opened.
+// Per calculator tab. Leave original-item checks and the other sources running.
+let floorSearchOnHold = false, floorSearchStop;
+function setFloorSearchHold(hold, cur = floorCur) {
+  floorSearchOnHold = hold;
+  if (hold) floorSearchStop?.abort();
+  floorSearchStop = null;
+  const button = $('#floorSearchHold');
+  if (button) {
+    button.textContent = hold ? 'Resume eBay searches' : 'Pause eBay searches';
+    button.setAttribute?.('aria-pressed', String(hold));
+  }
+  const note = $('#floorSearchHoldNote');
+  if (note) note.hidden = !hold;
+  if (!hold && cur) {
+    for (const c of [cur, cur.cibComparison]) {
+      const s = c?.directEbay;
+      if (!s || s.loading || c.typed != null) continue;
+      if (floorSearchOutage(s) || s.shortSearch?.staffHold ||
+          [s.result,s.standard?.result].some(r => r?.issues?.some(i => i.code === 'staff-hold')))
+        prepareFloorSearchRetry(c);
+    }
+  }
+}
+const floorHeldSearch = () => ({state:'unavailable', staffHold:true, sales:[],
+  reason:'Live eBay searches paused. Check sold listings manually before labeling.'});
 const floorPausedSearch = 'Search paused after earlier eBay errors. This page was not requested.';
 function floorSearchFailure(value, page) {
+  if (value?.staffHold) return { code:'staff-hold', page };
   if (value?.paused) return { code:'service-error', page, paused:true };
   return { code: value?.serviceError ? 'service-error' : value?.state === 'unavailable' ? 'helper'
     : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page };
@@ -6542,6 +6568,7 @@ function floorPlayStationSearch(product) {
   return expanded.length <= 180 ? expanded : '';
 }
 async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
+  if (floorSearchOnHold) return;
   const state = cur.directEbay;
   if ([state.result, state.standard?.result].some(r => r?.interruptedAt || floorSearchServiceError(r))) return;
   // Unchecked originals are deferred at an API billing limit. Additional
@@ -6600,6 +6627,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
       attempt.failed = true;
       if (page?.serviceError === true) attempt.serviceError = true;
       if (page?.paused) attempt.paused = true;
+      if (page?.staffHold) attempt.staffHold = true;
       return;
     }
     // Use the helper's original read time when its page came from cache.
@@ -6694,7 +6722,7 @@ function floorScheduleEbayRecovery(cur, helper = globalThis.window?.P2WEbayHelpe
   const cib = comparison();
   const scans = (cib ? [cur, cib] : [cur]).map(card =>
     ({ card, search:card.directEbay, items:card.targetedEbay }));
-  const searchFailed = () => scans.some(({search}) => floorSearchOutage(search));
+  const searchFailed = () => !floorSearchOnHold && scans.some(({search}) => floorSearchOutage(search));
   const itemsFailed = () => scans.some(({items}) => items?.serviceError);
   const active = () => floorCur === cur && cur.marketWindow === win && win && !win.expired
     && !win.ebayController?.signal.aborted && cur.condition === win.condition
@@ -6720,7 +6748,7 @@ function floorScheduleEbayRecovery(cur, helper = globalThis.window?.P2WEbayHelpe
       || (!searchFailed() && !itemsFailed())) return;
     if (win.finished) floorMarketWindow(cur, true);
     for (const {card,search,items} of scans) {
-      if (floorSearchOutage(search)) prepareFloorSearchRetry(card);
+      if (!floorSearchOnHold && floorSearchOutage(search)) prepareFloorSearchRetry(card);
       if (items?.serviceError) {
         floorComparisonItems.delete(win);
         card.targetedEbay = null;
@@ -6773,8 +6801,14 @@ function floorComparisonReader(cur, helper) {
   const worldwide = floorAllowsOverseasSellers(cur.product);
   const read = async (method, args) => {
     const state = cur.directEbay;
+    if (floorSearchOnHold) return floorHeldSearch();
+    const stop = typeof AbortController === 'function' ? (floorSearchStop ||= new AbortController()).signal : null;
+    if (stop && typeof AbortSignal?.any === 'function') {
+      args[args.length-1] = args.at(-1) ? AbortSignal.any([args.at(-1), stop]) : stop;
+    }
     const result = await floorComparisonRead(lookup, floorComparisonPages, [method, worldwide, ...args.slice(0, -1)],
       () => floorPacedEbayRead(helper, args.at(-1), () => helper[method](...args, worldwide), floorSearchPauses), value => value?.state === 'ready' || value?.serviceError);
+    if (stop?.aborted || floorSearchOnHold) return floorHeldSearch();
     if (state && cur.directEbay === state && result?.serviceError && !result.paused) {
       const [query, page] = args;
       const recent = method === 'searchRecent';
@@ -7389,6 +7423,7 @@ function floorSearchWarnings(result, product) {
       : 'Open the matched sale and check where the seller is located. Only North American sellers qualify.'],
     'earlier-confirmed': ['Earlier confirmed sales retained', 'The shorter search was incomplete. Earlier verified sales from the last five minutes are still shown.'],
     'previous-results': ['Earlier results retained', 'The refresh did not return a usable page. Earlier results for this game and condition are still shown.'],
+    'staff-hold': ['Live eBay searches paused', 'Review sold listings manually or resume eBay searches.'],
     paused: ['Search paused', 'An earlier eBay error delayed this request. Retry the unfinished search.'],
     'service-error': ['eBay error page', 'eBay returned a temporary error instead of search results. Retry the search later.'],
     'page-failed': ['Search page unavailable', 'Retry search. If eBay asks you to sign in, do so in Chrome; otherwise check that page manually.'],
@@ -7412,7 +7447,8 @@ function floorSearchWarnings(result, product) {
 function floorShortSearchIssues(short) {
   if (!short?.query) return null;
   const issues = [];
-  if (short.serviceError) issues.push({ code:'service-error', paused:!!short.paused });
+  if (short.staffHold) issues.push({ code:'staff-hold' });
+  else if (short.serviceError) issues.push({ code:'service-error', paused:!!short.paused });
   else if (short.failed) issues.push({ code:'page-failed' });
   if (short.partial) issues.push({ code:short.coverageGap ? 'page-unverified' : 'unreadable' });
   if (short.retained) issues.push({ code:'earlier-confirmed' });
@@ -7454,7 +7490,7 @@ function floorDirectSearchHtml(cur) {
     : `Searching eBay sold listings${s.page ? ` · page ${s.page}` : ''}…` : r?.state === 'ready'
     ? `${source} · ${floorSearchCounts(r, s.shortSearch)}${pageNote}${r.stoppedBelow ? ' · remaining prices below ' + money(r.stoppedBelow) : r.stoppedAtMatch ? ' · matching sale found' : ''} · includes known shipping${warnings.length ? ' · ' + warnings.map(w => w.label).join(' · ') : ''}`
     : r?.reason || 'Direct eBay search unavailable';
-  const retry = !s.loading && !r?.helperUpdate && (r?.sharedCache || r?.state !== 'ready' || warnings.length);
+  const retry = !floorSearchOnHold && !s.loading && !r?.helperUpdate && (r?.sharedCache || r?.state !== 'ready' || warnings.length);
   const interrupted = r?.interruptedAt || s.standard?.result?.interruptedAt;
   const short = s.shortSearch;
   const failed = !s.loading && (floorSearchServiceError(r) || floorSearchServiceError(s.standard?.result) || short?.serviceError)
@@ -7463,7 +7499,7 @@ function floorDirectSearchHtml(cur) {
   const retryLabel = r?.sharedCache && !interrupted ? 'Run full search'
     : r?.state === 'ready' && !interrupted && !short?.failed ? 'Search again (optional)' : 'Retry search';
   const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query, cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>` : '';
-  return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(floorEbaySearchUrl(floorEbaySearchQuery(cur.product), cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${compare}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${retryLabel}</button>` : ''}</p>`;
+  return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(floorEbaySearchUrl(floorEbaySearchQuery(cur.product), cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${compare}${short?.failed ? ' · Short search unavailable' : ''}${retry || (!floorSearchOnHold && short?.failed) ? ` · <button type="button" class="link" data-floor-act="ebay-search">${retryLabel}</button>` : ''}</p>`;
 }
 // A reusable listing ID is not a transaction ID. Hold on to the card
 // actually reviewed, excluding shipping and location which can fill in later.
@@ -14665,6 +14701,10 @@ function wireFloor() {
     void loadFloorHistory();
   });
   if (window.P2WEbayHelper) window.P2WEbayHelper.onStatus = displayFloorHelperStatus;
+  $('#floorSearchHold')?.addEventListener('click', () => {
+    setFloorSearchHold(!floorSearchOnHold);
+    if (floorCur) renderFloorPricer();
+  });
   $('#floorHelperStatus')?.addEventListener('click', (event) => {
     if (event.target.closest('a')) $('#floorHelperUpdateHelp').open = true;
   });

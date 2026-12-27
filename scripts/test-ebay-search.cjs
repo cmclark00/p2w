@@ -1247,6 +1247,37 @@ async function checkScarfaceShortSearch() {
     assert.equal(initial.issues.length,0);
     delete ctx.pausedHelper;
   }
+  // A register can stop live search tabs without suspending original checks.
+  for(const [name,system] of [['Prince of Persia Sands of Time','Playstation 2'],['Blood Omen Legacy of Kain','Playstation']]){
+    const game={...searchCur(),product:{...wwe,'product-name':name,'console-name':system}};
+    const calls=[], ctrl=new AbortController();
+    game.marketWindow={condition:'cib',ebayController:ctrl};
+    const helper={search:async(q,page,refresh,signal)=>{
+      calls.push(page);
+      if(calls.length===1)return new Promise(resolve=>signal.addEventListener('abort',()=>resolve({state:'unknown',reason:'cancelled'})));
+      return ready([]);
+    },checkTargeted:async()=>({state:'ended',id:'123456789123'})};
+    const scan=c=>invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,helper,null,null);
+    ctx.AbortController=AbortController;
+    const task=scan(game);
+    await flush();
+    invoke(ctx,'setFloorSearchHold',true,game);
+    await task;
+    assert.equal(ctrl.signal.aborted,false);
+    assert.equal(game.directEbay.loading,false);
+    assert.match(invoke(ctx,'floorDirectSearchHtml',game),/Live eBay searches paused/);
+    assert.equal(invoke(ctx,'floorSearchOutage',game.directEbay),false);
+    assert.equal(result(game).b.ebayReview,true);
+    const next={...game,directEbay:null};
+    await scan(next);
+    assert.deepEqual(calls,[1]);
+    assert.equal((await invoke(ctx,'floorReadOriginal',game,helper,'https://www.ebay.com/itm/123456789123',false,false,null)).state,'ended');
+    invoke(ctx,'setFloorSearchHold',false,next);
+    await scan(next);
+    assert.deepEqual(calls,[1,1]);
+    assert.equal(next.directEbay.result.state,'ready');
+    delete ctx.AbortController;
+  }
   const erroredSearch=searchCur(), outageCalls=[];
   await invoke(ctx,'runFloorEbaySearch',erroredSearch,()=>{},()=>false,{search:async(q,p,refresh)=>{
     outageCalls.push(!!refresh);

@@ -265,6 +265,7 @@
         <div class="floor-helper-tools" aria-label="Chrome helper">
           <span id="floorHelperStatus" class="floor-helper-status" role="status" aria-live="polite">Checking helper…</span>
           <a class="btn small" href="gamestop-stock-helper.zip?v=1.1.27" download>Download helper</a>
+          <button type="button" id="floorSearchHold" class="btn small" aria-pressed="false">Pause eBay searches</button>
           <details id="floorHelperUpdateHelp" class="floor-helper-help">
             <summary>Install / update</summary>
             <p><strong>First install:</strong> Extract the ZIP to a permanent folder. Open <code>chrome://extensions</code>, enable <strong>Developer mode</strong>, then <strong>Load unpacked</strong> and select the folder containing <code>manifest.json</code>.</p>
@@ -274,6 +275,7 @@
         </div>
       </div>
 
+      <p id="floorSearchHoldNote" role="status" hidden><strong>Live eBay searches paused in this tab.</strong> Individual sale checks and other sources still run. Review prices against sold listings before labeling. Resume to retry the current search.</p>
       <div class="panel floor-session">
         <div class="floor-session-fields">
           <label>Session name
@@ -729,6 +731,6 @@
   <script src="stock-helper-client.js?v=20261214-helper121"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20261227-manual-recheck"></script>
+  <script src="app.js?v=20261227-search-hold"></script>
 </body>
 </html>
