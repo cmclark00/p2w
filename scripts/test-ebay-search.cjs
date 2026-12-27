@@ -1327,6 +1327,42 @@ async function checkScarfaceShortSearch() {
   const ranked = [], recentPages = [], writes = [];
   // Partial pages, a deadline and repeated disconnects do not silently
   // erase earlier rows or remove their warnings on an explicit retry.
+  // Expiry during the delayed retry must keep an observed service page.
+  for (const [name,system] of [['Blood Omen Legacy of Kain','Playstation'],['Tekken 4','Playstation 2']]) {
+    for (const mode of ['error','disconnect','wrong-url']) {
+      const game={...searchCur(),product:{...wwe,id:'234','product-name':name,'console-name':system}};
+      const win=game.marketWindow={condition:'cib',expired:false,ebayController:new AbortController()};
+      const pages=[];
+      const progress=()=>{
+        if(game.directEbay?.retryPage===2 && !win.expired)invoke(ctx,'expireFloorMarket',game,win);
+      };
+      await invoke(ctx,'runFloorEbaySearch',game,progress,()=>false,{search:async(q,page)=>{
+        pages.push(page);
+        if(page===1)return {...ready([anchor]),more:true};
+        if(mode==='disconnect')return {state:'unavailable',disconnected:true,sales:[]};
+        return {...outageResult,url:invoke(helperUrls,'ebaySearchUrl',q,mode==='wrong-url'?1:2)};
+      }},null,null);
+      assert.deepEqual(pages,[1,2]);
+      assert.equal(game.directEbay.timedOut,true);
+      assert.equal(game.directEbay.result.sales[0].id,anchor.id);
+      const text=invoke(ctx,'floorDirectSearchHtml',game);
+      assert.match(text,/Search time limit reached/);
+      assert.equal(text.includes('eBay error page'),mode!=='disconnect',name+' '+mode);
+      assert.equal(text.includes('Open failed helper search · page 2'),mode==='error');
+      assert.ok(!game.directEbay.result.retriedPages?.includes(2));
+    }
+  }
+  {
+    const game={...base(),sales:{cib:[]},directEbay:null};
+    const win=game.marketWindow={condition:'cib',expired:false,ebayController:new AbortController()};
+    let opened=0;
+    await invoke(ctx,'runFloorEbaySearch',game,()=>{
+      if(game.directEbay?.retryPage && !win.expired)invoke(ctx,'expireFloorMarket',game,win);
+    },()=>false,{search:async(q,p)=>++opened===1?ready([sold]):{...outageResult,url:invoke(helperUrls,'ebaySearchUrl',q,p)}},null,null);
+    assert.equal(opened,2);
+    assert.equal(invoke(ctx,'floorSearchServiceError',game.directEbay.result),false);
+    assert.match(invoke(ctx,'floorDirectSearchHtml',game),/Standard game: eBay error page.*Open failed helper search/);
+  }
   const earlyTimeout=searchCur();
   let finishEarly;
   const earlyFlight=invoke(ctx,'runFloorEbaySearch',earlyTimeout,()=>{},()=>false,{

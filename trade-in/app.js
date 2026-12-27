@@ -4932,6 +4932,19 @@ function expireFloorMarket(cur, win) {
         result: { state: 'ready', sales: [], ...page, partial: true, stoppedAtMatch: false,
           issues: [...(page?.issues || []), { code: 'timeout' }] } };
     }
+    if (search?.loading && search.retryFailure) {
+      // The first error was observed before the deadline. Keep its
+      // validated comparison link without claiming the retry completed.
+      const failed = floorFailedSearchPages.get(search);
+      const expired = c.directEbay;
+      const part = search.retryFailure.standard ? (expired.standard ||= {}) : expired;
+      const number = failed?.page ?? search.retryPage;
+      const issues = (part.result?.issues || []).filter(i => i.code !== 'service-error' || i.page !== number);
+      part.result = { state:'unknown', sales:[], ...part.result, partial:true,
+        retriedPages:(part.result?.retriedPages || []).filter(p => p !== number),
+        issues:[...issues, {code:'service-error',page:number}] };
+      if (failed) floorFailedSearchPages.set(expired, failed);
+    }
     if (c.targetedEbay?.running) {
       c.targetedEbay = { running: false, timedOut: true };
       for (const holder of [c, c.standardGame]) {
@@ -6762,6 +6775,7 @@ function floorComparisonReader(cur, helper) {
       const recent = method === 'searchRecent';
       const url = floorEbaySearchUrl(query.trim().replace(/\s+/g, ' '), null, lookup.product, page, recent);
       if (result.url === url) floorFailedSearchPages.set(state, { url, page, recent });
+      else floorFailedSearchPages.delete(state);
     }
     return result;
   };
@@ -7170,10 +7184,12 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
             remember(prefix.retained);
           }
         }
+        if (first?.serviceError) state.retryFailure = { standard:product !== cur.product };
         state.retryPage = page; progress();
         if (first?.serviceError || first?.disconnected) await delay(1500);
         if (stopped()) return result;
         try { value = await helper.search(query, page, !first?.disconnected, cur.marketWindow?.ebayController?.signal); } catch (_) { value = null; }
+        delete state.retryFailure;
         delete state.retryPage;
         if (stopped()) return result;
         if (value?.helperUpdate || value?.retryUnsupported) result.helperUpdate = true;
