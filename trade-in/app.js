@@ -7066,6 +7066,23 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     const unreadable = value => !!value.partial || value.skipped > 0 || validSales(value).length !== value.sales.length;
     for (let page = (seed?.pages || 0) + 1; page <= 50 && !stopped(); page++) {
       let value, recoveredSales;
+      const fallback = result.localResume && retry?.key === scanKey && retry.retained?.pages === page
+        ? retry.retained : null;
+      // Resume only this interrupted page. A second partial response may
+      // omit different cards. Do not fold earlier pages into this page's
+      // counts, carry a relisted ID over a newer sale, or enlarge a full read.
+      const joinPartial = fresh => {
+        if (!fallback) return fresh;
+        const merged = new Map();
+        for (const card of fresh) addFloorSearchCard(merged, card);
+        for (const card of offerMarks.protect(fallback.sales)) {
+          if (rows.has(card.id)) continue;
+          const current = merged.get(card.id);
+          if (current) merged.set(card.id, floorMergeCurrentEvidence(current, card));
+          else if (rows.size + merged.size < FLOOR_EBAY_CACHE_MAX_ROWS) merged.set(card.id, card);
+        }
+        return [...merged.values()];
+      };
       // A failed incremental refresh uses the same single delayed retry
       // as a ranked error page. Do not open two more pages after an outage.
       if (recentOutage) { value = recentOutage; recentOutage = null; }
@@ -7087,7 +7104,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         // Protect readable cards even if the staff deadline expires while
         // waiting for the refresh. Keep the cursor BEFORE this partial page.
         if (validPage(first, page) && rows.size <= FLOOR_EBAY_CACHE_MAX_ROWS) {
-          const readable = validSales(first);
+          const readable = joinPartial(validSales(first));
           if (readable.length && rows.size + readable.length <= FLOOR_EBAY_CACHE_MAX_ROWS) {
             const provisional = new Map(rows);
             for (const sale of readable) addFloorSearchCard(provisional, sale);
@@ -7152,8 +7169,6 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         result.issues.push({ code: value?.serviceError ? 'service-error' : value?.state === 'unavailable' ? 'helper' : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page });
         // Falling back to the previous partial read never advances the
         // cursor, refreshes its age, or converts a failed page into a sale.
-        const fallback = result.localResume && retry?.key === scanKey && retry.retained?.pages === page
-          ? retry.retained : null;
         if (fallback) result.issues.push({ code:'unreadable', page });
         return { ...result, ...(fallback ? { sales:fallback.sales, pages:page, checkedAt:fallback.checkedAt, more:fallback.more } : {}),
           interruptedAt: page, state: rows.size || fallback ? 'ready' : value?.state || 'unknown', partial: true,
@@ -7161,12 +7176,14 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
             ? 'The helper could not read the sold-results page. Update the helper for a specific failure reason.'
             : value?.reason || 'The next sold-results page could not be verified. Review or retry the search.' };
       }
-      const sales = recoveredSales || validSales(value);
+      const freshSales = recoveredSales || validSales(value);
+      const sales = fallback && (value.partial || value.skipped > 0 || freshSales.length !== value.sales.length)
+        ? joinPartial(freshSales) : freshSales;
       const before = rows.size;
       for (const sale of sales) addFloorSearchCard(rows, sale);
-      partial ||= !!value.partial || value.skipped > 0 || sales.length !== value.sales.length;
+      partial ||= !!value.partial || value.skipped > 0 || freshSales.length !== value.sales.length;
       // Diagnostics only: retain the existing partial flag and pricing decisions.
-      if (value.skipped > 0 || sales.length !== value.sales.length) result.issues.push({ code: 'unreadable', page });
+      if (value.skipped > 0 || freshSales.length !== value.sales.length) result.issues.push({ code: 'unreadable', page });
       else if (value.partial) result.issues.push({ code: 'unspecified', page });
       Object.assign(result, { sales: [...rows.values()], pages: page, checkedAt: value.checkedAt, more: !!value.more, partial });
       remember({ ...result });

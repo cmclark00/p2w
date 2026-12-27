@@ -475,6 +475,54 @@ async function checkScarfaceShortSearch() {
   assert.equal(unavailableScar.directEbay.result.sales[0].id,primarySale.id);
   assert.ok(unavailableScar.directEbay.result.issues.some(issue=>issue.code==='service-error'));
   assert.equal(proposals,1,'A failed request is not a sparse query');
+  // A second partial response on resume cannot erase other readable rows
+  // from the interrupted page. A complete read still replaces membership.
+  for(const game of [scarface, {id:'902','product-name':'Blood Omen Legacy of Kain','console-name':'Playstation'}]){
+    const c=makeScar(game);
+    const title=game===scarface?'Scarface The World Is Yours PS2':'Blood Omen Legacy of Kain PS1';
+    const old=scarRow(160,title+' CIB'), newer=scarRow(161,title+' Complete');
+    const unrelated=scarRow(162,'Scarface Money Power Respect PSP');
+    const scan=async responses=>invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{
+      search:async()=>responses.shift()||outageResult
+    },null,null);
+    const split=sales=>({...ready(sales),partial:true,skipped:3});
+    await scan([split([old,unrelated]),outageResult]);
+    assert.equal(c.directEbay.result.interruptedAt,1);
+    const started=c.directEbay.result.rankedStart;
+    invoke(ctx,'prepareFloorSearchRetry',c);
+    await scan([split([newer]),outageResult]);
+    const joined=c.directEbay.result;
+    assert.deepEqual(Array.from(joined.sales,x=>x.id).sort(),[old.id,newer.id,unrelated.id].sort(),'Interrupted partial page retains earlier readable IDs');
+    assert.equal(joined.partial,true);
+    assert.equal(joined.interruptedAt,1);
+    assert.equal(joined.rankedStart,started);
+    assert.ok(!invoke(ctx,'floorSales',c).some(x=>x.id===unrelated.id&&!x.odd));
+    invoke(ctx,'prepareFloorSearchRetry',c);
+    await scan([outageResult,outageResult]);
+    assert.equal(c.directEbay.result.sales.length,3,'A subsequent outage preserves both partial reads');
+    invoke(ctx,'prepareFloorSearchRetry',c);
+    await scan([ready([newer])]);
+    assert.deepEqual(Array.from(c.directEbay.result.sales,x=>x.id),[newer.id]);
+  }
+  {
+    const c=makeScar(), scan=async page=>invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{
+      search:async()=>{const result=page;page=null;return result||outageResult;}
+    },null,null);
+    const oldOffer={...primarySale,state:'offer'};
+    const marker={...recovered,state:'offer'};
+    const retained=scarRow(175,'Scarface The World Is Yours PS2 Complete');
+    await scan({...ready([oldOffer,marker,retained]),partial:true,skipped:1});
+    invoke(ctx,'prepareFloorSearchRetry',c);
+    await scan(ready([{...primarySale,price:3900,shipping:800},recovered,{...retained,url:'https://example.org/unrelated'}]));
+    const r=c.directEbay.result;
+    assert.equal(r.partial,true,'Retained row cannot conceal a malformed replacement');
+    assert.ok(r.issues.some(i=>i.code==='unreadable'));
+    assert.equal(r.sales.length,3);
+    assert.equal(r.sales.find(s=>s.id===primarySale.id).price,3900);
+    assert.equal(r.sales.find(s=>s.id===primarySale.id).state,'sold','Changed transaction replaces old offer');
+    assert.equal(r.sales.find(s=>s.id===recovered.id).state,'offer','Unchanged hidden price remains unverified');
+    assert.equal(r.sales.find(s=>s.id===retained.id).url,retained.url);
+  }
   const firstStarted=unavailableScar.directEbay.result.rankedStart;
   const manualPages=[];
   for(const restored of [false,true]){
