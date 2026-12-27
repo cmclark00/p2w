@@ -1225,6 +1225,26 @@ async function checkScarfaceShortSearch() {
     assert.match(labels,/Search paused/);
     const short=invoke(ctx,'floorShortSearchIssues',{query:title,serviceError:true,paused:true});
     assert.equal(invoke(ctx,'floorSearchWarnings',short,paused.product)[0].label,'Search paused');
+    // Keep earlier sales, but describe the latest attempt when the same
+    // page alternates between local backoff and a real service error.
+    const again={...searchCur(),product:paused.product};
+    const scan=helper=>invoke(ctx,'runFloorEbaySearch',again,()=>{},()=>false,helper,null,null);
+    await scan({search:async()=>ready([{...sold,date:new Date().toISOString().slice(0,10),title:title+' '+system+' Complete CIB'}])});
+    const initial=again.directEbay.result;
+    for(const blocked of [true,false,true]){
+      invoke(ctx,'prepareFloorSearchRetry',again);
+      const helper={search:async(q,page)=>({...outageResult,url:invoke(helperUrls,'ebaySearchUrl',q,page)})};
+      if(blocked)vm.runInContext('floorSearchPauses.set(pausedHelper,{until:Date.now()+8000})',ctx);
+      await scan(blocked?ctx.pausedHelper:helper);
+      const warnings=invoke(ctx,'floorSearchReviewWarnings',again).map(w=>w.detail).join(' ');
+      assert.equal(warnings.includes('Search paused'),blocked,title);
+      assert.equal(warnings.includes('eBay error page'),!blocked,title);
+      assert.equal(warnings.includes('Retried once'),!blocked,title);
+      assert.equal(invoke(ctx,'floorDirectSearchHtml',again).includes('Open failed helper search'),!blocked);
+      assert.equal(again.directEbay.result.sales[0].id,sold.id);
+      assert.equal(opened,0);
+    }
+    assert.equal(initial.issues.length,0);
     delete ctx.pausedHelper;
   }
   const erroredSearch=searchCur(), outageCalls=[];

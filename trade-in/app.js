@@ -4987,12 +4987,16 @@ function restoreFloorSearch(state, cur, failure) {
   const marks = floorMarksBySearch.get(state);
   const protect = part => marks && part?.sales ? { ...part, sales:marks.protect(part.sales) } : part;
   const result = protect(prior.result);
-  const issues = (result.issues || []).filter(i => i.code !== 'previous-results');
-  for (const issue of failure.issues || []) {
-    if (!issues.some(i => i.code === issue.code && i.page === issue.page)) issues.push(issue);
-  }
+  // Retain the rows, but the latest attempt owns its pause/error status
+  // and retry count. A blocked attempt did not open an eBay page.
+  const latest = failure.issues || [];
+  const issues = (result.issues || []).filter(i => i.code !== 'previous-results'
+    && !latest.some(next => next.code === i.code && next.page === i.page));
+  issues.push(...latest);
+  const retriedPages = [...new Set([...(result.retriedPages || []).filter(page =>
+    !latest.some(issue => issue.page === page)), ...(failure.retriedPages || [])])];
   Object.assign(state, { openedAt:prior.openedAt, shortSearch:protect(prior.shortSearch), standard:prior.standard,
-    result:{ ...result, stoppedAtMatch:false, partial:true, interruptedAt:1,
+    result:{ ...result, retriedPages, stoppedAtMatch:false, partial:true, interruptedAt:1,
       issues:[...issues,{code:'previous-results'}] } });
   return true;
 }
@@ -13709,7 +13713,8 @@ function floorHistoryDecision(cur, b, r, sales, incomplete) {
         + (outside ? ' · ' + outside + ', reference only' : '') + (floorAmazonIdentityUnavailable(a) ? ' · Incomplete' : ''),
     helper:floorHelperSummary, ai:floorScanAiLimit(cur) || (basis.aiUnavailable || aiState?.failed ? 'Unavailable' : basis.aiReviewed || aiState?.checked?.size ? 'Titles checked'
       : !floorAiSet ? 'Off' : aiState?.pending ? 'Pending when priced' : 'No title decision'),
-    research:(r.cibFloor ? 'CIB minimum · ' : '') + (quick ? 'Quick pricing' : [direct?.result?.state || 'No direct search', target?.serviceError && 'Item check unavailable',
+    research:(r.cibFloor ? 'CIB minimum · ' : '') + (quick ? 'Quick pricing' : [direct?.result?.state || 'No direct search',
+      target?.serviceError ? (target.paused ? 'Item checks paused' : 'Item check eBay error') : target?.unavailable && 'Item helper unavailable',
       ...warnings, incomplete && 'Incomplete'].filter(Boolean).join(' · '))
   };
 }

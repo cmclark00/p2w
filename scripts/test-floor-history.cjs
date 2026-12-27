@@ -54,6 +54,17 @@ run(fs.readFileSync('trade-in/app.js','utf8').replace(/\binit\(\);\s*$/, ''));
  await run('saveFloorDecision(full,retry)'); assert.equal(count,2);assert.equal(el.hidden,true);
  await run('saveFloorDecision(full,async()=>{throw Error("offline")})');assert.equal(el.hidden,false);
  // The sale, title status and rejected alternatives should describe the grade that set the price.
+ for(const [name,platform] of [['Blood Omen Legacy of Kain','Playstation'],['Tekken 4','Playstation 2']]){
+   for(const [target,label] of [[{serviceError:true,paused:true},'Item checks paused'],
+     [{serviceError:true},'Item check eBay error'],[{unavailable:true},'Item helper unavailable']]){
+     ctx.itemCase={product:{'product-name':name,'console-name':platform},targetedEbay:target,
+       directEbay:{result:{state:'ready',partial:true,issues:[{code:'service-error',page:1,paused:true}]}}};
+     const log=run("floorHistoryDecision({...card,...itemCase},{from:'pricecharting',basis:1500},answer.r,[],true)");
+     assert.ok(log.research.includes(label),name+' '+log.research);
+     assert.match(log.research,/Search paused/);
+     assert.equal(log.research.includes('eBay error'),!!target.serviceError&&!target.paused);
+   }
+ }
  const held=run(`const minimum={...card,condition:'new',directEbay:null,product:{...card.product,'new-price':1500,'cib-price':1499},
    sales:{new:[{title:'Example Game PS3 Brand New Sealed',price:1599,date:new Date().toISOString().slice(0,10)}]},
    aiReviews:{[floorAiScope(card,true)]:{checked:new Set(['cib'])}}};
