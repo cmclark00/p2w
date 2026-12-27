@@ -1139,7 +1139,7 @@ The site's **only server-side code**. Everything else is static.
     promotion or managed-enrollment flow. Update needed expands the same guide.
     Connection checks run on entering Floor Pricing, window focus and
     individual eBay checks. Concurrent checks share an in-flight probe. Ready
-    requires 1.1.26+ and protocol 2/targeted/search/pagination/location/searchRetry/
+    requires 1.1.27+ and protocol 2/targeted/search/pagination/location/searchRetry/
     recentSearch capabilities. A missed handshake gets a delayed recheck and
     a dropped ranked search can retry once. Only a responding helper can be
     marked outdated. Keep manual search retry available after missed replies. Staff extract to a permanent folder, Load unpacked once, then replace

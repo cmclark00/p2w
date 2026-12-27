@@ -80,6 +80,29 @@ assert.equal(invoke(reader, 'readEbaySearch', doc, href, query).sales[0].price, 
 assert.equal(invoke(reader,'readEbaySearch',doc,href,query,1,'price',false).state,'unknown');
 assert.equal(invoke(reader,'readEbaySearch',doc,href+'&LH_PrefLoc=3',query,1,'price',false).state,'ready');
 assert.equal(invoke(reader,'readEbaySearch',doc,href,query,1,'price',true).state,'ready');
+for (const title of ['Blood Omen Legacy of Kain PS1','Metal Gear Solid 2 PS2']) {
+  const url=href.replace(encodeURIComponent(query),encodeURIComponent(title));
+  const next='a.pagination__next[href]';
+  const hidden=el('Next',{getClientRects:()=>[]});
+  const pageDoc=(count,links=[])=>({...doc,
+    querySelector:s=>s===next?links[0]:s.includes('heading')?el(count+' results for '+title):null,
+    querySelectorAll:s=>s===next?links:doc.querySelectorAll(s)});
+  const read=(d,params='')=>invoke(reader,'readEbaySearch',d,url+params,title,1,'price',true);
+  const two=read(pageDoc(250,[hidden,el('Next')]));
+  assert.equal(two.more,true,title+' visible second next link');
+  assert.equal(two.partial,false);
+  for (const r of [read(pageDoc(250)),read(pageDoc(250,[hidden])),read(pageDoc(1),'&_ipg=60'),
+      read(pageDoc(1),'&_ipg=120&_ipg=240'),read(pageDoc(1),'&LH_PrefLoc=3')]) {
+    assert.equal(r.sales.length,1);
+    assert.equal(r.partial,true,title+' cannot establish complete coverage');
+  }
+  assert.equal(read(pageDoc(1),'&_ipg=120').partial,false);
+  assert.equal(read(pageDoc(1)).partial,false);
+  const oversized=read({...doc,querySelectorAll:s=>s===next?[]:Array(241).fill(row)});
+  assert.equal(oversized.sales.length,240);
+  assert.equal(oversized.skipped,1);
+  assert.equal(oversized.partial,true);
+}
 const paidCard = {...row, querySelectorAll: s => s === '.s-card__attribute-row' ? [el('+ $5.57 shipping')] : row.querySelectorAll(s)};
 const paidDoc = {...doc,querySelectorAll:()=>[paidCard]};
 assert.equal(invoke(reader,'readEbaySearch',paidDoc,href,query).sales[0].shipping,557);
@@ -2234,12 +2257,12 @@ async function checkScarfaceShortSearch() {
   assert.equal((await overseas).state,'ready');
   // Reproduce a green header immediately followed by an unanswered search.
   const client = pageWindow.P2WEbayHelper, statuses = [];
-  worker.chrome.runtime.getManifest = () => ({ version:'1.1.26' });
+  worker.chrome.runtime.getManifest = () => ({ version:'1.1.27' });
   client.onStatus = h => statuses.push(invoke(ctx,'floorHelperStatusInfo',h).state);
   messages.length=0;
   const [header,available]=await Promise.all([client.status(),client.targetedAvailable()]);
   assert.equal(client.northAmerica,true);
-  assert.equal(header.version,'1.1.26'); assert.ok(available);
+  assert.equal(header.version,'1.1.27'); assert.ok(available);
   assert.equal(messages.length,1,'Concurrent checks share one live handshake');
   offline=true;
   const lost=await client.search(query);

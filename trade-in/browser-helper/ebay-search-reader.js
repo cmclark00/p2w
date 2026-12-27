@@ -79,7 +79,7 @@ function readEbaySearch(doc, href, query, page = 1, order = 'price', worldwide) 
   const resultSelector = '#srp-river-results li.s-card, #srp-river-results li[id^="item"], #mainContent ul.srp-results > li[id^="item"], #mainContent #results + ul > li[id^="item"]';
   const visibleCards = [...doc.querySelectorAll(resultSelector)].filter(visible);
   const cards = visibleCards.slice(0, 240);
-  let skipped = order === 'recent' ? visibleCards.length - cards.length : 0;
+  let skipped = visibleCards.length - cards.length;
   const sales = [];
   for (const card of cards) {
     const titleEl = card.querySelector('.s-card__title .su-styled-text') || card.querySelector('.s-card__title');
@@ -110,9 +110,17 @@ function readEbaySearch(doc, href, query, page = 1, order = 'price', worldwide) 
   if (!sales.length && (cards.length || !/^0 results? for\b/i.test(heading))) return { ...unknown, reason: cards.length
     ? `eBay showed ${cards.length} listing cards, but the helper could not confirm a sold date, title and price on any of them.`
     : 'eBay reported results, but the helper could not locate the listing cards.' };
-  const more = visible(doc.querySelector('a.pagination__next[href]'));
-  return { state: 'ready', sales, page, order, sorted: true, more, skipped, partial: skipped > 0,
-    reason: more ? 'More sold results are available on eBay.' : skipped ? 'Some result cards could not be read.' : '' };
+  // Desktop and mobile controls can coexist. A hidden first link must
+  // not mask a visible one. Never invent a next page from the count.
+  const next = 'a.pagination__next[href]';
+  const more = visible(doc.querySelector(next)) || [...doc.querySelectorAll(next)].some(visible);
+  const count = Number(heading.match(/^[\d,]+/)[0].replace(/,/g, ''));
+  const sizes = u.searchParams.getAll('_ipg');
+  const incomplete = (!more && count > page * 120)
+    || (sizes.length > 0 && sizes.join(',') !== '120')
+    || (worldwide === true && u.searchParams.getAll('LH_PrefLoc').includes('3'));
+  return { state: 'ready', sales, page, order, sorted: true, more, skipped, partial: incomplete || skipped > 0,
+    reason: incomplete ? 'The page count or search filters changed. Review search coverage.' : more ? 'More sold results are available on eBay.' : skipped ? 'Some result cards could not be read.' : '' };
 }
 // Some result layouts label the listing photo and put catalog metadata in the subtitle.
 // Read only a single identified result, never prices, dates or titles from other cards.
