@@ -421,6 +421,34 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     assert.ok(!result(c).b.sale);
     delete ctx.pausedHelper;
   }
+  // The helper can disappear after a successful capability check. The
+  // prior verdict must not look like a fresh successful verification.
+  for(const [name,platform] of [['Blood Omen Legacy of Kain','Playstation'],['Tekken 4','Playstation 2']]){
+    const id='185123456789',title=name+' '+platform+' CIB Complete';
+    const game=cur({...product,'product-name':name,'console-name':platform},[
+      {...sale(3000,id,title),date:new Date().toISOString().slice(0,10)}]);
+    const read=value=>check(game,0,{available:async()=>true,check:async()=>value});
+    await read(verified(id,3000,title));
+    const proof=game.ebayChecks.results[id];
+    assert.equal(proof.state,'sold');
+    for(const reply of [null,{state:'unknown'},{state:'unknown',reason:'helper-disconnected'},{state:'unknown',reason:'helper-update-required'}]){
+      await read(reply);
+      assert.equal(game.ebayChecks.unavailable,true,name);
+      assert.equal(game.ebayChecks.results[id],proof);
+      assert.ok(!game.ebayChecks.serviceError);
+    }
+    await read({state:'unknown',source:'browser-helper'});
+    assert.equal(game.ebayChecks.unavailable,false);
+    assert.equal(game.ebayChecks.inconclusive,true);
+    assert.match(invoke('floorManualCheckNote',game.ebayChecks),/previous result/);
+    assert.equal(game.ebayChecks.results[id],proof);
+    await read(verified(id,null,title,'offer'));
+    assert.equal(game.ebayChecks.results[id].state,'offer');
+    assert.equal(invoke('floorManualCheckNote',game.ebayChecks),'');
+    await read(null);
+    assert.equal(game.ebayChecks.results[id].state,'offer');
+    assert.equal(invoke('floorSales',game)[0].odd,true);
+  }
   const manualOutage=cur(), offline={available:async()=>true,check:async()=>errorPage};
   await check(manualOutage,0,offline);
   assert.equal(manualOutage.ebayChecks.serviceError,true);

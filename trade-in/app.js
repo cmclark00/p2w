@@ -7642,6 +7642,13 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
         if (!previous) checks.results[key] = { state: 'service-error', skipped: true };
         return checks;
       }
+      // The bridge may disappear between its capability probe and the
+      // item reply. A worker's unreadable listing still carries its source.
+      if (!result || result.reason === 'helper-disconnected' || result.reason === 'helper-update-required'
+        || (result.state === 'unknown' && !result.source && !result.id)) {
+        checks.unavailable = true;
+        return checks;
+      }
       const hidden = () => {
         if (cancelled()) return true;
         if (!floorNewOfferEvidence(cur, sale)) return false;
@@ -7653,6 +7660,7 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
       if (hidden()) return checks;
       if (!cancelled()) {
         floorRememberOriginal(sale, result);
+        if (value.state === 'unknown' && previous) checks.inconclusive = true;
         checks.results[key] = value.state === 'unknown' && previous ? previous : value;
       }
     }
@@ -7662,6 +7670,11 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
     checks.loading = false; progress();
   }
   return checks;
+}
+function floorManualCheckNote(checks) {
+  if (checks?.serviceError) return checks.paused ? ' Check paused. No listing opened.' : ' eBay returned an error page. No new verification.';
+  if (checks?.unavailable) return ' Check unavailable. Check the helper status above and retry the listing.';
+  return checks?.inconclusive ? ' Recheck inconclusive. The previous result is still shown.' : '';
 }
 function loadFloorEbayCheck(cur, index) {
   const condition = cur.condition;
@@ -14034,7 +14047,7 @@ function renderFloorPricer() {
         ${floorQuickSalesHtml(cur, b)}` : `
         <div class="eyebrow">Recent ${esc(GAME_CONDITIONS[cur.condition])} eBay sales · PriceCharting + direct search</div>
         ${floorDirectSearchHtml(cur)}
-          <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.serviceError ? (cur.targetedEbay.paused ? 'Sale checks paused after earlier eBay errors.' : 'eBay returned an error page.') + ' <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button>' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Automatic checks skip lower sales that cannot affect pricing. Select a sale for a manual check.`}${cur.ebayChecks?.serviceError ? (cur.ebayChecks.paused ? ' Check paused. No listing opened.' : ' eBay returned an error page. No new verification.') : cur.ebayChecks?.unavailable ? ' Check unavailable. Check the helper status above and retry the listing.' : ''}</p>
+          <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.serviceError ? (cur.targetedEbay.paused ? 'Sale checks paused after earlier eBay errors.' : 'eBay returned an error page.') + ' <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button>' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Automatic checks skip lower sales that cannot affect pricing. Select a sale for a manual check.`}${floorManualCheckNote(cur.ebayChecks)}</p>
         ${salesHtml}
         ${floorStandardHtml(b, display.standard)}
         ${amazonSet && !floorIsHardware(cur.product) && !toy ? `<details class="floor-details floor-amazon-details">
