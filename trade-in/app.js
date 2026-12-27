@@ -6478,12 +6478,13 @@ function floorPlanChangedOriginal(cur, state, row, prior) {
 // A temporary error isn't evidence that the query was too specific.
 const floorSearchServiceError = result => result?.issues?.some(issue => issue.code === 'service-error');
 const floorMarksBySearch = new WeakMap();
+const FLOOR_MGS2_QUERY = 'Metal Gear Solid 2 Sons of Liberty PS2';
 function floorPlayStationSearch(product) {
   const query = floorEbaySearchQuery(product);
   if (!/ PS[12]$/.test(query) || !floorSearchTitleWords(product).length) return '';
   // The broad PS2 query is crowded with Substance, The Document and box sets.
   if (query.toLowerCase() === 'metal gear solid 2 ps2')
-    return 'Metal Gear Solid 2 Sons of Liberty PS2';
+    return FLOOR_MGS2_QUERY;
   const expanded = query.replace(/ PS([12])$/, ' PlayStation $1');
   return expanded.length <= 180 ? expanded : '';
 }
@@ -6501,7 +6502,10 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   const sales = floorSales(cur);
   const enough = floorRecentMatchingCount(sales) >= FLOOR_RECENT_SALE_MIN;
   // A catalog sale alone says nothing about coverage of the direct query.
-  if (enough && (!alternate || sales.some(s => s.directEbay && floorEbaySearchMatches(s)))) return;
+  // An explicit research pass should fill a screen of direct matches if
+  // possible. Use one supplemental Chrome page, even with ample catalog data.
+  if (enough && (!alternate || floorRecentMatchingCount(sales.filter(s =>
+    s.directEbay && floorEbaySearchMatches(s))) >= (cur.researchRequested ? 8 : 1))) return;
   const attempt = state.shortSearch = { pending:true };
   const prior = state.shortRetry;
   delete state.shortRetry;
@@ -6511,7 +6515,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   try {
     cur.marketWindow?.activity?.();
     let keep;
-    if (!enough && words.length >= 2 && alternate !== 'Metal Gear Solid 2 Sons of Liberty PS2') try {
+    if (!enough && words.length >= 2 && alternate !== FLOOR_MGS2_QUERY) try {
       const proposal = await request('floor/ai-search', { method:'POST', signal:AbortSignal.timeout(15000),
         body:{ game:cur.product['product-name'], platform:cur.product['console-name'], words } });
       keep = proposal?.keep;
@@ -8916,6 +8920,11 @@ function floorRetailTitle(title, product) {
 }
 // Normalize known release names while retaining other games, extra items,
 // condition words and conflicting edition qualifiers for the filters.
+function floorMgs2Title(title, product) {
+  if (!/^(?:playstation 2|ps2)$/.test(floorGamePlatform(product))
+    || !/^metal gear solid 2$/i.test(floorVariantName(product))) return title;
+  return String(title || '').replace(/\b(metal\s+gear\s+solid\s+(?:2|II))\s*[:\-]?\s*sons\s+of\s+liber(?:t)?y\b/gi, '$1');
+}
 function floorKnownGameTitle(title, product) {
   // Expand the series abbreviation on both sides, retaining the installment.
   // "Gen" elsewhere can describe hardware or an entirely different game.
@@ -9026,9 +9035,7 @@ function floorKnownGameTitle(title, product) {
   const core = floorTitleWords(floorVariantName(product)).filter(w => w !== 'legend').join(' ');
   // PriceCharting shortens the original PS2 release to Metal Gear Solid 2.
   // Keep Substance, other games and edition qualifiers for the normal checks.
-  if (/^(?:playstation 2|ps2)$/.test(floorGamePlatform(product)) && core === 'metal gear solid 2') {
-    title = String(title || '').replace(/\b(metal\s+gear\s+solid\s+(?:2|II))\s*[:\-]?\s*sons\s+of\s+liber(?:t)?y\b/gi, '$1');
-  }
+  if (core === 'metal gear solid 2') title = floorMgs2Title(title, product);
   // Sellers expand this annual series' two-digit year and include its publisher.
   // Normalize the whole franchise phrase, retaining the actual year/edition.
   // This is a title alias, never a pricing exception or a generic year eraser.
@@ -10410,6 +10417,9 @@ function floorSaleReleaseMismatch(title, product, source, reviewedIdentity = fal
   return floorListingMismatch(title, product, source, reviewedIdentity);
 }
 function floorOtherCatalogTitle(title, product) {
+ // The catalog also returns the game's retail subtitle on related records.
+ // Normalize it before sibling rejection as well as in ordinary title checks.
+ if (product?.otherCatalogTitles?.length) title = floorMgs2Title(title, product);
  if(product?.otherCatalogTitles?.length){
    const base=floorTitleWords(floorRetailTitle(floorVariantName(product),product)).join(' ');
    const phrase=' '+floorTitleWords(title).join(' ')+' ';
@@ -13238,7 +13248,7 @@ function* floorPossibleBases(cur, quick) {
   const search = cur.directEbay?.result;
   if (!quick && search?.state === 'ready' && !cur.directEbay.shortSearch && floorAiGame(cur)
     && ((floorSearchTitleWords(cur.product).length > 1 && floorRecentMatchingCount(stable) < FLOOR_RECENT_SALE_MIN)
-      || (floorPlayStationSearch(cur.product) && (!stable.some(s => s.directEbay) || floorRecentMatchingCount(stable) < FLOOR_RECENT_SALE_MIN)))) {
+      || (floorPlayStationSearch(cur.product) && (stable.filter(s => s.directEbay).length < (cur.researchRequested ? 8 : 1) || floorRecentMatchingCount(stable) < FLOOR_RECENT_SALE_MIN)))) {
     yield null; // Further exclusions can trigger discovery of an unseen higher sale.
     return;
   }
@@ -13407,6 +13417,7 @@ function floorSaleGroup(s) {
   if (/edition|reprint|variant|character|content pack/i.test(reason)) return 'variant';
   if (/game|sequel|title extension|product/i.test(reason)) return 'game';
   if (/condition|packaging|box|case|manual/i.test(reason)) return 'condition';
+  if (!reason && ['service-error','timeout'].includes(s.verification?.state)) return 'interrupted';
   if (floorEbayExcluded(s.verification)) return 'verification';
   return s.outlier ? 'outlier' : 'other';
 }
@@ -13447,12 +13458,13 @@ function floorSaleTable(rows, b, selectable = true) {
 function floorSalesHtml(cur, sales, b) {
   const { eligible, groups } = floorSalesSections(sales, b);
   const shown = cur.showAll ? eligible : eligible.slice(0, 8);
-  const excluded = Object.entries(groups).filter(([key]) => key !== 'suggestions' && key !== 'history').reduce((n, [, rows]) => n + rows.length, 0);
+  const excluded = Object.entries(groups).filter(([key]) => !['suggestions','history','interrupted'].includes(key)).reduce((n, [, rows]) => n + rows.length, 0);
   const open = cur.openSaleGroups || {};
   const attrs = key => `data-sale-group="${key}" data-sale-condition="${cur.condition}"${open[key] ? ' open' : ''}`;
   const referenceGroup = (key, label, note) => groups[key]?.length ? `<details class="floor-details floor-sale-group" ${attrs(key)}><summary>${label} (${groups[key].length})</summary><p class="muted small-print">${note}</p><div data-sale-group-body>${open[key] ? floorSaleTable(groups[key], b) : ''}</div></details>` : '';
   return `${floorLimitedHistoryHtml(cur, sales, b)}${shown.length ? floorSaleTable(shown, b) : '<p class="muted">No eligible sales found. Review the history and excluded listings below.</p>'}
     ${eligible.length > 8 ? `<button type="button" class="link" data-floor-act="all">${cur.showAll ? 'Show fewer eligible sales' : `Show all ${eligible.length} eligible sales`}</button>` : ''}
+    ${referenceGroup('interrupted', 'Matching listings awaiting verification', 'eBay checks stopped before these listings could be confirmed. They cannot set the price while unverified.')}
     ${referenceGroup('history', 'Older matching sales · reference only', 'Recent-sales check incomplete. These dates remain visible for review; the slow-seller rule determines whether they can set the automatic price.')}
     ${excluded ? `<details class="floor-details floor-excluded" ${attrs('excluded')}><summary>Excluded listings (${excluded})</summary>
       ${Object.entries(FLOOR_SALE_GROUPS).filter(([key]) => groups[key]?.length).map(([key, label]) => `<details class="floor-details floor-sale-group" ${attrs(key)}><summary>${label} (${groups[key].length})</summary><div data-sale-group-body>${open.excluded && open[key] ? floorSaleTable(groups[key], b) : ''}</div></details>`).join('')}
@@ -13488,7 +13500,7 @@ function onFloorSalesToggle(e) {
   const { b } = floorResult(floorCur), { groups } = floorSalesSections(floorSales(floorCur), b);
   const fill = node => {
     const body = node.querySelector('[data-sale-group-body]');
-    if (body) body.innerHTML = (['history', 'suggestions'].includes(node.dataset.saleGroup) || floorCur.openSaleGroups.excluded) && node.open ? floorSaleTable(groups[node.dataset.saleGroup] || [], b) : '';
+    if (body) body.innerHTML = (['history', 'suggestions', 'interrupted'].includes(node.dataset.saleGroup) || floorCur.openSaleGroups.excluded) && node.open ? floorSaleTable(groups[node.dataset.saleGroup] || [], b) : '';
   };
   if (key === 'excluded') detail.querySelectorAll('[data-sale-group]').forEach(node => {
     if (detail.open) fill(node);

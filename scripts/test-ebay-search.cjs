@@ -562,7 +562,8 @@ async function checkScarfaceShortSearch() {
   await scanScar(enough);
   assert.equal(proposals,1,'Three distinct recent matches are sufficient');
   {
-    const p={...scarface,'product-name':'Metal Gear Solid 2','cib-price':1499};
+    const p={...scarface,'product-name':'Metal Gear Solid 2','cib-price':1499,
+      otherCatalogTitles:['metal gear solid 2 sons liberty','metal gear solid 2 substance','metal gear solid 3 snake eater']};
     const c=makeScar(p), queries=[];
     assert.equal(invoke(ctx,'floorQuickPricing',c),true);
     c.researchRequested=true;
@@ -581,6 +582,26 @@ async function checkScarfaceShortSearch() {
     assert.equal(match[0].price,7015);
     assert.equal(match[0].outlier.pcLimit,4697);
     assert.equal(invoke(ctx,'floorEbayResult',match[0],p,{...black,conditionText:'Very Good'},'cib').state,'sold');
+    const research={...makeScar(p),researchRequested:true};
+    const direct=scarRow(101,'Metal Gear Solid 2 PS2 CIB PlayStation 2 2001 Tested and Working FAST SHIPPING');
+    const titled=scarRow(102,'Metal Gear Solid 2 Sons of Liberty PS2 PlayStation 2 Complete CIB W/ Reg Card');
+    direct.price=3399; direct.shipping=0;
+    titled.price=2299;
+    research.sales.cib=[103,104,105].map(n=>({...scarRow(n,titled.title),price:1699}));
+    const reads=[];
+    const scan=()=>invoke(ctx,'runFloorEbaySearch',research,()=>{},()=>false,{search:async q=>{
+      reads.push(q);
+      return ready(q===queries[0]?[direct]:[direct,titled,...noise]);
+    }},null,async()=>{throw Error('The PS2 retail subtitle is already known');});
+    await scan();await scan();
+    assert.deepEqual(reads,queries);
+    assert.equal(rows(research).filter(s=>!s.odd&&!s.outlier).length,5);
+    research.targetedEbay={serviceError:true};
+    const held=rows(research);
+    const html=invoke(ctx,'floorSalesHtml',research,held,{});
+    assert.ok(html.includes('Matching listings awaiting verification (5)'));
+    assert.equal(invoke(ctx,'floorSalesSections',held,{}).eligible.length,0);
+    assert.equal(invoke(ctx,'floorSaleGroup',held.find(s=>s.id===titled.id)),'interrupted');
   }
   for (const [name,system,number] of [['Blood Omen Legacy of Kain','Playstation',1],['Tekken 4','Playstation 2',2]]) {
     const p={...scarface,'product-name':name,'console-name':system};
