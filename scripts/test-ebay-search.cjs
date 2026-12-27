@@ -561,6 +561,27 @@ async function checkScarfaceShortSearch() {
   enough.directEbay={condition:'cib',result:ready([primarySale,recovered,scarRow(9,primarySale.title)])};
   await scanScar(enough);
   assert.equal(proposals,1,'Three distinct recent matches are sufficient');
+  {
+    const p={...scarface,'product-name':'Metal Gear Solid 2','cib-price':1499};
+    const c=makeScar(p), queries=[];
+    assert.equal(invoke(ctx,'floorQuickPricing',c),true);
+    c.researchRequested=true;
+    const black={...scarRow(80,'Metal Gear Solid 2 Sons of Liberty PS2 PlayStation 2 Complete CIB Black Label'),
+      id:'158312276549',url:'https://www.ebay.com/itm/158312276549',price:5995,shipping:1020};
+    const noise=['The Document Of Metal Gear Solid 2 PS2 Complete CIB Near Mint',
+      'Metal Gear Solid 2 Substance - Sony Playstation 2 PS2 Pristine Tested',
+      'Metal Gear Solid 2: Sons of Liberty (Sony PS2, 2001), W/ Substance and Document.'].map((t,i)=>scarRow(81+i,t));
+    await invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{search:async q=>{
+      queries.push(q);
+      return ready(queries.length===1?[black,...noise]:[black]);
+    }},null,async()=>({keep:[0,3]}));
+    assert.deepEqual(queries,['Metal Gear Solid 2 PS2','Metal Gear Solid 2 Sons of Liberty PS2']);
+    const match=rows(c).filter(s=>!s.odd);
+    assert.equal(match.length,1);
+    assert.equal(match[0].price,7015);
+    assert.equal(match[0].outlier.pcLimit,4697);
+    assert.equal(invoke(ctx,'floorEbayResult',match[0],p,{...black,conditionText:'Very Good'},'cib').state,'sold');
+  }
   for (const [name,system,number] of [['Blood Omen Legacy of Kain','Playstation',1],['Tekken 4','Playstation 2',2]]) {
     const p={...scarface,'product-name':name,'console-name':system};
     const primary=name+' PS'+number, expanded=name+' PlayStation '+number;
@@ -804,10 +825,40 @@ async function checkScarfaceShortSearch() {
     finish({state:'unknown',reason:'ebay-service-error'});
     await item;
     assert.equal((await queued).paused,true);
+    const timers=[];
+    ctx.setTimeout=(fn,ms)=>{assert.equal(ms,60100);timers.push(fn);};
+    const cases=['both','search','items','changed','typed','manual','cancelled'].map(mode=>{
+      const c={product,condition:'cib',marketWindow:{condition:'cib'},
+        directEbay:{condition:'cib',result:{state:'unknown',issues:mode==='items'?[]:[{code:'service-error'}]}},
+        targetedEbay:{serviceError:mode!=='search'}};
+      ctx.activeCard=c;
+      vm.runInContext('floorCur=activeCard',ctx);
+      let renders=0;
+      const schedule=()=>invoke(ctx,'floorScheduleEbayRecovery',c,helper,()=>renders++);
+      assert.ok(schedule());assert.ok(schedule());
+      return {mode,c,schedule,count:()=>renders};
+    });
+    assert.equal(timers.length,cases.length);
     now+=59999;
     assert.equal((await search.search('Mario Kart 8 Deluxe Switch',1,true)).paused,true);
     assert.equal(calls,2,'Changing game or requesting a refresh cannot create another burst');
     now++;
+    for(const [i,{mode,c,schedule,count}] of cases.entries()){
+      ctx.activeCard=c;
+      vm.runInContext('floorCur=activeCard',ctx);
+      if(mode==='changed') c.condition='loose';
+      if(mode==='typed') c.typed=1999;
+      if(mode==='manual') c.directEbay=null;
+      if(mode==='cancelled') vm.runInContext('floorCur=null',ctx);
+      timers[i]();
+      assert.equal(count(),i<3?1:0,mode);
+      if(i<3){
+        assert.equal(!!c.forceRankedEbaySearch,mode!=='items');
+        assert.equal(c.targetedEbay===null,mode!=='search');
+      }
+      assert.equal(schedule(),false);
+    }
+    vm.runInContext('floorCur=null',ctx);
     helper.search=async()=>{calls++;return ready([sold]);};
     assert.equal((await search.search('Kuon PS2',1,false)).state,'ready');
     assert.equal(invoke(ctx,'floorEbayCooldown',helper),0);

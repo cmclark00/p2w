@@ -6481,6 +6481,9 @@ const floorMarksBySearch = new WeakMap();
 function floorPlayStationSearch(product) {
   const query = floorEbaySearchQuery(product);
   if (!/ PS[12]$/.test(query) || !floorSearchTitleWords(product).length) return '';
+  // The broad PS2 query is crowded with Substance, The Document and box sets.
+  if (query.toLowerCase() === 'metal gear solid 2 ps2')
+    return 'Metal Gear Solid 2 Sons of Liberty PS2';
   const expanded = query.replace(/ PS([12])$/, ' PlayStation $1');
   return expanded.length <= 180 ? expanded : '';
 }
@@ -6508,7 +6511,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
   try {
     cur.marketWindow?.activity?.();
     let keep;
-    if (!enough && words.length >= 2) try {
+    if (!enough && words.length >= 2 && alternate !== 'Metal Gear Solid 2 Sons of Liberty PS2') try {
       const proposal = await request('floor/ai-search', { method:'POST', signal:AbortSignal.timeout(15000),
         body:{ game:cur.product['product-name'], platform:cur.product['console-name'], words } });
       keep = proposal?.keep;
@@ -6613,6 +6616,39 @@ function floorComparisonRead(cur, cache, parts, fetchRaw, reusable) {
 // Check the shared cache before entering this gate. Never cache an outage as a sale.
 const floorEbayPauses = new WeakMap();
 const FLOOR_EBAY_COOLDOWN_MS = 60000;
+// Only the current, untouched lookup can resume after a repeated eBay error.
+// Use the existing retry paths so partial pages and verified prices survive.
+const floorRecoveryTimers = new WeakMap();
+function floorScheduleEbayRecovery(cur, helper = globalThis.window?.P2WEbayHelper, redraw = renderFloorPricer) {
+  const win = cur.marketWindow, search = cur.directEbay, items = cur.targetedEbay;
+  const remaining = floorEbayCooldown(helper);
+  const searchFailed = () => floorSearchServiceError(search?.result)
+    || floorSearchServiceError(search?.standard?.result) || search?.shortSearch?.serviceError;
+  const active = () => floorCur === cur && cur.marketWindow === win && win && !win.expired
+    && !win.ebayController?.signal.aborted && cur.condition === win.condition
+    && cur.typed == null && cur.pick == null && cur.priceDraft == null && !floorQuickPricing(cur)
+    && !search?.loading && !items?.running && !cur.ebayChecks?.loading;
+  if (!remaining || !active() || (!searchFailed() && !items?.serviceError)) return false;
+  const prior = floorRecoveryTimers.get(cur);
+  if (prior) return prior.pending && prior.win === win;
+  const entry = { pending:true, win };
+  floorRecoveryTimers.set(cur, entry);
+  const timer = setTimeout(() => {
+    entry.pending = false;
+    if (!active() || cur.directEbay !== search || cur.targetedEbay !== items
+      || floorEbayCooldown(helper) || globalThis.document?.hidden
+      || (!searchFailed() && !items?.serviceError)) return;
+    if (win.finished) floorMarketWindow(cur, true);
+    if (searchFailed()) prepareFloorSearchRetry(cur);
+    if (items?.serviceError) {
+      floorComparisonItems.delete(win);
+      cur.targetedEbay = null;
+    }
+    redraw();
+  }, remaining + 100);
+  timer?.unref?.();
+  return true;
+}
 function floorEbayCooldown(helper = globalThis.window?.P2WEbayHelper) {
   return Math.max(0, (floorEbayPauses.get(helper)?.until || 0) - Date.now());
 }
@@ -13716,6 +13752,7 @@ function renderFloorPricer() {
   if (!quick) void runFloorTargetedEbay(cur, () => {
     if (floorCur === cur && cur.condition === condition) queueFloorPricerRender(cur, condition);
   }, () => floorCur !== cur || cur.condition !== condition || cur.typed != null);
+  const ebayRecovery = !quick && floorScheduleEbayRecovery(cur);
   const p = cur.product;
   const tier = floorTier(p['console-name']);
   const links = floorLinks(p, cur.condition);
@@ -13791,7 +13828,7 @@ function renderFloorPricer() {
         ${deadGameNotice(p['product-name'], p['console-name'])}
         ${result ? `<div class="floor-math muted">${esc(floorMath(b, result))}</div>` : ''}
         ${result && b.from === 'sale' && b.highSaleWarning ? `<p class="floor-need">${esc(b.highSaleWarning)}</p>` : ''}
-        ${floorEbayCooldown() && !quick ? '<p class="floor-need">Repeated eBay errors. New eBay tabs pause for one minute. Cached evidence remains available. Retry after the pause.</p>' : ''}
+        ${floorEbayCooldown() && !quick ? '<p class="floor-need">Repeated eBay errors. New eBay tabs pause for one minute. Cached evidence remains available. ' + (ebayRecovery ? 'Keep this lookup open and visible to retry once automatically.' : 'Retry after the pause.') + '</p>' : ''}
         ${b.waiting ? `<p class="muted small-print"><span class="spinner"></span>${estimate ? 'Estimate may change · ' : ''}${b.checkingLoose ? 'Checking original listings for loose condition…' : b.cibWaiting ? 'Checking CIB comparison…' : b.checkingTitlePhoto ? 'Checking original listing photos…' : b.aiChecking ? 'Checking listing titles…' : b.ebayChecking || cur.targetedEbay?.running ? 'Checking eBay sales…' : cur.fullLoading ? 'Checking product…' : b.from === 'msrp' ? 'Checking MSRP…' : !cur.sales && !cur.salesError ? 'Checking sold prices…' : cur.salesLoading ? 'Checking related editions…' : floorGs(cur.product) && cur.gamestopStock?.state === 'loading' ? 'Checking GameStop stock…' : cur.directEbay?.loading ? 'Searching eBay sold listings…' : 'Checking Amazon…'}</p>` : ''}
         ${b.need ? `<p class="floor-need">${b.ownerReview ? 'Set aside for owner review. See review notes.' : esc(b.need)}</p>` : ''}
         ${b.cibReview && !quick && !cur.marketWindow.expired && floorCibEbayFailure(cur)
