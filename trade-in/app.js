@@ -4946,7 +4946,12 @@ function expireFloorMarket(cur, win) {
       if (failed) floorFailedSearchPages.set(expired, failed);
     }
     if (c.targetedEbay?.running) {
-      c.targetedEbay = { running: false, timedOut: true };
+      // A deadline can interrupt the service retry or a parallel listing.
+      // Keep unresolved failures, never the completed retry's old error.
+      const items = c.targetedEbay;
+      c.targetedEbay = { running: false, timedOut: true,
+        ...(items.serviceError || items.recoveringServiceError
+          ? { serviceError:true, paused:!!items.paused && !items.recoveringServiceError } : {}) };
       for (const holder of [c, c.standardGame]) {
         for (const [key, value] of Object.entries(holder?.ebayChecks?.results || {}))
           if (value.state === 'pending') delete holder.ebayChecks.results[key];
@@ -8325,13 +8330,16 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
           // service failure is a source outage, not evidence against the game.
           if (result?.reason === 'ebay-service-error' && !result.paused && !state.serviceRetried) {
             state.serviceRetried = true;
-            await delay(1500);
-            if (stopped()) return;
-            if (superseded()) { delete holder.ebayChecks.results[key]; state.checked.delete(key); return; }
-            state.checked.set(key, Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, true))
-              .catch(() => ({ state:'unknown', reason:'ebay-service-error' })));
-            result = await state.checked.get(key);
-            if (stopped()) return;
+            state.recoveringServiceError = true;
+            try {
+              await delay(1500);
+              if (stopped()) return;
+              if (superseded()) { delete holder.ebayChecks.results[key]; state.checked.delete(key); return; }
+              state.checked.set(key, Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, true))
+                .catch(() => ({ state:'unknown', reason:'ebay-service-error' })));
+              result = await state.checked.get(key);
+              if (stopped()) return;
+            } finally { delete state.recoveringServiceError; }
             // An error-page retry has to reach the same original. A
             // bridge failure, timeout or another item's reply cannot clear
             // the outage or schedule another automatic recovery request.

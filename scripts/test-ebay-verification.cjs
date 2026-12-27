@@ -323,6 +323,48 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     }
   }
   ctx.setTimeout = fn => setImmediate(fn);
+  // A deadline may cut off recovery or its sibling. Preserve only unresolved errors.
+  for(const [name,system] of [['Blood Omen Legacy of Kain','Playstation'],['Tekken 4','Playstation 2']]){
+    for(const mode of ['pending','failed','recovered','timeout']){
+      const c=cur({'product-name':name,'console-name':system,'cib-price':4600},[]);
+      const rows=[6500,5700,3500].map((price,i)=>{
+        const id=String(173400000000+i);
+        return {...sale(price,id,name+' '+system+' CIB'),id,state:'sold',shipping:0,
+          date:new Date().toISOString().slice(0,10),conditionText:'Pre-Owned',sellerCountry:'United States',locationSource:'ebay-located-in'};
+      });
+      c.directEbay={result:{state:'ready',sales:rows}};
+      const win=c.marketWindow={ebayController:new AbortController(),condition:'cib'};
+      const late=Promise.withResolvers(), opened=[];
+      const task=invoke('runFloorTargetedEbay',c,()=>{},()=>false,{
+        targetedAvailable:async()=>true,checkTargeted:async url=>{
+          const i=rows.findIndex(s=>s.url===url), r=rows[i];
+          opened.push(i);
+          if(!i)return {...verified(r.id,null,r.title,'ended'),confirmedUnsold:true};
+          if(i===2)return mode==='pending'?verified(r.id,r.price,r.title):late.promise;
+          if(mode==='timeout')return late.promise;
+          if(opened.filter(n=>n===1).length===1||mode==='failed')return errorPage;
+          return mode==='pending'?late.promise:verified(r.id,r.price,r.title);
+        }
+      });
+      for(let n=0;n<15;n++)await new Promise(setImmediate);
+      assert.deepEqual(opened,mode==='timeout'?[0,1,2]:[0,1,2,1],name+' '+mode);
+      assert.equal(invoke('expireFloorMarket',c,win),true);
+      late.resolve(verified(rows[1].id,5700,rows[1].title));
+      await task;
+      assert.equal(c.targetedEbay.timedOut,true);
+      assert.equal(!!c.targetedEbay.serviceError,['pending','failed'].includes(mode),name+' '+mode);
+      assert.equal(c.ebayChecks.results[rows[0].id].state,'ended');
+      assert.equal(c.ebayChecks.results[rows[1].id]?.state,mode==='recovered'?'sold':undefined);
+      if(mode==='pending'){
+        assert.equal(result(c).b.basis,3500);
+        const parent={...c,condition:'new',targetedEbay:null,cibComparison:c};
+        assert.equal(invoke('floorCibEbayFailure',parent)?.retryItems,true);
+        invoke('resetFailedCibEbay',parent);
+        assert.equal(c.targetedEbay,null);
+        assert.equal(c.ebayChecks.results[rows[2].id].state,'sold');
+      }
+    }
+  }
   // A failed retry after an eBay service page must not reset the
   // outage and promote a search card above the confirmed sibling.
   for (const [name,system] of [['Pikmin 1 + 2','Nintendo Switch'],['Gran Turismo 7','Playstation 5'],['Forza Motorsport','Xbox Series X']]) {
