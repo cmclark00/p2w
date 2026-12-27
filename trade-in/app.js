@@ -4500,8 +4500,8 @@ function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging
 }
 
 // eBay grades describe wear or refurbishment. Loose vs. CIB requires inspecting the listing.
-function floorEbaySearchUrl(query, condition, product) {
-  const url = 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=16&_ipg=120&_pgn=1'
+function floorEbaySearchUrl(query, condition, product, page = 1, recent = false) {
+  const url = 'https://www.ebay.com/sch/i.html?_nkw=' + encodeURIComponent(query) + '&LH_Sold=1&LH_Complete=1&_sop=' + (recent ? '13' : '16') + '&_ipg=120&_pgn=' + page
     + (floorAllowsOverseasSellers(product) ? '' : '&LH_PrefLoc=3');
   if (condition === 'new') return url + '&LH_ItemCondition=1000';
   if (condition === 'loose' || condition === 'cib') {
@@ -6693,12 +6693,24 @@ async function floorPacedEbayRead(helper, signal, request, pauses = floorEbayPau
     if (gate) { gate.wait = null; release(); }
   }
 }
+// Diagnostic links stay on this scan. Never persist them or use a reply as an href.
+const floorFailedSearchPages = new WeakMap();
 function floorComparisonReader(cur, helper) {
   if (!helper?.search) return helper;
   const lookup = { product:cur.product, condition:cur.condition, marketWindow:cur.marketWindow };
   const worldwide = floorAllowsOverseasSellers(cur.product);
-  const read = (method, args) => floorComparisonRead(lookup, floorComparisonPages, [method, worldwide, ...args.slice(0, -1)],
-    () => floorPacedEbayRead(helper, args.at(-1), () => helper[method](...args, worldwide), floorSearchPauses), value => value?.state === 'ready' || value?.serviceError);
+  const read = async (method, args) => {
+    const state = cur.directEbay;
+    const result = await floorComparisonRead(lookup, floorComparisonPages, [method, worldwide, ...args.slice(0, -1)],
+      () => floorPacedEbayRead(helper, args.at(-1), () => helper[method](...args, worldwide), floorSearchPauses), value => value?.state === 'ready' || value?.serviceError);
+    if (state && cur.directEbay === state && result?.serviceError && !result.paused) {
+      const [query, page] = args;
+      const recent = method === 'searchRecent';
+      const url = floorEbaySearchUrl(query.trim().replace(/\s+/g, ' '), null, lookup.product, page, recent);
+      if (result.url === url) floorFailedSearchPages.set(state, { url, page, recent });
+    }
+    return result;
+  };
   return {
     search: (query, page, refresh, signal) => read('search', [query, page, refresh, signal]),
     searchRecent: helper.searchRecent && ((query, page, signal) => read('searchRecent', [query, page, signal]))
@@ -7330,10 +7342,13 @@ function floorDirectSearchHtml(cur) {
   const retry = !s.loading && !r?.helperUpdate && (r?.sharedCache || r?.state !== 'ready' || warnings.length);
   const interrupted = r?.interruptedAt || s.standard?.result?.interruptedAt;
   const short = s.shortSearch;
+  const failed = !s.loading && (floorSearchServiceError(r) || floorSearchServiceError(s.standard?.result) || short?.serviceError)
+    && floorFailedSearchPages.get(s);
+  const compare = failed ? ` · <a href="${esc(failed.url)}" target="_blank" rel="noopener noreferrer">Open failed helper search · page ${failed.page} · ${failed.recent ? 'newest first' : 'highest first'} · all grades ↗</a>` : '';
   const retryLabel = r?.sharedCache && !interrupted ? 'Run full search'
     : r?.state === 'ready' && !interrupted && !short?.failed ? 'Search again (optional)' : 'Retry search';
   const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query, cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>${short.partial ? ' (some results unreadable)' : ''}` : '';
-  return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(floorEbaySearchUrl(floorEbaySearchQuery(cur.product), cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${retryLabel}</button>` : ''}</p>`;
+  return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(floorEbaySearchUrl(floorEbaySearchQuery(cur.product), cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${compare}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${retryLabel}</button>` : ''}</p>`;
 }
 // A reusable listing ID is not a transaction ID. Hold on to the card
 // actually reviewed, excluding shipping and location which can fill in later.

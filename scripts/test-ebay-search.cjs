@@ -491,14 +491,32 @@ async function checkScarfaceShortSearch() {
     assert.equal(r.interruptedAt,restored?undefined:1);
   }
   assert.deepEqual(manualPages,[1,1,1],'Reread a partial first page, never skip it');
+  // Manual grade links are intentionally narrower than the helper. Only
+  // reproduce the exact failed page when its address matches the request.
+  for (const [q,mode] of [['Blood Omen Legacy of Kain PS1','recent'],['Metal Gear Solid 2 PS2','price'],['Tekken 4 PS2','paused'],['Tekken 4 PS2','invalid']]) {
+    const card=makeScar();
+    card.directEbay={result:{state:'unknown',sales:[],issues:[{code:'service-error'}]}};
+    const url=invoke(helperUrls,'ebaySearchUrl',q,2,mode==='recent'?'recent':'price');
+    const fail=async()=>({...outageResult,url:mode==='invalid'?'https://example.org/':url,paused:mode==='paused'});
+    const wrapped=invoke(ctx,'floorComparisonReader',card,{search:fail,searchRecent:fail});
+    if(mode==='recent') await wrapped.searchRecent(q,2);
+    else await wrapped.search(q,2,true);
+    const html=invoke(ctx,'floorDirectSearchHtml',card);
+    assert.equal(html.includes('Open failed helper search'),['recent','price'].includes(mode));
+    assert.ok(!html.includes('example.org'));
+    if (['recent','price'].includes(mode)) assert.ok(html.replaceAll('&amp;','&').includes(url));
+    card.directEbay.result=ready([]);
+    assert.ok(!invoke(ctx,'floorDirectSearchHtml',card).includes('Open failed helper search'));
+  }
   const interruptedScar = makeScar();
   const visits = [];
   await invoke(ctx,'runFloorEbaySearch',interruptedScar,()=>{},()=>false,{search:async(q,page,refresh)=>{
     visits.push([page,!!refresh]);
-    return page===1 ? {...ready([other[0]]),more:true} : outageResult;
+    return page===1 ? {...ready([other[0]]),more:true} : {...outageResult,url:invoke(helperUrls,'ebaySearchUrl',q,page)};
   }},null,propose);
   assert.deepEqual(visits,[[1,false],[2,false],[2,true]]);
   assert.equal(interruptedScar.directEbay.result.interruptedAt,2);
+  assert.match(invoke(ctx,'floorDirectSearchHtml',interruptedScar),/Open failed helper search · page 2/);
   assert.equal(interruptedScar.directEbay.result.sales[0].id,other[0].id);
   assert.equal(proposals,1);
   // A retry on this card may have no working shared progress service.
