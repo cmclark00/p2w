@@ -8259,6 +8259,10 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
             state.checked.set(key, sale.url ? Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, false, !!prior, sale)).catch(() => null) : Promise.resolve(null));
           }
           let result = await state.checked.get(key);
+          // Only a live original describes the page across this scan.
+          // Recheck transaction-scoped caches for the next card with
+          // this ID, including a different date on the standard edition.
+          if (result?.recentlyUnreadable || result?.sharedOriginal) state.checked.delete(key);
           if (stopped()) return;
           if (superseded()) { delete holder.ebayChecks.results[key]; return; }
           // One delayed retry per lookup, shared across sale pairs. A repeated

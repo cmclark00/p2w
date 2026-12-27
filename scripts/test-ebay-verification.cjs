@@ -89,6 +89,40 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     vm.runInContext('auth.enabled=false; auth.role=null; floorItemCacheAvailable=false',ctx);
     ctx.api = originalApi;
   }
+  for (const [name, system, platform] of [['Final Fantasy XV','Playstation 4','PS4'],['Hogwarts Legacy','Playstation 5','PS5']]) {
+    const base = {...product,'product-name':name,'console-name':system};
+    const id='892123456789', title=name+' '+platform+' CIB';
+    const row={...sale(3000,id,title),date:new Date().toISOString().slice(0,10)};
+    const earlier={...row,date:new Date(Date.now()-86400000).toISOString().slice(0,10),title:name+' Deluxe Edition '+platform+' CIB'};
+    const c=cur({...base,'cib-price':2000,id:'variant','product-name':name+' [Deluxe Edition]'},[earlier]);
+    invoke('floorRememberOriginal',earlier,{source:'browser-helper',state:'unknown'});
+    let hits=0;
+    const helper={targetedAvailable:async()=>true,checkTargeted:async()=>{hits++;return verified(id,3000,title);}};
+    const scan=()=>invoke('runFloorTargetedEbay',c,()=>{},()=>false,helper);
+    await scan();
+    assert.equal(c.ebayChecks?.results[id]?.state,'unknown',name);
+    assert.equal(hits,0);
+    c.standardGame=cur(base,[row]);
+    await scan();
+    assert.equal(c.standardGame.ebayChecks?.results[id]?.state,'sold',name);
+    assert.equal(hits,1);
+    // A different date also cannot inherit a cached sale from another register.
+    const savedApi=ctx.api;
+    const now=Math.floor(Date.now()/1000);
+    vm.runInContext("auth.enabled=true; auth.role='staff'; floorItemCacheAvailable=true",ctx);
+    ctx.api=async (route,{params})=>({now,item:params.date===earlier.date
+      ? {...verified(id,3000,title),source:'browser-helper',checkedAt:now} : null});
+    const next=cur(c.product,[earlier]);
+    const ended={...helper,checkTargeted:async()=>{hits++;return verified(id,3000,title,'ended');}};
+    await invoke('runFloorTargetedEbay',next,()=>{},()=>false,ended);
+    assert.equal(hits,1);
+    next.standardGame=cur(base,[row]);
+    await invoke('runFloorTargetedEbay',next,()=>{},()=>false,ended);
+    assert.equal(hits,2,name);
+    assert.equal(next.standardGame.ebayChecks.results[id].state,'ended',name);
+    vm.runInContext('auth.enabled=false; auth.role=null; floorItemCacheAvailable=false',ctx);
+    ctx.api=savedApi;
+  }
   const errorPage={state:'unknown',reason:'ebay-service-error'};
   {
     const c=cur({...product,'product-name':'Attack on Titan','cib-price':2624},[]);
