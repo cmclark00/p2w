@@ -14146,6 +14146,9 @@ function onFloorPricerClick(e) {
       floorCur.quickLooseController?.abort();
       floorCur.marketWindow?.ebayController?.abort();
       floorCur.marketWindow = null;
+      // The card is reused for a different grade. Retire its old retry
+      // budget without clearing the shared search or listing backoff.
+      floorRecoveryTimers.delete(floorCur);
     }
     if (amazonChanged && floorCur.condition === 'new') floorCur.cibComparison = null;
     if (amazonChanged && floorCur.condition === 'cib') {

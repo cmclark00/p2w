@@ -17,6 +17,35 @@ function engine(request) {
   return { ctx, element, run: js => vm.runInContext(js, ctx) };
 }
 (async () => {
+  // A grade change reuses the product card. Its previous recovery may
+  // still be pending or already spent, but the next grade gets one try.
+  for(const [name,system,done] of [['Tekken 4','Playstation 2',false],['Blood Omen Legacy of Kain','Playstation',true]]) {
+    const e=engine(()=>{throw Error('No live requests');});
+    e.ctx.game={...product,'product-name':name,'console-name':system};
+    e.run(`
+      const helper={}, callbacks=[], renders=[];
+      const fail=()=>({condition:floorCur.condition,result:{state:'unknown',issues:[{code:'service-error'}]}});
+      floorCur={product:game,condition:'cib',marketWindow:{condition:'cib'},typed:null,pick:null};
+      floorCur.directEbay=fail();
+      floorSearchPauses.set(helper,{until:Date.now()+8000});
+      setTimeout=(fn,ms)=>{callbacks.push(fn);};
+      renderFloorPricer=()=>{};
+      const selectTestGrade=grade=>onFloorPricerClick({target:{closest:s=>s==='[data-floor-cond]'?{dataset:{floorCond:grade}}:null}});
+      const schedule=()=>floorScheduleEbayRecovery(floorCur,helper,()=>renders.push(floorCur.condition));
+      const fire=i=>{floorSearchPauses.get(helper).until=Date.now()-1;callbacks[i]();};
+    `);
+    assert.equal(e.run('schedule()'),true);
+    if(done)e.run('fire(0)');
+    e.run("selectTestGrade('loose');floorCur.marketWindow={condition:'loose'};floorCur.directEbay=fail()");
+    assert.equal(e.run('schedule()'),true,'Previous grade must not suppress recovery for '+name);
+    assert.equal(e.run('callbacks.length'),2);
+    if(!done)e.run('fire(0)');
+    assert.equal(e.run('floorCur.directEbay.condition'),'loose','Stale timer leaves selected grade alone');
+    e.run('fire(1)');
+    assert.equal(e.run('renders.join()'),done?'cib,loose':'loose');
+    e.run("selectTestGrade('loose');floorCur.directEbay=fail()");
+    assert.equal(e.run('schedule()'),false,'Repeated click on same grade cannot restart recovery');
+  }
   {
     const market = engine(() => { throw Error('No network expected'); });
     market.ctx.AbortController = AbortController;
