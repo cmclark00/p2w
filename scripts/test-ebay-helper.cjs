@@ -357,6 +357,16 @@ const result = (job, extra = {}) => ({ id: job.message.id, title: 'Example Game 
     retry.resolve(result(retry));
     assert.equal((await recovered).state,'sold','Do not let a late error replace a matching original');
   }
+  {
+    const race=check('404870222611');await flush();
+    const initial=pending.at(-1);
+    handler(signal,{frameId:0,tab:{id:initial.id},url:'https://www.ebay.com/itm/'},()=>{});
+    const probe=pending.at(-1);
+    initial.resolve({state:'unknown'});await flush();
+    probe.resolve({serviceError:true});await flush();
+    assert.equal((await race).reason,'ebay-service-error','Redirect outage survives stale item unknown');
+    assert.equal(watchdogs.size,0);
+  }
   const disposed=check('404870222609'); await flush();
   const abandonedSend=pending.at(-1), countAtClose=pending.length;
   handler(signal,{...fromItem,tab:{id:abandonedSend.id},url:created.at(-1).url},()=>{});

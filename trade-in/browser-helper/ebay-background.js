@@ -51,15 +51,26 @@ async function readEbayTab(job, message, finish) {
   if (job.reading) { job.readyDuringRead = true; return; }
   job.reading = true;
   job.readyDuringRead = false;
+  job.returnedDuringRead = false;
   let reply;
   try { reply = await chrome.tabs.sendMessage(job.tabId, message); }
   catch (_) { /* Reader may still be loading. The original timer stays active. */ }
   job.reading = false;
   if (job.done) return;
-  if (reply != null) return finish(job, reply);
+  // The original send may resolve after a different document announced
+  // itself. While redirected only the status probe may report an outage.
+  if (job.statusRequested && !job.returnedToOriginal) return;
+  if (reply != null && !(job.returnedDuringRead && reply.state === 'unknown'))
+    return finish(job, reply);
   if (job.readyDuringRead && !job.redelivered) {
     job.redelivered = true;
     return readEbayTab(job, message, finish);
+  }
+}
+function ebayExpectedDocument(job) {
+  if (job.statusRequested && !job.returnedToOriginal) {
+    job.returnedToOriginal = true;
+    job.returnedDuringRead = !!job.reading;
   }
 }
 function readEbay(job) {
@@ -124,7 +135,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const job = [...ebayJobs.values()].find(j => j.tabId != null && j.tabId === sender.tab?.id);
     if (!job) return false;
     if (target?.id === job.target.id) {
-      job.returnedToOriginal = !!job.statusRequested;
+      ebayExpectedDocument(job);
       // Allow the original's 9s reader time even after slow navigation.
       if (!job.readerReady) {
         job.readerReady = true;

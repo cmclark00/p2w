@@ -95,13 +95,14 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
         && u.searchParams.get('_sop') === (job.order === 'recent' ? '13' : '16')
         && u.searchParams.get('LH_Sold') === '1' && u.searchParams.get('LH_Complete') === '1';
       if (expected) {
+        ebayExpectedDocument(job);
         if (!job.readerReady) { job.readerReady = true; ebaySearchWatch(job, 15000); }
         readEbaySearchJob(job);
       }
       else if (!job.statusRequested) {
         job.statusRequested = true;
         chrome.tabs.sendMessage(job.tabId, { type:'P2W_EBAY_SEARCH_STATUS', query:terms[0] || '' }).then(status => {
-          if (!job.done && status?.serviceError === true)
+          if (!job.done && !job.returnedToOriginal && status?.serviceError === true)
             finishEbaySearch(job, { ...ebaySearchUnknown('eBay returned its temporary error page. Sold results unavailable.'), serviceError:true, ref:status.ref, httpStatus:status.httpStatus });
         }).catch(() => {}); // Normal timeout still applies on navigation.
       }

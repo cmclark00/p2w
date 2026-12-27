@@ -1966,6 +1966,37 @@ async function checkScarfaceShortSearch() {
     assert.equal((await retry).state,'ready');
     await flush();
   }
+  // A status-only answer from a previous document must never close a
+  // recovered tab. Unknown replies during a redirect cannot hide an outage.
+  for(const [q,mode] of [['Blood Omen Legacy of Kain PS1','late'],['Tekken 4 PS2','early'],['Ratchet Deadlocked PS2','overlap']]) {
+    const scan=send(q); await flush();
+    const initial=requests.at(-1), expected={tab:{id:initial.id},frameId:0,url:created.at(-1).url};
+    const shifted={...expected,url:'https://www.ebay.com/sch/i.html'};
+    const count=created.length;
+    if(mode==='late'){initial.resolve(undefined);await flush();}
+    listeners[1](announce,shifted,()=>{});
+    const probe=requests.at(-1);
+    assert.equal(probe.m.type,'P2W_EBAY_SEARCH_STATUS');
+    if(mode==='early'){
+      initial.resolve({state:'unknown',sales:[]});await flush();
+      assert.ok(!removed.includes(initial.id),'Wait for the explicit error verdict');
+      probe.resolve({serviceError:true,sales:[sold]});
+      const error=await scan;
+      assert.equal(error.serviceError,true);assert.equal(error.sales.length,0);
+    }else{
+      listeners[1](announce,expected,()=>{});
+      probe.resolve({serviceError:true});await flush();
+      assert.ok(!removed.includes(initial.id),'Stale redirect error must not close the restored search');
+      if(mode==='overlap'){initial.resolve({state:'unknown',sales:[]});await flush();}
+      const current=requests.at(-1);
+      assert.equal(current.m.type,'P2W_EBAY_SEARCH_READ');
+      current.resolve(ready([sold]));
+      assert.equal((await scan).state,'ready');
+    }
+    await flush();
+    assert.equal(created.length,count);
+    assert.equal(timers.size,0);
+  }
   // A same-tab redirect can lose the entire query. Only the outage
   // boolean can return, never unrelated cards or error reference text.
   for (const [q,tail] of [['Puppeteer PS3',''],['Jeanne d Arc PSP','?_nkw=&amp=0']]) {
@@ -2090,12 +2121,12 @@ async function checkScarfaceShortSearch() {
   assert.equal((await overseas).state,'ready');
   // Reproduce a green header immediately followed by an unanswered search.
   const client = pageWindow.P2WEbayHelper, statuses = [];
-  worker.chrome.runtime.getManifest = () => ({ version:'1.1.25' });
+  worker.chrome.runtime.getManifest = () => ({ version:'1.1.26' });
   client.onStatus = h => statuses.push(invoke(ctx,'floorHelperStatusInfo',h).state);
   messages.length=0;
   const [header,available]=await Promise.all([client.status(),client.targetedAvailable()]);
   assert.equal(client.northAmerica,true);
-  assert.equal(header.version,'1.1.25'); assert.ok(available);
+  assert.equal(header.version,'1.1.26'); assert.ok(available);
   assert.equal(messages.length,1,'Concurrent checks share one live handshake');
   offline=true;
   const lost=await client.search(query);
