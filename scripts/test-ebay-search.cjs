@@ -764,6 +764,50 @@ async function checkScarfaceShortSearch() {
     if(candidates.length)assert.equal(candidates[0].prior,proof);
     assert.equal(c.ebayChecks.results[primarySale.id],proof);
   }
+  // A failed ranked refresh must respect a newer identical hidden offer
+  // from the shared snapshot, including previously verified fallback rows.
+  for(const [name,platform,title] of [
+    ['Tekken 4','Playstation 2','Tekken 4 PS2 Complete CIB'],
+    ['Blood Omen Legacy of Kain','Playstation','Blood Omen Legacy of Kain PS1 CIB']
+  ]) for(const mode of ['same','changed','stale','invalid','short','later-page','timeout']) {
+    const c=makeScar({id:'982','product-name':name,'console-name':platform,'cib-price':3500});
+    const card={...primarySale,title}, low={...recovered,title,price:3300};
+    const initial=mode==='short'?[low]:[card,low];
+    await invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{search:async()=>ready(initial)},null,null);
+    if(mode==='short') c.directEbay.shortSearch={query:name,sales:[card]};
+    c.ebayChecks={results:{[card.id]:{state:'sold',price:card.price},[low.id]:{state:'sold',price:low.price}}};
+    assert.ok(rows(c).some(r=>r.id===card.id&&!r.odd));
+    const prior=c.directEbay, now=Math.floor(Date.now()/1000);
+    const offer={...card,state:'offer',price:mode==='changed'?4100:card.price};
+    const snapshot={checkedAt:mode==='invalid'?now+60:now-(mode==='stale'?361:1),more:false,coverageId:null,sales:[offer]};
+    const cache=async(route,{params,method})=>{
+      assert.notEqual(method,'POST');
+      return {now,fresh:true,entry:route==='ebay/sales-cache'&&!params.query.startsWith('[')?snapshot:null};
+    };
+    invoke(ctx,'prepareFloorSearchRetry',c);
+    let release;
+    const read=invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{search:async(q,p)=> {
+      if(mode==='timeout')return new Promise(resolve=>{release=resolve;});
+      if(mode==='later-page'&&p===1)return {...ready([other[0]]),more:true};
+      return mode==='same'?outageResult:{state:'unknown',sales:[]};
+    }},cache,null);
+    if(mode==='timeout'){
+      await flush();
+      const win=c.marketWindow={condition:'cib',controller:new AbortController(),ebayController:new AbortController()};
+      invoke(ctx,'expireFloorMarket',c,win);
+      release(ready([]));
+    }
+    await read;
+    const row=rows(c).find(s=>s.id===card.id);
+    if(mode==='later-page'){assert.ok(!row);assert.equal(c.directEbay.result.interruptedAt,2);}
+    else {
+      const blocked=!['changed','invalid'].includes(mode);
+      assert.equal(!!row.odd,blocked,name+' failed refresh '+mode);
+      assert.equal(row.searchVerification.state,blocked?'offer':'search');
+      assert.ok(rows(c).some(s=>s.id===low.id&&!s.odd),name+' lower verified card '+mode);
+    }
+    assert.equal((mode==='short'?prior.shortSearch.sales:prior.result.sales)[0].state,'sold');
+  }
   // A staff refresh that gets no valid page must not erase the last
   // checked sale or forget evidence from a secondary query. New evidence
   // always wins, including a genuine empty result and a hidden offer.

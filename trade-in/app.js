@@ -4981,12 +4981,17 @@ function restoreFloorSearch(state, cur, failure) {
   const prior = state.backup;
   delete state.backup;
   if (!floorRecentSearch(prior, cur)) return false;
-  const result = prior.result;
+  // A fresh shared snapshot can reveal an accepted offer before the
+  // ranked tab fails. Carry only matching hidden-price evidence into
+  // restored rows, never prices or extra listings from the snapshot.
+  const marks = floorMarksBySearch.get(state);
+  const protect = part => marks && part?.sales ? { ...part, sales:marks.protect(part.sales) } : part;
+  const result = protect(prior.result);
   const issues = (result.issues || []).filter(i => i.code !== 'previous-results');
   for (const issue of failure.issues || []) {
     if (!issues.some(i => i.code === issue.code && i.page === issue.page)) issues.push(issue);
   }
-  Object.assign(state, { openedAt:prior.openedAt, shortSearch:prior.shortSearch, standard:prior.standard,
+  Object.assign(state, { openedAt:prior.openedAt, shortSearch:protect(prior.shortSearch), standard:prior.standard,
     result:{ ...result, stoppedAtMatch:false, partial:true, interruptedAt:1,
       issues:[...issues,{code:'previous-results'}] } });
   return true;
