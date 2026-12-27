@@ -1097,6 +1097,23 @@ async function checkScarfaceShortSearch() {
   assert.equal(fixedSearchCalls,1,'Unavailable MSRP automatically resumes normal sold search instead of requiring staff input');
 
   const searchCur=()=>({...base(),product:{...wwe,'cib-price':3000},sales:{cib:[]},directEbay:undefined});
+  for(const [title,system] of [['Blood Omen Legacy of Kain','Playstation'],['Tekken 4','Playstation 2']]){
+    const paused={...searchCur(),product:{...wwe,id:'234','product-name':title,'console-name':system}};
+    let opened=0;
+    ctx.pausedHelper={search:async()=>{opened++;return ready([]);}};
+    vm.runInContext('floorSearchPauses.set(pausedHelper,{until:Date.now()+8000})',ctx);
+    await invoke(ctx,'runFloorEbaySearch',paused,()=>{},()=>false,ctx.pausedHelper,null,null);
+    assert.equal(opened,0);
+    const html=invoke(ctx,'floorDirectSearchHtml',paused);
+    assert.match(html,/Search paused/);
+    assert.doesNotMatch(html,/ebay-service-error|Open failed helper search|eBay error page/);
+    assert.ok(invoke(ctx,'floorSearchServiceError',paused.directEbay.result),'Retain recovery eligibility');
+    const labels=invoke(ctx,'floorSearchReviewWarnings',paused).map(w=>w.label).join(' ');
+    assert.match(labels,/Search paused/);
+    const short=invoke(ctx,'floorShortSearchIssues',{query:title,serviceError:true,paused:true});
+    assert.equal(invoke(ctx,'floorSearchWarnings',short,paused.product)[0].label,'Search paused');
+    delete ctx.pausedHelper;
+  }
   const erroredSearch=searchCur(), outageCalls=[];
   await invoke(ctx,'runFloorEbaySearch',erroredSearch,()=>{},()=>false,{search:async(q,p,refresh)=>{
     outageCalls.push(!!refresh);

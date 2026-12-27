@@ -6480,6 +6480,13 @@ function floorPlanChangedOriginal(cur, state, row, prior) {
   }
 }
 // A temporary error isn't evidence that the query was too specific.
+// A local pause has the same recovery rules as an outage, but no page was opened.
+const floorPausedSearch = 'Search paused after earlier eBay errors. This page was not requested.';
+function floorSearchFailure(value, page) {
+  if (value?.paused) return { code:'service-error', page, paused:true };
+  return { code: value?.serviceError ? 'service-error' : value?.state === 'unavailable' ? 'helper'
+    : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page };
+}
 const floorSearchServiceError = result => result?.issues?.some(issue => issue.code === 'service-error');
 const floorMarksBySearch = new WeakMap();
 const FLOOR_MGS2_QUERY = 'Metal Gear Solid 2 Sons of Liberty PS2';
@@ -6544,6 +6551,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
     if (!floorEbayPageReady(page, 1) || (page.order || 'price') !== 'price') {
       attempt.failed = true;
       if (page?.serviceError === true) attempt.serviceError = true;
+      if (page?.paused) attempt.paused = true;
       return;
     }
     // Use the helper's original read time when its page came from cache.
@@ -7141,11 +7149,11 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         if (value?.retryUnsupported) {
           result.issues.push({ code: 'helper', page }); value = first;
         } else {
-          result.retriedPages.push(page);
+          if (!value?.paused) result.retriedPages.push(page);
           if (first?.serviceError && !validPage(value, page) && value?.state !== 'unavailable') value = first;
           if (!validPage(value, page) && validPage(first, page)) {
             // Keep the first readable sales when the fresh page fails, with review.
-            result.issues.push({ code: value?.serviceError ? 'service-error' : value?.state === 'unavailable' ? 'helper' : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page });
+            result.issues.push(floorSearchFailure(value, page));
             value = first;
           } else if (validPage(value, page) && unreadable(value) && validPage(first, page)) {
             // A second partial read may recover additional cards. Prefer its
@@ -7186,13 +7194,13 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
             if (error?.status !== 409) state.cacheNote = 'Could not save interrupted search progress';
           }
         }
-        result.issues.push({ code: value?.serviceError ? 'service-error' : value?.state === 'unavailable' ? 'helper' : value?.state === 'ready' ? 'page-unverified' : 'page-failed', page });
+        result.issues.push(floorSearchFailure(value, page));
         // Falling back to the previous partial read never advances the
         // cursor, refreshes its age, or converts a failed page into a sale.
         if (fallback) result.issues.push({ code:'unreadable', page });
         return { ...result, ...(fallback ? { sales:fallback.sales, pages:page, checkedAt:fallback.checkedAt, more:fallback.more } : {}),
           interruptedAt: page, state: rows.size || fallback ? 'ready' : value?.state || 'unknown', partial: true,
-          reason: value?.reason === 'Direct eBay search unavailable. Sign in to eBay in Chrome, then retry.'
+          reason: value?.paused ? floorPausedSearch : value?.reason === 'Direct eBay search unavailable. Sign in to eBay in Chrome, then retry.'
             ? 'The helper could not read the sold-results page. Update the helper for a specific failure reason.'
             : value?.reason || 'The next sold-results page could not be verified. Review or retry the search.' };
       }
@@ -7210,7 +7218,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       // A partial first read can be useful even when the repeat hits the
       // error page. Keep those rows without opening more tabs on this run.
       if (floorSearchServiceError(result))
-        return { ...result, interruptedAt: page, partial: true, reason: 'eBay returned an error on retry. Earlier results retained.' };
+        return { ...result, interruptedAt: page, partial: true, reason: result.issues.some(i=>i.paused) ? 'Retry paused. Earlier results retained.' : 'eBay returned an error on retry. Earlier results retained.' };
       // Use the same identity, condition, offer and outlier rules as pricing.
       // Do not stop for a mismatched bundle, hidden offer, or unreadable condition.
       const candidates = floorSales({ ...evidence, product, condition, directEbay: compared(floorRankedEvidence(result, supplemental)) });
@@ -7323,6 +7331,7 @@ function floorSearchWarnings(result, product) {
       : 'Open the matched sale and check where the seller is located. Only North American sellers qualify.'],
     'earlier-confirmed': ['Earlier confirmed sales retained', 'The shorter search was incomplete. Earlier verified sales from the last five minutes are still shown.'],
     'previous-results': ['Earlier results retained', 'The refresh did not return a usable page. Earlier results for this game and condition are still shown.'],
+    paused: ['Search paused', 'An earlier eBay error delayed this request. Retry the unfinished search.'],
     'service-error': ['eBay error page', 'eBay returned a temporary error instead of search results. Retry the search later.'],
     'page-failed': ['Search page unavailable', 'Retry search. If eBay asks you to sign in, do so in Chrome; otherwise check that page manually.'],
     'page-unverified': ['Search page not verified', 'Retry search or open it and confirm the page and highest-price sorting.'],
@@ -7335,7 +7344,7 @@ function floorSearchWarnings(result, product) {
   };
   const issues = result.issues?.length ? result.issues : [{ code: result.state === 'unavailable' ? 'helper' : result.state !== 'ready' ? 'page-failed' : 'unspecified' }];
   return Object.entries(labels).flatMap(([code, [label, action]]) => {
-    const found = issues.filter(issue => issue.code === code);
+    const found = issues.filter(issue => (issue.paused ? 'paused' : issue.code) === code);
     if (!found.length) return [];
     const pages = [...new Set(found.map(issue => issue.page).filter(Number.isInteger))];
     const retried = pages.filter(page => result.retriedPages?.includes(page));
@@ -7345,7 +7354,7 @@ function floorSearchWarnings(result, product) {
 function floorShortSearchIssues(short) {
   if (!short?.query) return null;
   const issues = [];
-  if (short.serviceError) issues.push({ code:'service-error' });
+  if (short.serviceError) issues.push({ code:'service-error', paused:!!short.paused });
   else if (short.failed) issues.push({ code:'page-failed' });
   if (short.partial) issues.push({ code:'unreadable' });
   if (short.retained) issues.push({ code:'earlier-confirmed' });
@@ -7560,6 +7569,7 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
     if (!cancelled()) {
       if (result?.reason === 'ebay-service-error') {
         checks.serviceError = true;
+        checks.paused = !!result.paused;
         if (!previous) checks.results[key] = { state: 'service-error', skipped: true };
         return checks;
       }
@@ -7955,7 +7965,8 @@ function floorBasis(cur = floorCur, display = null) {
   // during an outage. Do not turn the skipped amount or guide into a floor.
   const interrupted = state?.serviceError && checkedSales.reduce((best, sale) =>
     sale.verification?.state === 'service-error' && sale.price > (best?.price || b.basis || 0) ? sale : best, null);
-  const itemWarning = interrupted ? 'eBay error page \u00b7 ' + money(interrupted.price) + ' unverified'
+  const itemWarning = state?.paused ? 'Sale checks paused' + (interrupted ? ' · ' + money(interrupted.price) + ' unverified' : '')
+    : interrupted ? 'eBay error page \u00b7 ' + money(interrupted.price) + ' unverified'
     : state?.serviceError ? 'eBay error page · sale checks incomplete' : state?.unavailable && driver && !['sold','multi-sold'].includes(driver.sale.verification?.state)
     ? 'Helper disconnected · ' + money(driver.sale.price) + ' unverified'
     : skipped && skipped.price > b.basis ? money(skipped.price) + (skipped.verification.recentlyUnreadable
@@ -7977,6 +7988,7 @@ function floorBasis(cur = floorCur, display = null) {
   }
   if (!review && !checking) return b;
   const message = checking ? `Checking eBay sales (${state.attempts} checked or in progress); historical references do not stop checks of the next eligible sales.`
+    : state?.paused ? 'Sale checks paused after earlier eBay errors. Retry outstanding listings before labeling.'
     : state?.serviceError ? 'eBay returned its temporary error page. Unchecked listings are not confirmed sold or ended. Retry sale checks later.'
     : evidenceWarning ? evidenceWarning + '. Review the selected eBay sale before labeling.'
     : topHold?.verification.photoLimit ? 'The API billing limit blocked photo review. The tool could not confirm this sale. Only completed checks can support a higher price.'
@@ -8263,6 +8275,8 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
           if (result?.reason === 'ebay-service-error') {
             state.checked.delete(key);
             delete holder.ebayChecks.results[key];
+            // A real service page takes precedence over a paused sibling.
+            state.paused = !!result.paused && (!state.serviceError || state.paused);
             state.serviceError = true;
             return;
           }
@@ -13898,7 +13912,7 @@ function renderFloorPricer() {
         ${deadGameNotice(p['product-name'], p['console-name'])}
         ${result ? `<div class="floor-math muted">${esc(floorMath(b, result))}</div>` : ''}
         ${result && b.from === 'sale' && b.highSaleWarning ? `<p class="floor-need">${esc(b.highSaleWarning)}</p>` : ''}
-        ${ebayRecovery ? '<p class="floor-need">eBay returned repeated errors. Keeping results. Leave this lookup visible for one automatic retry of unfinished checks.</p>' : ''}
+        ${ebayRecovery ? '<p class="floor-need">Leave this lookup visible for one automatic retry of unfinished eBay checks.</p>' : ''}
         ${b.waiting ? `<p class="muted small-print"><span class="spinner"></span>${estimate ? 'Estimate may change · ' : ''}${b.checkingLoose ? 'Checking original listings for loose condition…' : b.cibWaiting ? 'Checking CIB comparison…' : b.checkingTitlePhoto ? 'Checking original listing photos…' : b.aiChecking ? 'Checking listing titles…' : b.ebayChecking || cur.targetedEbay?.running ? 'Checking eBay sales…' : cur.fullLoading ? 'Checking product…' : b.from === 'msrp' ? 'Checking MSRP…' : !cur.sales && !cur.salesError ? 'Checking sold prices…' : cur.salesLoading ? 'Checking related editions…' : floorGs(cur.product) && cur.gamestopStock?.state === 'loading' ? 'Checking GameStop stock…' : cur.directEbay?.loading ? 'Searching eBay sold listings…' : 'Checking Amazon…'}</p>` : ''}
         ${b.need ? `<p class="floor-need">${b.ownerReview ? 'Set aside for owner review. See review notes.' : esc(b.need)}</p>` : ''}
         ${b.cibReview && !quick && !cur.marketWindow.expired && floorCibEbayFailure(cur)
@@ -13943,7 +13957,7 @@ function renderFloorPricer() {
         ${floorQuickSalesHtml(cur, b)}` : `
         <div class="eyebrow">Recent ${esc(GAME_CONDITIONS[cur.condition])} eBay sales · PriceCharting + direct search</div>
         ${floorDirectSearchHtml(cur)}
-          <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.serviceError ? 'eBay returned an error page. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button>' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Automatic checks skip lower sales that cannot affect pricing. Select a sale for a manual check.`}${cur.ebayChecks?.serviceError ? ' eBay returned an error page. No new verification.' : cur.ebayChecks?.unavailable ? ' Check unavailable. Check the helper status above and retry the listing.' : ''}</p>
+          <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.serviceError ? (cur.targetedEbay.paused ? 'Sale checks paused after earlier eBay errors.' : 'eBay returned an error page.') + ' <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button>' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Automatic checks skip lower sales that cannot affect pricing. Select a sale for a manual check.`}${cur.ebayChecks?.serviceError ? (cur.ebayChecks.paused ? ' Check paused. No listing opened.' : ' eBay returned an error page. No new verification.') : cur.ebayChecks?.unavailable ? ' Check unavailable. Check the helper status above and retry the listing.' : ''}</p>
         ${salesHtml}
         ${floorStandardHtml(b, display.standard)}
         ${amazonSet && !floorIsHardware(cur.product) && !toy ? `<details class="floor-details floor-amazon-details">

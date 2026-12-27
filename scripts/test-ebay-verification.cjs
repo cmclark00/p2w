@@ -329,6 +329,22 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     }
   }
   ctx.setTimeout = realTimer;
+  {
+    const c=cur(), manual=cur();
+    let opened=0;
+    ctx.pausedHelper={available:async()=>true,targetedAvailable:async()=>true,
+      check:async()=>{opened++;},checkTargeted:async()=>{opened++;}};
+    vm.runInContext('floorEbayPauses.set(pausedHelper,{until:Date.now()+8000})',ctx);
+    await check(manual,0,ctx.pausedHelper);
+    assert.equal(manual.ebayChecks.paused,true);
+    await invoke('runFloorTargetedEbay',c,()=>{},()=>false,ctx.pausedHelper);
+    assert.equal(opened,0);
+    assert.equal(c.targetedEbay.paused,true);
+    assert.equal(result(c).b.ebayReview,true);
+    assert.match(result(c).b.checks.join(' '),/paused/i);
+    assert.ok(!result(c).b.sale);
+    delete ctx.pausedHelper;
+  }
   const manualOutage=cur(), offline={available:async()=>true,check:async()=>errorPage};
   await check(manualOutage,0,offline);
   assert.equal(manualOutage.ebayChecks.serviceError,true);
