@@ -7158,7 +7158,12 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
           result.issues.push({ code: 'helper', page }); value = first;
         } else {
           if (!value?.paused) result.retriedPages.push(page);
-          if (first?.serviceError && !validPage(value, page) && value?.state !== 'unavailable') value = first;
+          if (first?.serviceError && !validPage(value, page)) {
+            // A disconnected retry never reached a readable page. Keep
+            // both the observed eBay failure and the helper warning.
+            if (value?.state === 'unavailable') result.issues.push(floorSearchFailure(first, page));
+            else value = first;
+          }
           if (!validPage(value, page) && validPage(first, page)) {
             // Keep the first readable sales when the fresh page fails, with review.
             result.issues.push(floorSearchFailure(value, page));

@@ -584,6 +584,27 @@ async function checkScarfaceShortSearch() {
     card.directEbay.result=ready([]);
     assert.ok(!invoke(ctx,'floorDirectSearchHtml',card).includes('Open failed helper search'));
   }
+  // A disconnected retry cannot erase the service page that prompted it.
+  for (const [name,platform] of [['Blood Omen Legacy of Kain','Playstation'],['Metal Gear Solid 2','Playstation 2']]) {
+    for (const recovered of [false,true]) {
+      const card=makeScar({...scarface,'product-name':name,'console-name':platform});
+      const attempts=[];
+      await invoke(ctx,'runFloorEbaySearch',card,()=>{},()=>false,{search:async(q,page,refresh)=>{
+        attempts.push(page);
+        if(page===1) return {...ready([other[0]]),more:true};
+        if(!refresh) return {...outageResult,url:invoke(helperUrls,'ebaySearchUrl',q,page)};
+        return recovered ? {...ready([other[1]]),page} : {state:'unavailable',disconnected:true,sales:[]};
+      }},null,null);
+      const r=card.directEbay.result;
+      assert.deepEqual(attempts,[1,2,2]);
+      assert.equal(r.sales[0].id,other[0].id);
+      assert.equal(r.issues.some(i=>i.code==='helper'),!recovered);
+      assert.equal(r.issues.some(i=>i.code==='service-error'&&i.page===2),!recovered,name);
+      const html=invoke(ctx,'floorDirectSearchHtml',card);
+      assert.equal(html.includes('Open failed helper search · page 2'),!recovered);
+      assert.equal(html.includes('eBay error page'),!recovered);
+    }
+  }
   const interruptedScar = makeScar();
   const visits = [];
   await invoke(ctx,'runFloorEbaySearch',interruptedScar,()=>{},()=>false,{search:async(q,page,refresh)=>{
