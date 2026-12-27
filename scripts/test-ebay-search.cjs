@@ -523,6 +523,34 @@ async function checkScarfaceShortSearch() {
     assert.equal(r.sales.find(s=>s.id===recovered.id).state,'offer','Unchanged hidden price remains unverified');
     assert.equal(r.sales.find(s=>s.id===retained.id).url,retained.url);
   }
+  // The immediate retry may see another sale on a reused listing ID.
+  // Old offers apply only to the identical transaction, even on partial pages.
+  for (const [game,title,change] of [
+    [scarface,'Scarface The World Is Yours PS2 CIB',{price:3900}],
+    [{id:'903','product-name':'Blood Omen Legacy of Kain','console-name':'Playstation'},
+      'Blood Omen Legacy of Kain PS1 CIB',{date:new Date(Date.now()-86400000).toISOString().slice(0,10)}]
+  ]) {
+    const c=makeScar(game), original=scarRow(180,title), hidden=scarRow(181,title);
+    const latest={...original,...change,shipping:815};
+    const firstOnly=scarRow(182,title), wrong=scarRow(183,'Scarface Money Power Respect PSP');
+    const reads=[
+      {...ready([{...original,state:'offer'},{...hidden,state:'offer'},firstOnly,wrong]),partial:true,skipped:2},
+      {...ready([latest,hidden]),partial:true,skipped:1}
+    ];
+    await invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{search:async()=>reads.shift()},null,null);
+    const r=c.directEbay.result;
+    assert.equal(reads.length,0);
+    assert.equal(r.partial,true);
+    assert.equal(r.sales.length,4);
+    const current=r.sales.find(row=>row.id===original.id);
+    assert.equal(current.state,'sold','A different transaction on the retry must survive the older offer');
+    assert.equal(current.date,latest.date);
+    assert.equal(current.price,latest.price);
+    assert.equal(current.shipping,815);
+    assert.equal(r.sales.find(row=>row.id===hidden.id).state,'offer');
+    assert.ok(r.sales.some(row=>row.id===firstOnly.id));
+    assert.ok(!invoke(ctx,'floorSales',c).some(row=>[hidden.id,wrong.id].includes(row.id)&&!row.odd));
+  }
   const firstStarted=unavailableScar.directEbay.result.rankedStart;
   const manualPages=[];
   for(const restored of [false,true]){

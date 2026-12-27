@@ -7138,7 +7138,12 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
             const recovered = new Map();
             const secondSales = validSales(value);
             for (const sale of secondSales) addFloorSearchCard(recovered, sale);
-            for (const sale of validSales(first)) addFloorSearchCard(recovered, sale);
+            // One item ID can cover several transactions. Keep all earlier-only
+            // cards, but reconcile overlaps only when the transaction matches.
+            const earlier = validSales(first);
+            floorReconcileSearchRead(recovered, earlier, true);
+            const latestIds = new Set(recovered.keys());
+            for (const sale of earlier) if (!latestIds.has(sale.id)) addFloorSearchCard(recovered, sale);
             if (secondSales.length !== value.sales.length) result.issues.push({ code: 'unreadable', page });
             recoveredSales = [...recovered.values()];
             value = { ...value, sales: recoveredSales, partial: true };
