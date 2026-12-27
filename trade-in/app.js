@@ -6632,9 +6632,12 @@ function floorScheduleEbayRecovery(cur, helper = globalThis.window?.P2WEbayHelpe
     && !win.ebayController?.signal.aborted && cur.condition === win.condition
     && cur.typed == null && cur.pick == null && cur.priceDraft == null && !floorQuickPricing(cur)
     && !search?.loading && !items?.running && !cur.ebayChecks?.loading;
-  const remaining = Math.max(searchFailed() ? floorEbayCooldown(helper, floorSearchPauses) : 0,
-    items?.serviceError ? floorEbayCooldown(helper) : 0);
-  if (!remaining || !active() || (!searchFailed() && !items?.serviceError)) return false;
+  // A parallel check may finish after backoff. An elapsed deadline still
+  // identifies a repeated error, whereas a first error has no deadline.
+  const deadline = Math.max(searchFailed() ? floorSearchPauses.get(helper)?.until || 0 : 0,
+    items?.serviceError ? floorEbayPauses.get(helper)?.until || 0 : 0);
+  if (!deadline || !active()) return false;
+  const remaining = Math.max(0, deadline - Date.now());
   const prior = floorRecoveryTimers.get(cur);
   if (prior) return prior.pending && prior.win === win;
   const entry = { pending:true, win };

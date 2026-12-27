@@ -884,6 +884,25 @@ async function checkScarfaceShortSearch() {
       }
       assert.equal(schedule(),false);
     }
+    // A parallel verification can finish after the search backoff expires.
+    // The unchanged card still gets one retry, even on a late render.
+    for (const kind of ['search','item']) {
+      const late={product,condition:'cib',marketWindow:{condition:'cib'},
+        directEbay:{condition:'cib',result:{issues:kind==='search'?[{code:'service-error'}]:[]}},
+        targetedEbay:{running:true,serviceError:kind==='item'}};
+      ctx.activeCard=late;
+      vm.runInContext('floorCur=activeCard',ctx);
+      let fire, renders=0;
+      ctx.setTimeout=(fn,ms)=>{assert.equal(ms,100);fire=fn;};
+      const schedule=()=>invoke(ctx,'floorScheduleEbayRecovery',late,helper,()=>renders++);
+      assert.equal(schedule(),false);
+      now+=3500;
+      late.targetedEbay.running=false;
+      assert.equal(schedule(),true,'Late '+kind+' completion must not skip recovery');
+      fire();
+      assert.equal(renders,1);
+      assert.equal(schedule(),false);
+    }
     vm.runInContext('floorCur=null',ctx);
     helper.search=async()=>{calls++;return ready([sold]);};
     assert.equal((await search.search('Kuon PS2',1,false)).state,'ready');
