@@ -6698,6 +6698,30 @@ test('figure group controls show the actual rule and carry the chosen group into
   }
 });
 
+test('Seller Hub keeps PS1 and PS2 subtitles and the US sold window across daylight saving', () => {
+  for (const [name, system, query] of [
+    ['Prince of Persia: The Sands of Time','Playstation 2','Prince of Persia Sands of Time PS2'],
+    ['Blood Omen: Legacy of Kain','Playstation','Blood Omen Legacy of Kain PS1']
+  ]) {
+    const url = new URL(invoke('floorResearchUrl', {'product-name':name,'console-name':system},Date.parse('2026-12-27T14:00:00Z')));
+    assert.equal(url.pathname,'/sh/research');
+    assert.equal(url.searchParams.get('keywords'),query);
+    assert.equal(url.searchParams.get('tabName'),'SOLD');
+    assert.equal(url.searchParams.get('startDate'),'1790578800000');
+    assert.equal(url.searchParams.get('endDate'),'1798358400000');
+  }
+});
+test('Seller Hub separates grouped averages, escapes titles and rejects unrelated links or inconsistent totals', () => {
+  const row = (href, ...cells) => invoke('floorResearchRow',href,'Prince <img>',[...cells,'–','Nov 22, 2026']);
+  const link = 'https://www.ebay.com/itm/356315172427';
+  const avg = row(link,'$34.16Fixed price','$0.00100% Free shipping','3','$102.48');
+  const one = row(link,'$15.00 Fixed price','$6.13','1','$15.00');
+  const html = invoke('floorResearchResults',[avg,one]);
+  assert.ok(html.includes('Average of 3 sold') && html.includes('$21.13 shipped') && !html.includes('<img>'));
+  assert.equal(row('https://example.com/itm/356315172427','$15.00','$6.13','1','$15.00'),null);
+  assert.equal(row(link,'$15.00','$6.13','1','$12.00'),null);
+  assert.equal(row(link,'$15.00','–','1','$15.00').shipping,null);
+});
 test('CSV handles BOM, CRLF, embedded commas/newlines and escaped quotes', () => {
   const r = invoke('fulcrumCsv', '\uFEFFa,b\r\n"Game, \"\"Deluxe\"\"\nEdition",00123\r\n');
   assert.equal(r.rows[0].a, 'Game, "Deluxe"\nEdition'); assert.equal(r.rows[0].b, '00123');

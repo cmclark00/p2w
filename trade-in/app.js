@@ -4537,6 +4537,7 @@ function releaseFloorCard() {
   floorCur?.quickLooseController?.abort();
   floorCur?.marketWindow?.ebayController?.abort();
   floorCur = null;
+  updateFloorResearch(null);
 }
 const floorSearch = { q: '', results: null, loading: false, error: null, seq: 0, variantProduct: null, note: '' };
 // Bound reuse in long-running register tabs to the server's offer-cache
@@ -13925,7 +13926,79 @@ function floorEntryKey(e) {
   if (floorCur === card && floorResult(card).r) addFloorItem();
 }
 
+// Product Research is a signed-in staff reference. Never feed averages or
+// pasted content into pricing, the shared sales cache, or the AI checks.
+function floorResearchUrl(p, now = new Date()) {
+  const query = (p['product-name'] + ' ' + floorEbaySystem(p))
+    .replace(/\[.*?\]/g, ' ').replace(/:\s+the\s+/ig, ' ').replace(/[():]/g, ' ').replace(/\s+/g, ' ').trim();
+  // eBay uses Pacific midnight for the US marketplace, even across DST.
+  const day = new Intl.DateTimeFormat('sv-SE', {timeZone:'America/Los_Angeles'}).format(now);
+  const midnight = ms => {
+    const hour = Number(new Intl.DateTimeFormat('en-US', {timeZone:'America/Los_Angeles', hourCycle:'h23', hour:'2-digit'}).format(ms + 8 * 3600000));
+    return ms + (8 - hour) * 3600000;
+  };
+  const end = Date.parse(day + 'T00:00:00Z');
+  return 'https://www.ebay.com/sh/research?marketplace=EBAY-US&keywords=' + encodeURIComponent(query || floorEbaySearchQuery(p))
+    + '&dayRange=90&endDate=' + midnight(end) + '&startDate=' + midnight(end - 90 * 86400000)
+    + '&offset=0&limit=50&tabName=SOLD&tz=' + encodeURIComponent(Intl.DateTimeFormat().resolvedOptions().timeZone || 'America/New_York');
+}
+
+function floorResearchRow(href, title, cells) {
+  const id = /^(?:https:\/\/www\.ebay\.com)?\/itm\/(\d{9,15})(?:[?#].*)?$/i.exec(href)?.[1];
+  if (!id || !title || cells.length !== 6) return null;
+  const cents = text => {
+    const m = /^\$((?:\d{1,3}(?:,\d{3})+|\d+)\.\d\d)(?![\d.])/.exec(text);
+    return m ? Math.round(Number(m[1].replace(/,/g,'')) * 100) : null;
+  };
+  const price = cents(cells[0]), shipping = cents(cells[1].replace(/^(\$[\d,]+\.\d{2})\s*\d{1,3}%\s*Free shipping$/i, '$1')), count = Number(cells[2]), date = cells[5];
+  if (!price || !/^[1-9]\d*$/.test(cells[2]) || !/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(date)) return null;
+  if (count === 1 && cents(cells[3]) !== price) return null;
+  return {id, title, price, shipping, count, date};
+}
+
+function floorResearchPaste(html) {
+  if (!html || html.length > 5000000) return [];
+  // Inert template only. No pasted nodes or URLs are attached to the page.
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const rows = new Map();
+  for (const tr of template.content.querySelectorAll('tr')) {
+    const a = tr.querySelector('a[href*="/itm/"]');
+    if (!a || tr.cells.length < 7) continue;
+    const row = floorResearchRow(a.getAttribute('href'), a.textContent.trim(),
+      Array.from(tr.cells).slice(-6).map(cell => cell.textContent.trim()));
+    if (row) rows.set(row.id, row);
+  }
+  return [...rows.values()].sort((a,b) => (a.count > 1) - (b.count > 1)
+    || (b.price + b.shipping) - (a.price + a.shipping));
+}
+
+function floorResearchResults(rows) {
+  if (!rows.length) return 'No readable rows. Copy the Sold table in Chrome including the listing links and last sold dates, then paste again.';
+  return '<p>Review only · Check the game, edition, condition and contents before typing a price. Grouped sales show averages.</p>' +
+    rows.map(r => '<p><strong>' + (r.count > 1 ? 'Average of ' + r.count + ' sold · ' : '1 sold · ')
+      + (r.shipping == null ? money(r.price) + ' + unknown shipping' : money(r.price + r.shipping) + ' shipped')
+      + '</strong> · ' + esc(r.date) + ' · <a target="_blank" rel="noopener noreferrer" href="https://www.ebay.com/itm/' + r.id + '">'
+      + esc(r.title) + ' ↗</a></p>').join('');
+}
+
+function updateFloorResearch(cur) {
+  const panel = $('#floorResearch');
+  if (!panel || !panel.dataset) return;
+  panel.hidden = !cur;
+  const key = cur ? JSON.stringify([cur.product.id, cur.product['product-name'], cur.product['console-name'], cur.condition]) : '';
+  if (panel.dataset.key === key) return;
+  panel.dataset.key = key;
+  panel.open = false;
+  $('#floorResearchResults').textContent = '';
+  if (cur) {
+    $('#floorResearchLink').href = floorResearchUrl(cur.product);
+    $('#floorResearchLink').textContent = 'Search ' + cur.product['product-name'] + ' · ' + cur.product['console-name'] + ' ↗';
+  }
+}
+
 function renderFloorPricer() {
+  updateFloorResearch(floorCur);
   const el = $('#floorPricer');
   el.hidden = !floorCur;
   if (!floorCur) { el.innerHTML = ''; return; }
@@ -14030,6 +14103,7 @@ function renderFloorPricer() {
       ${links.pc ? `<a href="${esc(links.pc)}" target="_blank" rel="noopener noreferrer" title="Open this product on PriceCharting (new tab)">` : '<span>'}PriceCharting ${esc(GAME_CONDITIONS[cur.condition])} <strong class="pricecharting-market-price">${money(pcMarket)}</strong>${links.pc ? ' ↗</a>' : '</span>'}
       ${quick ? `<span class="muted">Marketplace research skipped · under ${money(FLOOR_QUICK_CUTOFF)}</span>` : floorAmazonReferencesHtml(cur, b, true)}
       ${b.msrp ? `<a href="${esc(b.msrpUrl)}" target="_blank" rel="noopener noreferrer">MSRP <strong>${money(b.msrp)}</strong> · minus $5 ↗</a>` : ''}
+      <a href="${esc(floorResearchUrl(p))}" target="_blank" rel="noopener noreferrer">Seller Hub ↗</a>
       <a href="${esc(links.ebay)}" target="_blank" rel="noopener noreferrer" title="Open eBay sold listings filtered for the selected condition (new tab)">eBay sold ↗</a>
     </div>
     ${floorStashHtml(pcMarket)}
@@ -14693,6 +14767,11 @@ async function deleteFloorSession() {
 }
 
 function wireFloor() {
+  $('#floorResearchPaste')?.addEventListener('paste', event => {
+    event.preventDefault();
+    const rows = floorResearchPaste(event.clipboardData?.getData('text/html'));
+    $('#floorResearchResults').innerHTML = floorResearchResults(rows);
+  });
   $('#floorHistory')?.addEventListener('toggle', () => {
     if ($('#floorHistory').open) void loadFloorHistory();
   });

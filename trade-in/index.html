@@ -306,6 +306,14 @@
         <div id="floorResults" class="results" hidden></div>
       </div>
 
+      <details id="floorResearch" class="panel" hidden>
+        <summary>Seller Hub · Import sold listings for review</summary>
+        <p><a id="floorResearchLink" target="_blank" rel="noopener noreferrer"></a> · Last 90 days · All conditions</p>
+        <label>Copy the Sold results in Chrome (Ctrl+A, Ctrl+C), then paste here. This stays in this tab and won’t change the price.
+          <textarea id="floorResearchPaste" rows="1" placeholder="Paste Seller Hub results here" autocomplete="off"></textarea>
+        </label>
+        <div id="floorResearchResults" aria-live="polite" style="max-height:32vh;overflow:auto"></div>
+      </details>
       <div id="floorPricer" class="panel floor-pricer" hidden></div>
 
       <details id="floorHistory" class="panel fulcrum-panel history-panel" hidden>
@@ -731,6 +739,6 @@
   <script src="stock-helper-client.js?v=20261214-helper121"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20261227-search-hold"></script>
+  <script src="app.js?v=20261227-seller-hub"></script>
 </body>
 </html>
