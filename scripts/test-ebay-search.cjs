@@ -741,6 +741,27 @@ async function checkScarfaceShortSearch() {
     assert.equal(invoke(ctx,'floorSalesSections',held,{}).eligible.length,0);
     assert.equal(invoke(ctx,'floorSaleGroup',held.find(s=>s.id===titled.id)),'interrupted');
   }
+  // A transient suggestion outage does not invalidate the built-in platform spelling.
+  for(const [name,system,num] of [['Blood Omen Legacy of Kain','Playstation',1],['Tekken 4','Playstation 2',2],['Ratchet Deadlocked','Playstation 2',2]]) {
+    const p={...scarface,'product-name':name,'console-name':system};
+    const primary=name+' PS'+num, alternate=name+' PlayStation '+num;
+    for(const status of [503,0,429,403]){
+      const c=makeScar(p), calls=[];
+      const find=()=>invoke(ctx,'runFloorEbaySearch',c,()=>{},()=>false,{search:async(q,page,refresh,signal,worldwide)=>{
+        calls.push([q,page,worldwide]);
+        return ready(q===primary?[]:[scarRow(88,alternate+' Complete CIB'),scarRow(89,alternate+' Manual Only')]);
+      }},null,async()=>{throw Object.assign(Error('API credits exhausted.'),{status,networkError:!status});});
+      await find();await find();
+      const temporary=status===503||!status;
+      assert.deepEqual(calls,[[primary,1,false],...(temporary?[[alternate,1,false]]:[])],name+' '+status);
+      if(temporary){
+        const usable=rows(c).filter(s=>!s.odd&&!s.outlier);
+        assert.equal(usable.length,1);
+        assert.equal(usable[0].verification.state,'search');
+        assert.equal(usable[0].title,alternate+' Complete CIB');
+      }
+    }
+  }
   for (const [name,system,number] of [['Blood Omen Legacy of Kain','Playstation',1],['Tekken 4','Playstation 2',2]]) {
     const p={...scarface,'product-name':name,'console-name':system};
     const primary=name+' PS'+number, expanded=name+' PlayStation '+number;

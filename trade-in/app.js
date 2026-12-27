@@ -6557,9 +6557,15 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
       const temporary = err?.status >= 500 || (!err?.status && (err?.name === 'TimeoutError'
         || err?.name === 'TypeError' || err?.networkError === true));
       const age = Date.now() - prior?.at;
-      if (!temporary || !prior?.confirmed.length || !(age >= 0 && age < 300000)
-        || !prior.query || floorShortQuery(cur.product, prior.keep) !== prior.query) throw err;
-      keep = prior.keep;
+      if (!temporary) throw err;
+      // The built-in PS1/PS2 spelling needs no suggestion. Use it for
+      // a fresh lookup or repeat that exact query, never swap queries
+      // under a previously selected shorter search during an outage.
+      if (!alternate || (prior?.query && prior.query !== alternate)) {
+        if (!prior?.confirmed.length || !(age >= 0 && age < 300000)
+          || !prior.query || floorShortQuery(cur.product, prior.keep) !== prior.query) throw err;
+        keep = prior.keep;
+      }
     }
     if (stopped()) return;
     const query = floorShortQuery(cur.product, keep) || alternate;
