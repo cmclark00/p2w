@@ -1396,6 +1396,37 @@ async function checkScarfaceShortSearch() {
     assert.equal(rows(c)[0].verification.state,same?'offer':'search');
     assert.equal(current.state,'sold');
   }
+  // A partial newest-first read cannot establish date coverage. Its valid
+  // overlapping rows can still establish postage or conflict with seller origin.
+  for(const [name,system,title] of [
+    ['Tekken 4','Playstation 2','Tekken 4 PS2 CIB Complete'],
+    ['Blood Omen Legacy of Kain','Playstation','Blood Omen Legacy of Kain PS1 CIB Complete']
+  ]) for(const mode of ['shipping','overseas','changed','wrong-order','second-page-failed','offer']) {
+    const c={...searchCur(),product:{id:'981','product-name':name,'console-name':system,'cib-price':3500}};
+    const low={...anchor,title,price:3100,shipping:0};
+    const high={...newSale,title,price:2899,shipping:mode==='overseas'?650:null,
+      sellerCountry:'Canada',locationSource:'ebay-located-in'};
+    const evidence={...high,shipping:650,sellerCountry:mode==='overseas'?'Japan':'Canada',
+      date:mode==='changed'?day(-1):high.date,state:mode==='offer'?'offer':'sold'};
+    const old={...high,shipping:2900};
+    const stale={checkedAt:now-320,fullAt:now-800,coverageId:low.id,more:true,sales:[low,old]};
+    const requests=[];
+    await cachedScan(c,{
+      searchRecent:async(q,page)=>{
+        requests.push('recent'+page);
+        if(page===2)return {state:'unknown',sales:[]};
+        const more=mode==='second-page-failed';
+        return {...ready([evidence]),page,order:mode==='wrong-order'?'price':'recent',more,partial:!more,skipped:more?0:1};
+      },
+      search:async()=>{requests.push('ranked');return ready([high,low]);}
+    },async(route,{params,method})=>method==='POST'?{}:{now,fresh:false,entry:route==='ebay/sales-cache'&&!params.query.startsWith('[')?stale:null});
+    assert.deepEqual(requests,mode==='second-page-failed'?['recent1','recent2','ranked']:['recent1','ranked']);
+    const winner=rows(c).find(s=>!s.odd&&!s.outlier);
+    assert.equal(winner?.price,['shipping','second-page-failed'].includes(mode)?3549:3100,name+' '+mode);
+    assert.equal(c.directEbay.result.sharedCache,undefined);
+    assert.equal(old.shipping,2900);
+    assert.equal(high.shipping,mode==='overseas'?650:null);
+  }
   // A new high sale can enter on a recent refresh without replacing the
   // older ranked anchor. A skipped card cannot prove it disappeared.
   for (const [name,platform,title] of [

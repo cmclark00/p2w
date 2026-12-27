@@ -6354,10 +6354,11 @@ function floorRefreshLostLeader(previous, update, driver, evidence) {
   return floorSales({...evidence, directEbay:{result}}).some(s =>
     s.directEbay && missing.has(s.id) && floorEbaySearchMatches(s));
 }
-async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadable, signal, rememberOffers) {
+async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadable, signal, rememberOffers, sales) {
   // Sold cards have day precision. Overlap two days and read through the entire cutoff day.
   const cutoff = new Date((since - 2 * 86400) * 1000).toISOString().slice(0, 10);
-  const sales = new Map();
+  // The caller keeps validated rows from this attempt even if a skipped
+  // card or later failure prevents us from proving complete date coverage.
   let lastDate = null, skipped = false;
   const seen = new Set();
   for (let page = 1; page <= 5 && !stopped(); page++) {
@@ -6366,7 +6367,6 @@ async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadab
     if (value?.state === 'unknown' && value.serviceError === true) return value;
     if (!stopped() && rememberOffers && floorEbayPageReady(value,page) && value.order === 'recent') rememberOffers(floorEbayPageSales(value), Number.isSafeInteger(value.checkedAt)?value.checkedAt*1000:Date.now());
     if (stopped() || !floorEbayPageReady(value, page) || value.order !== 'recent'
-      || ((value.partial || value.skipped) && !(allowUnreadable && value.skipped > 0))
       || typeof value.more !== 'boolean') return null;
     skipped ||= value.skipped > 0;
     const rows = floorEbayPageSales(value);
@@ -6377,8 +6377,11 @@ async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadab
         || (lastDate && sale.date > lastDate) || seen.has(sale.id)) return null;
       lastDate = sale.date;
       seen.add(sale.id);
-      if (sale.date >= cutoff) sales.set(sale.id, sale);
     }
+    // Validate the entire page before allowing any of its rows to fill
+    // gaps on an identical ranked transaction. Never add extra ranked IDs.
+    for (const sale of rows) if (sale.date >= cutoff) sales.set(sale.id, sale);
+    if ((value.partial || value.skipped) && !(allowUnreadable && value.skipped > 0)) return null;
     if (!value.more || lastDate < cutoff) return { cutoff, sales, skipped };
   }
   return null;
@@ -6995,13 +6998,13 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       let refreshed = null;
       if (!cache.fresh && helper.searchRecent) {
         state.phase = 'recent'; progress();
-        const update = await floorEbayRecentSales(helper, query, entry.checkedAt, stopped, needsReview, cur.marketWindow?.ebayController?.signal, offerMarks.take);
+        recentCards = new Map();
+        const update = await floorEbayRecentSales(helper, query, entry.checkedAt, stopped, needsReview, cur.marketWindow?.ebayController?.signal, offerMarks.take, recentCards);
         if (update?.serviceError) recentOutage = update;
         else if (update) {
           // Rows missing from the covered date range may have disappeared or changed.
           floorReconcileSearchRead(update.sales, sales, false);
           for(const row of offerMarks.protect([...update.sales.values()]))update.sales.set(row.id,row);
-          recentCards = update.sales;
           sales = sales.filter(sale => sale.date < update.cutoff && !update.sales.has(sale.id)).concat([...update.sales.values()]);
           refreshed = update;
         }
