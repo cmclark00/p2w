@@ -7401,6 +7401,17 @@ function floorSearchReviewWarnings(cur) {
     [shortError, 'Short search: ', cur.product]]
     .flatMap(([result, prefix, product]) => floorSearchWarnings(result, product).map(w => ({ label: prefix + w.label, detail: prefix + w.detail })));
 }
+// Count the listing IDs available to the matcher, including suggestions
+// and hidden offers. These are neither verified sales nor catalog rows.
+function floorSearchCounts(result, short) {
+  const ids = new Set(result.sales.map(row => row.id));
+  const primary = ids.size;
+  const hasShort = Array.isArray(short?.sales);
+  if (hasShort) for (const row of short.sales) ids.add(row.id);
+  const split = hasShort ? primary + ' primary, ' + (ids.size - primary) + ' short search only' : 'includes suggestions';
+  const pages = result.pages ? ' · ' + result.pages + (hasShort ? ' primary' : '') + (result.pages === 1 ? ' page' : ' pages') : '';
+  return ids.size + (ids.size === 1 ? ' unique listing' : ' unique listings') + ' before filtering (' + split + ')' + pages;
+}
 function floorDirectSearchHtml(cur) {
   const s = cur.directEbay;
   if (!s) return '';
@@ -7416,7 +7427,7 @@ function floorDirectSearchHtml(cur) {
     : !s.phase && auth.enabled ? 'Checking the shared eBay cache…'
     : s.resumedPages ? `Reused ${s.resumedPages} ranked pages · searching eBay page ${s.page}…`
     : `Searching eBay sold listings${s.page ? ` · page ${s.page}` : ''}…` : r?.state === 'ready'
-    ? `${source} · ${r.sales.length} results scanned (includes suggestions)${r.pages ? ` · ${r.pages} page${r.pages === 1 ? '' : 's'}` : ''}${pageNote}${r.stoppedBelow ? ' · remaining prices below ' + money(r.stoppedBelow) : r.stoppedAtMatch ? ' · matching sale found' : ''} · includes known shipping${warnings.length ? ' · ' + warnings.map(w => w.label).join(' · ') : ''}`
+    ? `${source} · ${floorSearchCounts(r, s.shortSearch)}${pageNote}${r.stoppedBelow ? ' · remaining prices below ' + money(r.stoppedBelow) : r.stoppedAtMatch ? ' · matching sale found' : ''} · includes known shipping${warnings.length ? ' · ' + warnings.map(w => w.label).join(' · ') : ''}`
     : r?.reason || 'Direct eBay search unavailable';
   const retry = !s.loading && !r?.helperUpdate && (r?.sharedCache || r?.state !== 'ready' || warnings.length);
   const interrupted = r?.interruptedAt || s.standard?.result?.interruptedAt;
@@ -7426,7 +7437,7 @@ function floorDirectSearchHtml(cur) {
   const compare = failed ? ` · <a href="${esc(failed.url)}" target="_blank" rel="noopener noreferrer">Open failed helper search · page ${failed.page} · ${failed.recent ? 'newest first' : 'highest first'} · all grades ↗</a>` : '';
   const retryLabel = r?.sharedCache && !interrupted ? 'Run full search'
     : r?.state === 'ready' && !interrupted && !short?.failed ? 'Search again (optional)' : 'Retry search';
-  const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query, cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>${short.partial ? ' (some results unreadable)' : ''}` : '';
+  const extra = short?.query ? ` · Short search <a href="${esc(floorEbaySearchUrl(short.query, cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">${esc(short.query)} ↗</a>` : '';
   return `<p class="small-print muted">${esc(note)}${s.cacheNote ? ' · ' + esc(s.cacheNote) : ''}${r?.url ? ` · <a href="${esc(floorEbaySearchUrl(floorEbaySearchQuery(cur.product), cur.condition, cur.product))}" target="_blank" rel="noopener noreferrer">Open search ↗</a>` : ''}${extra}${compare}${short?.failed ? ' · Short search unavailable' : ''}${retry || short?.failed ? ` · <button type="button" class="link" data-floor-act="ebay-search">${retryLabel}</button>` : ''}</p>`;
 }
 // A reusable listing ID is not a transaction ID. Hold on to the card

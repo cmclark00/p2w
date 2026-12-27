@@ -733,6 +733,8 @@ async function checkScarfaceShortSearch() {
     }},null,async()=>{throw Error('The PS2 retail subtitle is already known');});
     await scan();await scan();
     assert.deepEqual(reads,queries);
+    assert.match(invoke(ctx,'floorDirectSearchHtml',research),/5 unique listings before filtering .*1 primary, 4 short search only.*1 primary page\b/);
+    assert.match(invoke(ctx,'floorDirectSearchHtml',c),/4 unique listings before filtering .*4 primary, 0 short search only/);
     assert.equal(rows(research).filter(s=>!s.odd&&!s.outlier).length,5);
     research.targetedEbay={serviceError:true};
     const held=rows(research);
@@ -777,6 +779,7 @@ async function checkScarfaceShortSearch() {
       }},null,async()=>({keep:[]}));
       await scan();
       assert.deepEqual(queries,[primary,expanded],mode);
+      assert.match(invoke(ctx,'floorDirectSearchHtml',c),/1 unique listing before filtering .*0 primary, 1 short search only/);
       const row=rows(c).find(s=>s.id===card.id);
       assert.equal(row.verification.state,'search');
       assert.equal(invoke(ctx,'floorEbayResult',row,p,card,'cib').state,'sold');
@@ -1004,6 +1007,7 @@ async function checkScarfaceShortSearch() {
   },null,propose);
   assert.equal(failedShort.directEbay.shortSearch.serviceError,true);
   assert.equal(failedShort.directEbay.result.sales[0].id,primarySale.id);
+  assert.doesNotMatch(invoke(ctx,'floorDirectSearchHtml',failedShort),/0 short search only/);
   assert.equal(invoke(ctx,'floorSearchReviewWarnings',failedShort)[0].label,'Short search: eBay error page');
   assert.equal(invoke(ctx,'floorResult',failedShort).b.searchReview,true);
   const stale=makeScar();
