@@ -1,5 +1,9 @@
 'use strict';
 // Read only the original item's status/title/price, never recommendations or seller prose.
+function ebayItemReference(doc) {
+  const ref = (doc.body?.innerText || '').slice(0,700).match(/\b0\.[a-f0-9]{1,32}\.[0-9]{8,13}\.[a-f0-9]{1,32}\b/i)?.[0];
+  return ref ? { ref } : {};
+}
 function ebayItemErrorPage(doc) {
   return !doc.querySelector('#mainContent h1.x-item-title__mainTitle') && /\bsorry[.!: ]+something went wrong on our end\b.{0,200}please go back and try again\b/i.test((doc.body?.innerText || '').slice(0, 700).replace(/\s+/g, ' '));
 }
@@ -12,7 +16,7 @@ function readEbaySale(doc, id, href) {
     && u.pathname.match(/^\/itm\/(?:[^/]+\/)?(\d{9,15})\/?$/)?.[1];
   if (!/^\d{9,15}$/.test(id) || itemId(url) !== id) return unknown;
   if (ebayItemErrorPage(doc))
-    return { state: 'unknown', id, reason: 'ebay-service-error' };
+    return { state: 'unknown', id, ...ebayItemReference(doc), reason: 'ebay-service-error' };
   const visible = el => !!el && el.getClientRects().length > 0;
   // A replacement listing can have the same title and price. An explicit
   // different canonical item ID rules it out. A catalog link proves nothing.
@@ -130,7 +134,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     const u = new URL(location.href);
     if (u.protocol === 'https:' && !u.port && !u.username && !u.password
         && ['www.ebay.com', 'ebay.com'].includes(u.hostname) && u.pathname.startsWith('/itm/'))
-      respond({ serviceError:ebayItemErrorPage(document) });
+      respond({ ...ebayItemReference(document), serviceError:ebayItemErrorPage(document) });
     return false;
   }
   if (message?.type !== 'P2W_EBAY_READ' || !/^\d{9,15}$/.test(message.id)

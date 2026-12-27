@@ -1139,7 +1139,7 @@ The site's **only server-side code**. Everything else is static.
     promotion or managed-enrollment flow. Update needed expands the same guide.
     Connection checks run on entering Floor Pricing, window focus and
     individual eBay checks. Concurrent checks share an in-flight probe. Ready
-    requires 1.1.23+ and protocol 2/targeted/search/pagination/location/searchRetry/
+    requires 1.1.24+ and protocol 2/targeted/search/pagination/location/searchRetry/
     recentSearch capabilities. A missed handshake gets a delayed recheck and
     a dropped ranked search can retry once. Only a responding helper can be
     marked outdated. Keep manual search retry available after missed replies. Staff extract to a permanent folder, Load unpacked once, then replace
@@ -1303,11 +1303,11 @@ The site's **only server-side code**. Everything else is static.
     separate reader timer once for the expected tab and URL. The overall
     limits are 40s for a search and 32s for an item including queue time.
     Count skipped cards only for page load progress. Keep them unverified.
-    After an eBay error page, pause helper reads in this pricing tab for
-    three seconds, then allow one recovery request at a time. Another error
-    page pauses new helper tabs for one minute across games, including loose
-    and title photo checks. Shared cache lookups still run. Never treat a
-    paused request as a sale or automatically retry it during the pause.
+    Searches and original item checks recover independently. After an error
+    page wait three seconds before the next read of that type, serialize
+    probes and back off eight seconds after a repeated error. Keep cached
+    evidence and resume the unchanged visible lookup once. The helper logs
+    sanitized error references and random same-page IDs locally.
     Keep the warning without reloading a partial page if
     at least ten valid rows per skipped card include an eligible direct match.
     Otherwise app.js retries a failed/unverified/partial page once,

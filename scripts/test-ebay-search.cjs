@@ -813,15 +813,14 @@ async function checkScarfaceShortSearch() {
   // Stagger the readers so the helper's in-flight dedupe cannot conceal
   // duplicate New/CIB requests. An eBay service page is never cached there.
   const originalTimer=ctx.setTimeout;
-  // A failed results page also paces original-item reads. A cancelled
-  // scan must never open an item after the pause.
+  // Cancelling an item during item recovery must not open another tab.
   {
     let release, reads=0;
     ctx.setTimeout=(fn,ms)=>{assert.equal(ms,3000);release=fn;};
     const helper={search:async()=>outageResult,checkTargeted:async()=>{reads++;return sold;}};
     const abort=new AbortController();
     const c={product,condition:'cib',marketWindow:{condition:'cib',ebayController:abort}};
-    await invoke(ctx,'floorComparisonReader',c,helper).search('example',1,false);
+    await invoke(ctx,'floorPacedEbayRead',helper,null,async()=>outageResult);
     const pending=invoke(ctx,'floorComparisonItem',c,helper,sold.url,false);
     const other=invoke(ctx,'floorComparisonItem',{...c,marketWindow:null},helper,sold.url,false);
     assert.equal(reads,0);
@@ -830,24 +829,30 @@ async function checkScarfaceShortSearch() {
     assert.equal((await other).id,sold.id);
     assert.equal(reads,1);
   }
-  // Item and search callers share one recovery attempt, even across games.
+  // Search and item checks recover independently, each with one probe across games.
   {
     let now=Date.now(), release, finish, calls=0;
     ctx.Date=class extends Date {static now(){return now;}};
-    ctx.setTimeout=(fn,ms)=>{assert.equal(ms,3000);release=fn;};
+    ctx.setTimeout=(fn,ms)=>{assert.equal(ms,3000);releases.push(fn);};
+    const releases=[];
     const helper={search:async()=>{calls++;return outageResult;},
       checkTargeted:async()=>{calls++;return new Promise(resolve=>{finish=resolve;});}};
     const search=invoke(ctx,'floorComparisonReader',{product,condition:'cib'},helper);
     await search.search('Burnout 3 PS2',1,false);
     const item=invoke(ctx,'floorComparisonItem',{},helper,sold.url,false);
-    const queued=search.search('Kuon PS2',1,false);
-    release(); await new Promise(setImmediate);
-    assert.equal(calls,2,'Only one tab tests recovery');
-    finish({state:'unknown',reason:'ebay-service-error'});
+    await new Promise(setImmediate);
+    assert.equal(calls,2, "Search delay must not stall item checks");
+    finish({state:"unknown",reason:"ebay-service-error"});
     await item;
-    assert.equal((await queued).paused,true);
+    const queued=search.search("Kuon PS2",1,false);
+    assert.equal(releases.length,2);
+    releases.forEach(fn=>fn());
+    await queued;
+    assert.equal(calls,3);
+    assert.equal(invoke(ctx,'floorEbayCooldown',helper),0);
+    await invoke(ctx,'floorPacedEbayRead',helper,null,async()=>outageResult);
     const timers=[];
-    ctx.setTimeout=(fn,ms)=>{assert.equal(ms,60100);timers.push(fn);};
+    ctx.setTimeout=(fn,ms)=>{assert.equal(ms,8100);timers.push(fn);};
     const cases=['both','search','items','changed','typed','manual','cancelled'].map(mode=>{
       const c={product,condition:'cib',marketWindow:{condition:'cib'},
         directEbay:{condition:'cib',result:{state:'unknown',issues:mode==='items'?[]:[{code:'service-error'}]}},
@@ -860,9 +865,9 @@ async function checkScarfaceShortSearch() {
       return {mode,c,schedule,count:()=>renders};
     });
     assert.equal(timers.length,cases.length);
-    now+=59999;
+    now+=7999;
     assert.equal((await search.search('Mario Kart 8 Deluxe Switch',1,true)).paused,true);
-    assert.equal(calls,2,'Changing game or requesting a refresh cannot create another burst');
+    assert.equal(calls,3,'Changing game or requesting a refresh cannot create another burst');
     now++;
     for(const [i,{mode,c,schedule,count}] of cases.entries()){
       ctx.activeCard=c;
@@ -883,7 +888,7 @@ async function checkScarfaceShortSearch() {
     helper.search=async()=>{calls++;return ready([sold]);};
     assert.equal((await search.search('Kuon PS2',1,false)).state,'ready');
     assert.equal(invoke(ctx,'floorEbayCooldown',helper),0);
-    assert.equal(calls,3);
+    assert.equal(calls,4);
     ctx.Date=Date;
   }
   ctx.setTimeout=(fn,ms)=>ms===1500 ? setImmediate(fn) : originalTimer(fn,ms);
@@ -1934,12 +1939,12 @@ async function checkScarfaceShortSearch() {
   assert.equal((await overseas).state,'ready');
   // Reproduce a green header immediately followed by an unanswered search.
   const client = pageWindow.P2WEbayHelper, statuses = [];
-  worker.chrome.runtime.getManifest = () => ({ version:'1.1.23' });
+  worker.chrome.runtime.getManifest = () => ({ version:'1.1.24' });
   client.onStatus = h => statuses.push(invoke(ctx,'floorHelperStatusInfo',h).state);
   messages.length=0;
   const [header,available]=await Promise.all([client.status(),client.targetedAvailable()]);
   assert.equal(client.northAmerica,true);
-  assert.equal(header.version,'1.1.23'); assert.ok(available);
+  assert.equal(header.version,'1.1.24'); assert.ok(available);
   assert.equal(messages.length,1,'Concurrent checks share one live handshake');
   offline=true;
   const lost=await client.search(query);

@@ -27,3 +27,34 @@ for (const kind of ['gs', 'ebay']) {
     } finally { button.disabled = false; }
   });
 }
+
+const soldButton = document.getElementById('sold-check');
+soldButton.addEventListener('click', async () => {
+  const query = document.getElementById('sold-query').value.trim().replace(/\s+/g,' ');
+  const page = document.getElementById('sold-page').valueAsNumber;
+  const output = document.getElementById('sold-result'), link = document.getElementById('sold-link');
+  link.hidden = true;
+  if (query.length < 3 || !Number.isInteger(page) || page < 1 || page > 50) {
+    output.textContent = 'Enter at least three characters and a page from 1 to 50.';
+    return;
+  }
+  soldButton.disabled = true;
+  output.textContent = 'Reading a fresh sold page…';
+  const start = performance.now();
+  try {
+    const result = await window.P2WEbayHelper.search(query, page, true);
+    if (result?.url) {
+      const url = new URL(result.url);
+      if (url.origin === 'https://www.ebay.com' && url.pathname === '/sch/i.html' && url.searchParams.get('_nkw') === query) {
+        link.href = url.href;
+        link.hidden = false;
+      }
+    }
+    const status = result?.serviceError ? 'eBay error page' : result?.state === 'ready'
+      ? result.sales.length + ' readable cards · ' + (result.skipped || 0) + ' skipped' + (result.partial ? ' · partial results' : '')
+      : result?.reason || 'Helper unavailable or timed out';
+    output.textContent = query + ' · page ' + page + ' · ' + status + ' · ' + ((performance.now()-start)/1000).toFixed(1) + 's';
+  } catch {
+    output.textContent = 'Search unavailable. Check the helper connection.';
+  } finally { soldButton.disabled = false; }
+});

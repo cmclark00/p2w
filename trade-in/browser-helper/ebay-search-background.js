@@ -33,7 +33,7 @@ async function finishEbaySearch(job, result) {
   if (ebaySearchCache.size > 40) ebaySearchCache.delete(ebaySearchCache.keys().next().value);
   if (job.tabId != null) globalThis.recordEbayRead?.('search', job.startedAt,
     !job.waiters.length ? 'cancelled' : value.serviceError ? 'error' :
-    !valid ? 'unreadable' : value.partial ? 'partial' : 'read');
+    !valid ? 'unreadable' : value.partial ? 'partial' : 'read', job.key, result?.ref);
   for (const w of job.waiters) w.respond(value);
   if (job.tabId != null) try { await chrome.tabs.remove(job.tabId); } catch (_) {}
   pumpEbaySearch();
@@ -102,7 +102,7 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
         job.statusRequested = true;
         chrome.tabs.sendMessage(job.tabId, { type:'P2W_EBAY_SEARCH_STATUS', query:terms[0] || '' }).then(status => {
           if (!job.done && status?.serviceError === true)
-            finishEbaySearch(job, { ...ebaySearchUnknown('eBay returned its temporary error page. Sold results unavailable.'), serviceError:true });
+            finishEbaySearch(job, { ...ebaySearchUnknown('eBay returned its temporary error page. Sold results unavailable.'), serviceError:true, ref:status.ref });
         }).catch(() => {}); // Normal timeout still applies on navigation.
       }
     }

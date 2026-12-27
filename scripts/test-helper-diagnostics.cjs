@@ -36,7 +36,7 @@ const indexedDB = {
   }
 };
 const ctx = vm.createContext({
-  URL, setTimeout, clearTimeout, indexedDB, Date: class extends Date { static now() { return now; } },
+  URL, crypto:require("node:crypto").webcrypto, setTimeout, clearTimeout, indexedDB, Date: class extends Date { static now() { return now; } },
   chrome: {
     runtime: { onMessage: { addListener: fn => listeners.push(fn) } },
     tabs: { onRemoved: { addListener() {} }, create: async () => ({ id: ++tabs }),
@@ -45,6 +45,16 @@ const ctx = vm.createContext({
   importScripts: (...names) => names.forEach(name => vm.runInContext(source(name), ctx, { filename: name }))
 });
 ctx.importScripts('background.js');
+for (const file of ['ebay-reader.js','ebay-search-reader.js']) {
+  const reader = vm.createContext({ URL, chrome:{runtime:{onMessage:{addListener(){}}, sendMessage:async()=>{}}} });
+  vm.runInContext(source(file), reader);
+  const doc = {querySelector:()=>null,body:{innerText:'SORRY Something went wrong on our end 0.abcdef12.1799999999.c0ffee Please go back and try again'}};
+  const value = reader.readEbaySale
+    ? reader.readEbaySale(doc,'123456789012','https://www.ebay.com/itm/123456789012')
+    : reader.readEbaySearch(doc,'https://www.ebay.com/sch/i.html?_nkw=Tekken&LH_Sold=1&LH_Complete=1&_sop=16','Tekken',1);
+  assert.equal(value.ref,'0.abcdef12.1799999999.c0ffee');
+  assert.equal(value.state,'unknown');
+}
 const sender = { url: 'https://play2wingames.com/trade-in/', tab: { id: 99 }, frameId: 0 };
 function send(message) {
   return new Promise(resolve => {
@@ -66,12 +76,12 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   await send(item);
   await send(item);
   now += 1000;
-  reply = { state: 'unknown', serviceError: true, reason: 'private page text' };
+  reply = { state: 'unknown', serviceError: true, ref:'0.abcd.1799999999.abc', reason: 'private page text' };
   const refresh = { ...search, refresh: true };
   await send(refresh);
   await send(refresh);
   now += 1000;
-  reply = { state: 'unknown', reason: 'ebay-service-error', id: '223456789012' };
+  reply = { state: 'unknown', reason: 'ebay-service-error', ref:'private page text', id: '223456789012' };
   await send({ ...item, url: 'https://www.ebay.com/itm/223456789012' });
   reply = { ...ready, partial: true };
   await send(refresh);
@@ -92,10 +102,16 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
   assert.equal(results.items, 1);
   assert.equal(tabs, dbRows.length);
   for (const row of dbRows) {
-    assert.deepEqual(Object.keys(row).sort(), ['end','kind','outcome','start']);
+    assert.deepEqual(Object.keys(row).filter(k=>!['attempt','ref'].includes(k)).sort(), ['end','kind','outcome','start']);
     assert.ok(['search', 'item'].includes(row.kind));
     assert.ok(Number.isFinite(row.start) && Number.isFinite(row.end));
   }
+  assert.equal(results.ref,'0.abcd.1799999999.abc');
+  assert.equal(listing.ref,undefined);
+  assert.equal(dbRows[2].attempt,dbRows.at(-1).attempt);
+  assert.ok(dbRows[2].attempt);
+  assert.equal(ctx.ebayIncidents([dbRows[2],{ ...dbRows.at(-1), attempt:'other' }])[0].next,undefined);
+  assert.doesNotMatch(JSON.stringify(dbRows), /private|Guilty|123456789012|ebay.com/);
   const pending = send({ ...refresh, nonce: '12345678901234567890' });
   await Promise.resolve();
   listeners.forEach(fn => fn({ type: 'P2W_EBAY_CANCEL', protocol: 2, nonce: '12345678901234567890' }, sender, () => {}));

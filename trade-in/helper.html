@@ -25,8 +25,16 @@
       <button id="ebay-check" type="button">Check selected sale</button><output id="ebay-result" aria-live="polite">Ready to check.</output>
     </section>
   </div>
+  <section class="card" style="margin-top:20px"><h2>Compare eBay sold searches</h2>
+    <p>Check one fresh North American sold page in the background. Open the same page in Chrome to compare results. Counts include unrelated listings and exclude unreadable cards.</p>
+    <label for="sold-query">Game and platform</label><input id="sold-query" maxlength="180" value="Metal Gear Solid 2 Sons of Liberty PS2">
+    <label for="sold-page">Page</label><input type="number" min="1" max="50" value="1" id="sold-page">
+    <button id="sold-check" type="button">Run helper search</button>
+    <output id="sold-result" aria-live="polite"></output>
+    <a id="sold-link" target="_blank" rel="noopener noreferrer" hidden>Open identical search in Chrome</a>
+  </section>
   <footer><p>Never buys, bids, submits offers, or changes carts. Blocked or unclear pages remain unverified.</p><p><a href="./">Open staff pricing tool</a> · <a href="helper-privacy.html">Extension privacy</a> · <a href="mailto:inquiries@play2wingames.com">Support</a></p></footer>
 </main>
 <script src="stock-helper-client.js?v=20261213-ebay-reader"></script>
-<script src="helper-demo.js"></script>
+<script src="helper-demo.js?v=20261226-compare"></script>
 </body></html>

@@ -29,24 +29,39 @@ function ebayLog(event, clear = false) {
 }
 
 // Called once per owned tab. Never pass page data or wait on storage.
-function recordEbayRead(kind, start, outcome) {
-  ebayLog({ kind, start, end: Date.now(), outcome }).catch(() => {});
+// Only correlate retries within a worker lifetime. Never persist the key.
+const failedPages = new Map();
+function recordEbayRead(kind, start, outcome, key, ref) {
+  const end = Date.now();
+  const event = { kind, start, end, outcome };
+  const prior = failedPages.get(key);
+  if (prior && prior.first <= start) event.attempt = prior.attempt;
+  if (outcome === 'error') {
+    if (typeof ref === 'string' && /^0\.[a-f0-9]{1,32}\.[0-9]{8,13}\.[a-f0-9]{1,32}$/i.test(ref)) event.ref = ref;
+    if (!prior && globalThis.crypto?.randomUUID) {
+      event.attempt = crypto.randomUUID();
+      failedPages.set(key, { attempt:event.attempt, first:end });
+      if (failedPages.size > 500) failedPages.delete(failedPages.keys().next().value);
+    }
+  } else if (outcome === 'read' && event.attempt) failedPages.delete(key);
+  ebayLog(event).catch(() => {});
 }
 
 function ebayIncidents(rows) {
   const incidents = [], pending = new Map();
   for (const [i, row] of rows.entries()) {
-    const current = pending.get(row.kind);
+    const key = row.attempt || row.kind;
+    const current = pending.get(key);
     if (row.outcome === 'error') {
       if (current) { current.errors++; continue; }
       const prior = rows.slice(0, i).filter(r => r.end >= row.end - 3600000);
       const searches = prior.filter(r => r.kind === 'search').length;
-      const incident = { kind: row.kind, first: row.end, errors: 1, searches, items: prior.length - searches };
-      pending.set(row.kind, incident);
+      const incident = { attempt:row.attempt, ref:row.ref, kind: row.kind, first: row.end, errors: 1, searches, items: prior.length - searches };
+      pending.set(key, incident);
       incidents.push(incident);
     } else if (current && row.outcome === 'read' && row.start >= current.first) {
       current.next = row.end;
-      pending.delete(row.kind);
+      pending.delete(key);
     }
   }
   return incidents.reverse();

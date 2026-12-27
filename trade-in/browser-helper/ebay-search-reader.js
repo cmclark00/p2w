@@ -43,6 +43,10 @@ function parseEbaySearchCard(card) {
     state: offer ? 'offer' : 'sold', shipping, sellerCountry,
     locationSource: sellerCountry ? 'ebay-located-in' : null, source: 'ebay-search' };
 }
+function ebaySearchReference(doc) {
+  const ref = (doc.body?.innerText || '').slice(0,700).match(/\b0\.[a-f0-9]{1,32}\.[0-9]{8,13}\.[a-f0-9]{1,32}\b/i)?.[0];
+  return ref ? { ref } : {};
+}
 function ebaySearchErrorPage(doc) {
   return !doc.querySelector('#srp-results-heading') && /\bsorry[.!: ]+something went wrong on our end\b.{0,200}please go back and try again\b/i.test((doc.body?.innerText || '').slice(0, 700).replace(/\s+/g, ' '));
 }
@@ -59,7 +63,7 @@ function readEbaySearch(doc, href, query, page = 1, order = 'price', worldwide) 
   const text = el => visible(el) ? el.textContent.replace(/\s+/g, ' ').trim() : '';
   const headingEl = doc.querySelector('#srp-results-heading');
   if (ebaySearchErrorPage(doc))
-    return { ...unknown, serviceError: true, reason: 'eBay returned its temporary error page. Sold results unavailable.' };
+    return { ...unknown, ...ebaySearchReference(doc), serviceError: true, reason: 'eBay returned its temporary error page. Sold results unavailable.' };
   if (worldwide === false && u.searchParams.getAll('LH_PrefLoc').join(',') !== '3')
     return { ...unknown, reason: 'eBay did not keep the North America item location filter.' };
   // eBay can expose its result count as an accessibility-only heading.
@@ -144,7 +148,7 @@ if (typeof chrome !== 'undefined') {
       const terms = u.searchParams.getAll('_nkw');
       if (u.protocol === 'https:' && !u.port && !u.username && !u.password && ['www.ebay.com','ebay.com'].includes(u.hostname)
         && u.pathname === '/sch/i.html' && terms.length <= 1 && (terms[0] || '') === message.query)
-        respond({ serviceError:ebaySearchErrorPage(document) });
+        respond({ ...ebaySearchReference(document), serviceError:ebaySearchErrorPage(document) });
       return false;
     }
     if (message.type !== 'P2W_EBAY_SEARCH_READ') return false;

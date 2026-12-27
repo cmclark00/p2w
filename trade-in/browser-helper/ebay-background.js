@@ -38,7 +38,7 @@ async function finishEbay(job, result) {
   if (ebayCache.size > 500) ebayCache.delete(ebayCache.keys().next().value);
   if (job.tabId != null) globalThis.recordEbayRead?.('item', job.startedAt,
     !job.waiters.length ? 'cancelled' : value.reason === 'ebay-service-error' ? 'error' :
-    value.state === 'unknown' ? 'unreadable' : 'read');
+    value.state === 'unknown' ? 'unreadable' : 'read', job.target.id, result?.ref);
   for (const { respond } of job.waiters) respond(value);
   if (job.tabId != null) try { await chrome.tabs.remove(job.tabId); } catch (_) { /* already closed */ }
   pumpEbay();
@@ -142,7 +142,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
       job.statusRequested = true;
       chrome.tabs.sendMessage(job.tabId, { type:'P2W_EBAY_ITEM_STATUS' }).then(status => {
         if (!job.done && !job.returnedToOriginal && status?.serviceError === true)
-          finishEbay(job, { state:'unknown', id:job.target.id, reason:'ebay-service-error' });
+          finishEbay(job, { state:'unknown', id:job.target.id, reason:'ebay-service-error', ref:status.ref });
       }).catch(() => {}); // A navigation still has its original deadline.
     }
   }

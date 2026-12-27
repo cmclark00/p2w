@@ -15,6 +15,7 @@ table{width:100%;font-variant-numeric:tabular-nums;border-collapse:collapse}
 th,td{text-align:left;padding:4px;border-bottom:1px solid #343844}
 th{position:sticky;top:0;background:#222530}th:last-child,td:last-child{text-align:right}
 footer{margin-top:12px}
+td,article{overflow-wrap:anywhere}
 </style>
 <script src="diagnostics.js" defer></script>
 <script src="diagnostics-popup.js" defer></script>
@@ -24,7 +25,7 @@ footer{margin-top:12px}
 <p id="summary" role="status">Loading…</p>
 <h2>eBay error pages</h2>
 <section id="incidents"></section>
-<p>Each gap ends at the next full read started after the first error on the same page type. Idle time counts. The cause and exact downtime are unknown.</p>
+<p>New errors track the same page until the helper worker restarts. Older entries show the next read of that type. Idle time counts. The cause and exact downtime are unknown.</p>
 <h2>Helper activity · local time</h2>
 <section>
 <table><thead><tr><th>Finished</th><th>Page</th><th>Result</th><th>Time</th></tr></thead>

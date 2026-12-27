@@ -4549,7 +4549,7 @@ const floorAmazonProgress = new Map(); // successful request results retained on
 const amazonCond = (condition) => (condition === 'new' ? 'new' : 'used');
 const AMZ_SUB = { new: 'New', mint: 'Mint', like_new: 'Like new', very_good: 'Very good', good: 'Good', acceptable: 'Acceptable', poor: 'Poor', club: 'Club', oem: 'OEM', warranty: 'Warranty', refurbished_warranty: 'Refurbished', refurbished: 'Refurbished', open_box: 'Open box', other: 'Other' };
 
-const FLOOR_HELPER_RECOMMENDED = '1.1.23';
+const FLOOR_HELPER_RECOMMENDED = '1.1.24';
 function floorHelperStatusInfo(helper) {
   if (!helper?.available) return { state: 'missing', text: 'Not connected', hint: 'Enable the helper in this Chrome profile, then refresh the page. No response does not prove it is uninstalled.' };
   const version = typeof helper.version === 'string' && /^\d+(?:\.\d+){0,3}$/.test(helper.version) ? helper.version : null;
@@ -6616,22 +6616,24 @@ function floorComparisonRead(cur, cache, parts, fetchRaw, reusable) {
   pending.then(value => { if (!reusable(value)) discard(); }, discard);
   return pending;
 }
-// Share one recovery probe across search, item and photo reads in this tab.
+// Keep sold searches independent from original-item and photo checks.
 // Check the shared cache before entering this gate. Never cache an outage as a sale.
 const floorEbayPauses = new WeakMap();
-const FLOOR_EBAY_COOLDOWN_MS = 60000;
+const floorSearchPauses = new WeakMap();
+const FLOOR_EBAY_COOLDOWN_MS = 8000;
 // Only the current, untouched lookup can resume after a repeated eBay error.
 // Use the existing retry paths so partial pages and verified prices survive.
 const floorRecoveryTimers = new WeakMap();
 function floorScheduleEbayRecovery(cur, helper = globalThis.window?.P2WEbayHelper, redraw = renderFloorPricer) {
   const win = cur.marketWindow, search = cur.directEbay, items = cur.targetedEbay;
-  const remaining = floorEbayCooldown(helper);
   const searchFailed = () => floorSearchServiceError(search?.result)
     || floorSearchServiceError(search?.standard?.result) || search?.shortSearch?.serviceError;
   const active = () => floorCur === cur && cur.marketWindow === win && win && !win.expired
     && !win.ebayController?.signal.aborted && cur.condition === win.condition
     && cur.typed == null && cur.pick == null && cur.priceDraft == null && !floorQuickPricing(cur)
     && !search?.loading && !items?.running && !cur.ebayChecks?.loading;
+  const remaining = Math.max(searchFailed() ? floorEbayCooldown(helper, floorSearchPauses) : 0,
+    items?.serviceError ? floorEbayCooldown(helper) : 0);
   if (!remaining || !active() || (!searchFailed() && !items?.serviceError)) return false;
   const prior = floorRecoveryTimers.get(cur);
   if (prior) return prior.pending && prior.win === win;
@@ -6640,7 +6642,8 @@ function floorScheduleEbayRecovery(cur, helper = globalThis.window?.P2WEbayHelpe
   const timer = setTimeout(() => {
     entry.pending = false;
     if (!active() || cur.directEbay !== search || cur.targetedEbay !== items
-      || floorEbayCooldown(helper) || globalThis.document?.hidden
+      || (searchFailed() && floorEbayCooldown(helper, floorSearchPauses))
+      || (items?.serviceError && floorEbayCooldown(helper)) || globalThis.document?.hidden
       || (!searchFailed() && !items?.serviceError)) return;
     if (win.finished) floorMarketWindow(cur, true);
     if (searchFailed()) prepareFloorSearchRetry(cur);
@@ -6653,13 +6656,13 @@ function floorScheduleEbayRecovery(cur, helper = globalThis.window?.P2WEbayHelpe
   timer?.unref?.();
   return true;
 }
-function floorEbayCooldown(helper = globalThis.window?.P2WEbayHelper) {
-  return Math.max(0, (floorEbayPauses.get(helper)?.until || 0) - Date.now());
+function floorEbayCooldown(helper = globalThis.window?.P2WEbayHelper, pauses = floorEbayPauses) {
+  return Math.max(0, (pauses.get(helper)?.until || 0) - Date.now());
 }
-async function floorPacedEbayRead(helper, signal, request) {
+async function floorPacedEbayRead(helper, signal, request, pauses = floorEbayPauses) {
   let gate;
-  while (!signal?.aborted && (gate = floorEbayPauses.get(helper))) {
-    if (floorEbayCooldown(helper)) {
+  while (!signal?.aborted && (gate = pauses.get(helper))) {
+    if (floorEbayCooldown(helper, pauses)) {
       return {state:'unknown', serviceError:true, reason:'ebay-service-error', paused:true, sales:[]};
     }
     if (!gate.wait) break;
@@ -6672,15 +6675,15 @@ async function floorPacedEbayRead(helper, signal, request) {
     const value = await request();
     if (value?.serviceError || value?.reason === 'ebay-service-error') {
       if (gate) gate.until = Date.now() + FLOOR_EBAY_COOLDOWN_MS;
-      else if (!floorEbayPauses.has(helper)) {
+      else if (!pauses.has(helper)) {
         // Two errors already in flight belong to the same incident.
         const first = {};
         first.wait = delay(3000).then(() => { first.wait = null; });
-        floorEbayPauses.set(helper, first);
+        pauses.set(helper, first);
       }
     } else if (gate && !signal?.aborted && value && !value.disconnected
         && (value.state === 'ready' || value.id && value.reason !== 'cancelled')) {
-      floorEbayPauses.delete(helper);
+      pauses.delete(helper);
     }
     return value;
   } finally {
@@ -6692,7 +6695,7 @@ function floorComparisonReader(cur, helper) {
   const lookup = { product:cur.product, condition:cur.condition, marketWindow:cur.marketWindow };
   const worldwide = floorAllowsOverseasSellers(cur.product);
   const read = (method, args) => floorComparisonRead(lookup, floorComparisonPages, [method, worldwide, ...args.slice(0, -1)],
-    () => floorPacedEbayRead(helper, args.at(-1), () => helper[method](...args, worldwide)), value => value?.state === 'ready' || value?.serviceError);
+    () => floorPacedEbayRead(helper, args.at(-1), () => helper[method](...args, worldwide), floorSearchPauses), value => value?.state === 'ready' || value?.serviceError);
   return {
     search: (query, page, refresh, signal) => read('search', [query, page, refresh, signal]),
     searchRecent: helper.searchRecent && ((query, page, signal) => read('searchRecent', [query, page, signal]))
@@ -13840,7 +13843,7 @@ function renderFloorPricer() {
         ${deadGameNotice(p['product-name'], p['console-name'])}
         ${result ? `<div class="floor-math muted">${esc(floorMath(b, result))}</div>` : ''}
         ${result && b.from === 'sale' && b.highSaleWarning ? `<p class="floor-need">${esc(b.highSaleWarning)}</p>` : ''}
-        ${floorEbayCooldown() && !quick ? '<p class="floor-need">Repeated eBay errors. New eBay tabs pause for one minute. Cached evidence remains available. ' + (ebayRecovery ? 'Keep this lookup open and visible to retry once automatically.' : 'Retry after the pause.') + '</p>' : ''}
+        ${ebayRecovery ? '<p class="floor-need">eBay returned repeated errors. Keeping results. Leave this lookup visible for one automatic retry of unfinished checks.</p>' : ''}
         ${b.waiting ? `<p class="muted small-print"><span class="spinner"></span>${estimate ? 'Estimate may change · ' : ''}${b.checkingLoose ? 'Checking original listings for loose condition…' : b.cibWaiting ? 'Checking CIB comparison…' : b.checkingTitlePhoto ? 'Checking original listing photos…' : b.aiChecking ? 'Checking listing titles…' : b.ebayChecking || cur.targetedEbay?.running ? 'Checking eBay sales…' : cur.fullLoading ? 'Checking product…' : b.from === 'msrp' ? 'Checking MSRP…' : !cur.sales && !cur.salesError ? 'Checking sold prices…' : cur.salesLoading ? 'Checking related editions…' : floorGs(cur.product) && cur.gamestopStock?.state === 'loading' ? 'Checking GameStop stock…' : cur.directEbay?.loading ? 'Searching eBay sold listings…' : 'Checking Amazon…'}</p>` : ''}
         ${b.need ? `<p class="floor-need">${b.ownerReview ? 'Set aside for owner review. See review notes.' : esc(b.need)}</p>` : ''}
         ${b.cibReview && !quick && !cur.marketWindow.expired && floorCibEbayFailure(cur)

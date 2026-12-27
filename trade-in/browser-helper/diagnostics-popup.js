@@ -34,18 +34,20 @@ async function displayLog(clear = false) {
       const card = add(byId('incidents'), 'article');
       add(card, 'strong', label[i.kind] + ' · ' + stamp(i.first) + ' · Errors: ' + i.errors);
       add(card, 'div', 'Logged in prior hour: ' + i.searches + ' searches, ' + i.items + ' listing checks');
-      add(card, 'div', i.next ? 'Next read: ' + stamp(i.next) + ' (' + duration(i.next - i.first) + ')' : 'No subsequent full read yet');
+      if (i.ref) add(card, 'div', 'Reference ' + i.ref);
+      if (i.attempt) add(card, 'div', i.next ? 'Same page readable after ' + duration(i.next - i.first) : 'No confirmed recovery for this page yet');
+      else add(card, 'div', i.next ? 'Next read: ' + stamp(i.next) + ' (' + duration(i.next - i.first) + ')' : 'No subsequent full read yet');
     }
     if (!rows.length) return;
-    const csv = ['start_utc,end_utc,page,result', ...rows.map(r =>
-      [new Date(r.start).toISOString(), new Date(r.end).toISOString(), r.kind, r.outcome].join(','))];
+    const csv = ['start_utc,end_utc,page,result,error_reference,retry_group', ...rows.map(r =>
+      [new Date(r.start).toISOString(), new Date(r.end).toISOString(), r.kind, r.outcome, r.ref || '', r.attempt || ''].join(','))];
     save.href = URL.createObjectURL(new Blob([csv.join('\r\n')], { type: 'text/csv' }));
     save.hidden = false;
     for (const r of rows.reverse()) {
       const tr = add(byId('activity'), 'tr');
       add(tr, 'td', stamp(r.end));
       add(tr, 'td', label[r.kind]);
-      add(tr, 'td', label[r.outcome]).className = r.outcome;
+      add(tr, 'td', label[r.outcome] + (r.ref ? ' ' + r.ref : '')).className = r.outcome;
       add(tr, 'td', ((r.end - r.start) / 1000).toFixed(1) + 's');
     }
   } catch {
