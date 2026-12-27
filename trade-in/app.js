@@ -6310,6 +6310,11 @@ const FLOOR_EBAY_CACHE_ROUTE = 'ebay/sales-cache';
 const FLOOR_CACHE_READ_MS = 4000;
 const FLOOR_EBAY_PROGRESS_ROUTE = 'ebay/search-progress';
 const FLOOR_EBAY_CACHE_MAX_ROWS = 1000;
+// Helper 1.1.27 carries this distinction in the existing reason field.
+// A skipped card can coincide with a page offset or region mismatch.
+function floorSearchCoverageGap(page) {
+  return page?.partial && page.reason === 'The page count or search filters changed. Review search coverage.';
+}
 function floorEbayPageReady(value, page) {
   return value?.state === 'ready' && Array.isArray(value.sales) && value.page === page && value.sorted === true;
 }
@@ -6386,6 +6391,7 @@ async function floorEbayRecentSales(helper, query, since, stopped, allowUnreadab
     // Validate the entire page before allowing any of its rows to fill
     // gaps on an identical ranked transaction. Never add extra ranked IDs.
     for (const sale of rows) if (sale.date >= cutoff) sales.set(sale.id, sale);
+    if (floorSearchCoverageGap(value)) return null;
     if ((value.partial || value.skipped) && !(allowUnreadable && value.skipped > 0)) return null;
     if (!value.more || lastDate < cutoff) return { cutoff, sales, skipped };
   }
@@ -6568,6 +6574,7 @@ async function floorTryShortSearch(cur, progress, cancelled, helper, request) {
     attempt.sales = floorProtectOffers(floorEbayPageSales(page), prior?.offered);
     const offerMarks=floorMarksBySearch.get(state);
     if(offerMarks)attempt.sales=offerMarks.page(page);
+    if (floorSearchCoverageGap(page)) attempt.coverageGap = true;
     attempt.partial = !!(page.partial || page.skipped || attempt.sales.length !== page.sales.length);
     if (state.refreshPages && prior?.unreadable?.length)
       for (const row of attempt.sales) floorPlanUnreadableRetry(cur, state, row, prior);
@@ -7142,7 +7149,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
             const prefix = snapshot();
             prefix.retained = { ...prefix.page, pages: page, sales: [...provisional.values()],
               checkedAt: first.checkedAt, more: !!first.more, partial: true,
-              issues: [...prefix.page.issues, { code:'unreadable', page }] };
+              issues: [...prefix.page.issues, { code:floorSearchCoverageGap(first) ? 'page-unverified' : 'unreadable', page }] };
             state.prefix = prefix;
             remember(prefix.retained);
           }
@@ -7225,7 +7232,8 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       partial ||= !!value.partial || value.skipped > 0 || freshSales.length !== value.sales.length;
       // Diagnostics only: retain the existing partial flag and pricing decisions.
       if (value.skipped > 0 || freshSales.length !== value.sales.length) result.issues.push({ code: 'unreadable', page });
-      else if (value.partial) result.issues.push({ code: 'unspecified', page });
+      else if (value.partial && !floorSearchCoverageGap(value)) result.issues.push({ code: 'unspecified', page });
+      if (floorSearchCoverageGap(value)) result.issues.push({ code:'page-unverified', page });
       Object.assign(result, { sales: [...rows.values()], pages: page, checkedAt: value.checkedAt, more: !!value.more, partial });
       remember({ ...result });
       // A partial first read can be useful even when the repeat hits the
@@ -7369,7 +7377,7 @@ function floorShortSearchIssues(short) {
   const issues = [];
   if (short.serviceError) issues.push({ code:'service-error', paused:!!short.paused });
   else if (short.failed) issues.push({ code:'page-failed' });
-  if (short.partial) issues.push({ code:'unreadable' });
+  if (short.partial) issues.push({ code:short.coverageGap ? 'page-unverified' : 'unreadable' });
   if (short.retained) issues.push({ code:'earlier-confirmed' });
   if (short.missingShipping) issues.push({ code:'shipping' });
   if (short.missingLocation) issues.push({ code:'location' });

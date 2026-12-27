@@ -1484,6 +1484,35 @@ async function checkScarfaceShortSearch() {
     assert.equal(rows(c)[0].verification.state,same?'offer':'search');
     assert.equal(current.state,'sold');
   }
+  // Helper 1.1.27 can report both a coverage gap and a skipped card.
+  // The latter alone may refresh a review-only snapshot, the former cannot.
+  for(const [name,system,title] of [
+    ['Tekken 4','Playstation 2','Tekken 4 PS2 CIB Complete'],
+    ['Blood Omen Legacy of Kain','Playstation','Blood Omen Legacy of Kain PS1 CIB Complete']
+  ]) for(const mode of ['recent-gap','ranked-gap','recovered','ordinary']) {
+    const c={...searchCur(),product:{id:'981','product-name':name,'console-name':system,'cib-price':3500}};
+    const low={...anchor,title,price:3100,shipping:0};
+    const high={...newSale,title,price:3900,shipping:0};
+    const stale={checkedAt:now-320,fullAt:now-800,coverageId:low.id,more:false,sales:[low]};
+    const reason=invoke(reader,'readEbaySearch',doc,href+'&_ipg=60',query).reason;
+    const gap={partial:true,skipped:1,reason,more:false};
+    const requests=[],saved=[];
+    await cachedScan(c,{
+      searchRecent:async()=>({...ready([low]),order:'recent',...gap,
+        reason:mode==='ordinary'?'Some result cards could not be read.':reason}),
+      search:async(q,page,refresh)=>{
+        requests.push(page);
+        return {...ready([high,low]),more:false,...(mode==='ranked-gap'||(mode==='recovered'&&!refresh)?gap:{})};
+      }
+    },async(route,{params,method,body})=>{
+      if(method==='POST'){saved.push(body.mode);return {};}
+      return {now,fresh:false,entry:route==='ebay/sales-cache'&&params.query.startsWith('[')?stale:null};
+    });
+    assert.deepEqual(requests,mode==='ordinary'?[]:mode==='recent-gap'?[1]:[1,1],name+' '+mode);
+    assert.deepEqual(saved,mode==='ordinary'?['recent']:mode==='ranked-gap'?[]:['full']);
+    assert.equal(rows(c).find(s=>!s.odd&&!s.outlier)?.price,mode==='ordinary'?3100:3900);
+    assert.equal(c.directEbay.result.issues.some(i=>i.code==='page-unverified'),mode==='ranked-gap');
+  }
   // A partial newest-first read cannot establish date coverage. Its valid
   // overlapping rows can still establish postage or conflict with seller origin.
   for(const [name,system,title] of [
