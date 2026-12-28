@@ -9,6 +9,12 @@ const card = { title: 'The Order 1886 PS4 Game Steelbook PlayStation 4 Tested Cl
 const parse = values => invoke(reader, 'parseEbaySearchCard', { ...card, ...values });
 assert.equal(parse().price, 4000); assert.equal(parse().shipping, 612); assert.equal(parse().date, '2026-09-12');
 assert.equal(parse().state, 'sold', 'Offering negotiation is not proof an offer was accepted');
+for (const title of ['Kingdom Hearts PS2 Black Label CIB','Tekken 4 PS2 CIB']) {
+  for (const details of ['Best\u00a0offer accepted','Best Offer\naccepted','Offer accepted','Accepted offer','Accepted a Best Offer','Accepted an offer'])
+    assert.equal(parse({title,details}).state,'offer',details);
+  for (const details of ['or Best Offer','Offers accepted','Best offer not accepted','No offer accepted','No Best Offer accepted','Best offer available'])
+    assert.equal(parse({title,details}).state,'sold',details);
+}
 const regCard = parse({title:'Kingdom Hearts Black Label Sony PlayStation 2 PS2 2002 Complete w/ Reg Card CIB',
   sold:'Sold Dec 9, 2026', price:'$69.99', shipping:'+$10.80 delivery', details:'or Best Offer'});
 assert.equal(regCard.state,'sold');
@@ -2448,12 +2454,12 @@ async function checkScarfaceShortSearch() {
   assert.equal((await overseas).state,'ready');
   // Reproduce a green header immediately followed by an unanswered search.
   const client = pageWindow.P2WEbayHelper, statuses = [];
-  worker.chrome.runtime.getManifest = () => ({ version:'1.1.27' });
+  worker.chrome.runtime.getManifest = () => JSON.parse(fs.readFileSync('trade-in/browser-helper/manifest.json','utf8'));
   client.onStatus = h => statuses.push(invoke(ctx,'floorHelperStatusInfo',h).state);
   messages.length=0;
   const [header,available]=await Promise.all([client.status(),client.targetedAvailable()]);
   assert.equal(client.northAmerica,true);
-  assert.equal(header.version,'1.1.27'); assert.ok(available);
+  assert.equal(header.version,worker.chrome.runtime.getManifest().version); assert.ok(available);
   assert.equal(messages.length,1,'Concurrent checks share one live handshake');
   offline=true;
   const lost=await client.search(query);

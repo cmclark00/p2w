@@ -61,7 +61,9 @@ function readEbaySale(doc, id, href) {
   if (!title || sold && ended) return unknown;
   if (ended && !sold) return { state: 'ended', id, title, ...(confirmedUnsold ? { confirmedUnsold: true } : {}) };
   if (![section, primary].every(visible)) return unknown;
-  const offer = [...section.querySelectorAll('.x-additional-info')].filter(visible).some(e => /\bbest offer accepted\b|\baccepted (?:a )?best offer\b/i.test(e.textContent));
+  // The visible accepted-price label can wrap across lines. Negotiation alone is insufficient.
+  const offer = [...section.querySelectorAll('.x-additional-info')].filter(visible)
+    .some(e => /\b(?:best offer accepted|offer accepted|accepted (?:(?:a|an) )?(?:best )?offer)\b/i.test(String(e.textContent).replace(/\s+/g, ' ').replace(/\bno (?:best )?offer accepted\b/gi, ' ')));
   const struck = e =>
     /\$\s*[\d,]+/.test(e.textContent) && (e.matches('s, del, .ux-textspans--STRIKETHROUGH')
       || /line-through/.test(doc.defaultView?.getComputedStyle(e).textDecorationLine || ''));

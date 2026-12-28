@@ -16,7 +16,7 @@ function fixture({ title = 'Skylanders Giants Glow In The Dark Sonic Boom', conv
   primary.querySelectorAll = s => s === '.x-price-primary__price' ? [el(price, !hiddenPrice), ...(duplicatePrice ? [el(price)] : [])]
     : [el(price, true, strike), el('$99.99', !hiddenStrike && strike, strike)];
   section.querySelector = () => primary;
-  section.querySelectorAll = s => s === '.x-price-approx .x-price-approx__price' ? conversions : offer ? [el('Best offer accepted')] : [];
+  section.querySelectorAll = s => s === '.x-price-approx .x-price-approx__price' ? conversions : offer ? [el(offer === true ? 'Best offer accepted' : offer)] : [];
   const qty = el(quantity, !hiddenQuantity); qty.querySelectorAll = () => [el(quantity, !hiddenQuantity)];
   main.querySelector = s => s === 'h1.x-item-title__mainTitle' ? el(title) : s === '.x-item-condition-text' ? el(condition) : s === '.x-price-section' ? section : s === '.x-quantity' ? qty : null;
   main.querySelectorAll = () => location ? [el(location)] : [];
@@ -159,6 +159,12 @@ assert.equal(parse({ status: 'This listing has ended.' }).confirmedUnsold, undef
 const sellerEnded = 'This listing was ended by the seller on Tue, Oct 27 at 12:23 AM because the item is no longer available.';
 assert.equal(parse({ status: sellerEnded }).confirmedUnsold, true);
 assert.equal(parse({ offer: true }).state, 'offer', 'SOLD badge must not override accepted offer');
+for (const title of ['Kingdom Hearts PS2 Black Label CIB','Tekken 4 PS2 CIB']) {
+  for (const offer of ['Best\u00a0offer accepted','Best Offer\naccepted','Offer accepted','Accepted offer','Accepted a Best Offer','Accepted an offer'])
+    assert.equal(parse({title,offer}).state,'offer',offer);
+  for (const offer of ['or Best Offer','Offers accepted','Best offer not accepted','No offer accepted','No Best Offer accepted','Best offer available'])
+    assert.equal(parse({title,offer}).state,'sold',offer);
+}
 assert.equal(parse({ strike: true }).state, 'offer');
 assert.equal(parse({ hiddenStrike: true }).state, 'sold', 'Hidden/unrelated old prices do not exclude a sale');
 for (const options of [{ summary: true }, { hiddenSold: true }, { conflict: true }, { hiddenPrice: true },

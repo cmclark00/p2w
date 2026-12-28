@@ -28,7 +28,7 @@ function parseEbaySearchCard(card) {
   if (!id || !time || !card.positive || !price || !card.title || card.title.length > 450) return null;
   const cents = Math.round(Number(price[1].replace(/,/g, '')) * 100);
   if (!Number.isSafeInteger(cents) || cents <= 0 || cents >= 100000000) return null;
-  const offer = card.struck || /best offer accepted|accepted (?:best )?offer/i.test(card.details || '');
+  const offer = card.struck || /\b(?:best offer accepted|offer accepted|accepted (?:(?:a|an) )?(?:best )?offer)\b/i.test(String(card.details || '').replace(/\s+/g, ' ').replace(/\bno (?:best )?offer accepted\b/gi, ' '));
   const shipping = ebayDeliveryCents(card.shipping);
   // Keep the named origin even if a city includes a postal code. Do not
   // include the postal code or accept a shipping destination as the origin.
