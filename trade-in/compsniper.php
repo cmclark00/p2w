@@ -20,7 +20,7 @@ function comp_fetch(string $request, string $key): array {
   if (!function_exists('curl_init')) fail(503, 'CompSniper needs server cURL.');
   $ch = curl_init('https://api.compsniper.com/v1/' . $request);
   curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_CONNECTTIMEOUT=>5,
-    CURLOPT_TIMEOUT=>20, CURLOPT_FOLLOWLOCATION=>false, CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$key]]);
+    CURLOPT_TIMEOUT=>25, CURLOPT_FOLLOWLOCATION=>false, CURLOPT_HTTPHEADER=>['Authorization: Bearer '.$key]]);
   $raw = curl_exec($ch);
   $code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
   curl_close($ch);
@@ -39,27 +39,50 @@ function comp_fetch(string $request, string $key): array {
   return array_intersect_key($data, array_flip(['source','displayCurrency','results','startDate','endDate','hasNextPage']));
 }
 
-function comp_lookup(array $in, string $key): array {
-  if ($key === '') fail(409, 'A manager needs to save the CompSniper key in Settings.');
-  $request = comp_request($in);
-  // One shared lock keeps simultaneous registers from paying for the same page.
+function comp_cache_name(string $request): string {
+  return 'comp-v2-' . hash('sha256', $request) . '.json';
+}
+
+function comp_cached(string $request): ?array {
+  $entry = read_json(comp_cache_name($request));
+  return ($entry['expires'] ?? 0) > time() && is_array($entry['data'] ?? null) ? $entry['data'] : null;
+}
+
+function comp_reserve(): void {
   $lock = @fopen(data_path('compsniper.lock'), 'c');
-  if (!$lock || !flock($lock, LOCK_EX | LOCK_NB)) fail(503, 'Another lookup is running. Try again shortly.');
+  if (!$lock || !flock($lock, LOCK_EX)) fail(503, 'CompSniper usage unavailable.');
   try {
-    $now = time();
-    $id = hash('sha256', $request);
-    $cache = array_filter(read_json('compsniper-cache.json') ?? [], static function ($v) use ($now) {
-      return $v['expires'] > $now;
-    });
-    if (isset($cache[$id])) return ['cached'=>true, 'data'=>$cache[$id]['data']];
     $day = gmdate('Y-m-d');
     $usage = read_json('compsniper-budget.json');
     $count = ($usage['day'] ?? '') === $day ? $usage['count'] : 0;
-    if ($count >= 250) fail(429, 'Shop daily CompSniper test limit reached.');
+    if ($count >= 250) fail(429, 'Shop daily CompSniper limit reached.');
     write_atomic('compsniper-budget.json', json_encode(['day'=>$day,'count'=>$count+1]));
+    if (!$count) {
+      foreach (glob(data_path('comp-v2-*.json*')) ?: [] as $path)
+        if (@filemtime($path) < time()-172800) @unlink($path);
+    }
+  } finally {
+    fclose($lock);
+  }
+}
+
+function comp_lookup(array $in, string $key): array {
+  if ($key === '') fail(409, 'A manager needs to save the CompSniper key in Settings.');
+  $request = comp_request($in);
+  $hit = comp_cached($request);
+  if ($hit !== null) return ['cached'=>true, 'data'=>$hit];
+  // Lock only this request bucket, so different registers can read different items concurrently.
+  $lock = @fopen(data_path('comp-'.substr(hash('sha256',$request),0,2).'.lock'), 'c');
+  if (!$lock || !flock($lock, LOCK_EX)) fail(503, 'Could not lock CompSniper lookup.');
+  try {
+    $hit = comp_cached($request);
+    if ($hit !== null) return ['cached'=>true, 'data'=>$hit];
+    comp_reserve();
     $data = comp_fetch($request, $key);
-    $cache[$id] = ['expires'=>$now+3600, 'data'=>$data];
-    write_atomic('compsniper-cache.json', json_encode(array_slice($cache, -50, null, true), JSON_INVALID_UTF8_SUBSTITUTE));
+    $ttl = isset($in['itemId']) ? (($data['status'] ?? '') === 'active' ? 3600 : 86400) : 21600;
+    $name = comp_cache_name($request);
+    write_atomic($name, json_encode(['expires'=>time()+$ttl, 'data'=>$data], JSON_INVALID_UTF8_SUBSTITUTE));
+    @unlink(data_path($name.'.bak'));
     return ['cached'=>false, 'data'=>$data];
   } finally {
     fclose($lock);

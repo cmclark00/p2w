@@ -23,13 +23,15 @@ expect_error(400, fn()=>comp_request(['itemId'=>'356524439975&x=1']));
 expect_error(400, fn()=>comp_request(['keyword'=>'x','sort'=>'invalid']));
 expect_error(409, fn()=>comp_lookup($q,''));
 $store['compsniper-budget.json'] = ['day'=>gmdate('Y-m-d'),'count'=>250];
-$store['compsniper-cache.json'] = [hash('sha256',$request)=>['expires'=>time()+60,'data'=>['results'=>[]]]];
+$store[comp_cache_name($request)] = ['expires'=>time()+60,'data'=>['results'=>[]]];
 try {
   if (!comp_lookup($q,'test')['cached']) throw new Exception('Expected cached page');
   expect_error(429, fn()=>comp_lookup(['itemId'=>'356524439975'],'test'));
-  $store['compsniper-cache.json'][hash('sha256',$request)]['expires'] = time()-1;
+  $store[comp_cache_name($request)]['expires'] = time()-1;
   expect_error(429, fn()=>comp_lookup($q,'test'));
 } finally {
+  foreach ([$request,comp_request(['itemId'=>'356524439975'])] as $r)
+    @unlink(data_path('comp-'.substr(hash('sha256',$r),0,2).'.lock'));
   @unlink(data_path('compsniper.lock'));
 }
 echo "PASS CompSniper query, key, expiry, cache and daily budget checks\n";

@@ -890,15 +890,19 @@ When the yellow **Stash separately for Mark** banner appears, set the item
 aside for Mark to check. It appears when the selected condition's PriceCharting
 market value is over $100, even if the shelf price is lower.
 
-**CompSniper** is an optional review tool under **Sold listings**. Managers
-can connect a live key in **Settings → CompSniper**. Searches send the game
-query and date range, and **Check listing** sends the eBay item number.
-Each uncached search page or listing lookup can use one request. The server
-keeps up to 50 recent lookups for an hour and limits attempts to 250 per UTC
-day across the shop. Opening a Sold History JSON export locally uses no credits.
-Try **Newest first** for grouped listings and check the title, release, photos
-and contents. Group prices are averages. Unknown shipping stays unknown.
-These rows do not change shelf prices or trade offers.
+**CompSniper** supplies eBay sales first for full game research when a manager
+connects a live key in **Settings → CompSniper**. The browser helper remains
+available when no usable match returns. Use **Search with browser helper**
+for another comparison. Quick pricing, hardware and figures keep their existing
+rules. Only a single-unit Sold History amount can set a price through CompSniper.
+The item page supplies condition, seller, description and up to ten photos.
+Missing shipping stays unknown. Grouped averages and manual JSON imports
+under **Sold listings** are for review only.
+
+Searches send a game query and date range. Detail checks send the listing ID.
+Allow one credit per uncached page or successful listing check. The shop
+shares six-hour searches, one-hour active item details and 24-hour closed
+item details, with a limit of 250 uncached attempts per UTC day.
 
 Managers can switch **Use AI pricing** on or off under **Settings → AI floor pricing**.
 Turning it off keeps the saved key. For first-time setup, open **OpenAI project key**,

@@ -308,7 +308,7 @@
 
       <details id="floorResearch" class="panel" hidden>
         <summary>Sold listings · CompSniper and Seller Hub</summary>
-        <p>CompSniper · Review only. Each uncached search or listing check uses up to one credit. Results include all conditions and may include unrelated items.</p>
+        <p>Additional review only. Full game research already checks CompSniper when connected. Each uncached search or listing check uses up to one credit.</p>
         <p id="compHelp" class="muted"></p>
         <div class="token-row">
           <input id="compQuery" aria-label="CompSniper game and platform" maxlength="200">
@@ -522,13 +522,14 @@
       </div>
       <div id="compSettings" class="panel" hidden>
         <h2>CompSniper · Sold History</h2>
-        <p>Optional staff lookups only. The key stays on the server after saving. Up to 250 uncached attempts per UTC day across registers.</p>
+        <p>Saving a key makes CompSniper the first eBay source for full game research. Disconnect to return to the browser helper. Up to 250 uncached attempts per UTC day across registers.</p>
         <div class="token-row">
           <input id="compKey" type="password" autocomplete="off" aria-label="CompSniper API key" placeholder="CompSniper API key">
           <button type="button" class="btn" id="compSave">Save key</button>
           <button type="button" class="btn danger" id="compRemove">Disconnect</button>
         </div>
         <p id="compStatus" role="status"></p>
+        <a id="compBack" href="./" hidden>Return to calculator</a>
       </div>
       <div id="passwordPanel" class="panel" hidden>
         <h2>Passwords</h2>
@@ -761,6 +762,6 @@
   <script src="stock-helper-client.js?v=20261214-helper121"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20261228-compsniper-review"></script>
+  <script src="app.js?v=20261228-compsniper-primary"></script>
 </body>
 </html>
