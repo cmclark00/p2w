@@ -20,17 +20,35 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   ctx.request = async (route,{body})=>{
     assert.equal(route,'floor/compsniper');
     calls.push(body);
-    if (body.sort==='ranked') return {data:{items:[]}};
-    if (!body.itemId) return {data:{source:'ebay_sold_history',displayCurrency:'USD',results:[kh,wrong,grouped]}};
+    if (body.sort==='ranked') return {cached:true,data:{items:[]}};
+    if (!body.itemId) return {cached:!!body.backup,data:{source:'ebay_sold_history',displayCurrency:'USD',results:[kh,wrong,grouped]}};
     assert.equal(body.itemId,kh.itemId);
-    return {data:{itemId:kh.itemId,title:kh.title,status:'sold',condition:'Used',price:'69.99',
+    return {cached:false,data:{itemId:kh.itemId,title:kh.title,status:'sold',condition:'Used',price:'69.99',
       seller:'A',images:['https://bad.example.com/evil',...gallery]}};
   };
   run('compEnabled=true;api=request');
   await run('runFloorEbaySearch(cur)');
   await run('runFloorEbaySearch(cur)');
   assert.equal(calls.length,4);
-  assert.equal(calls.filter(c=>c.backup).length,1);
+  assert.match(run('compCreditBadge(cur)'),/2 credits · 2 cached/);
+  ctx.repeat=game('Kingdom Hearts');
+  await run('compPrimary(repeat,()=>{},()=>false,async(...args)=>({...await request(...args),cached:true}))');
+  assert.match(run('compCreditBadge(repeat)'),/0 credits · 4 cached/);
+  assert.match(run('compCreditBadge(cur)'),/2 credits · 2 cached/);
+  const badge={};
+  ctx.document.querySelector=id=>id==='#compCredits'?badge:null;
+  run('floorCur=repeat');
+  await run('compMeteredRequest(floorCibCur(repeat),async()=>({cached:false}))');
+  assert.equal(badge.textContent,'CompSniper · 1 credit · 4 cached');
+  await assert.rejects(run('compMeteredRequest(repeat,async()=>{throw {status:429}})'));
+  assert.equal(badge.textContent,'CompSniper · 1 credit · 4 cached');
+  await assert.rejects(run('compMeteredRequest(repeat,async()=>{throw {networkError:true}})'));
+  assert.match(badge.textContent,/1 credit · 4 cached · 1 unconfirmed/);
+  await run('compMeteredRequest(cur,async()=>({cached:false}))');
+  assert.match(badge.textContent,/1 credit · 4 cached/);
+  run('floorCur=null');
+  ctx.document.querySelector=()=>null;
+  assert.equal(calls.filter(c=>c.backup).length,2,'Each selection requests backup once');
   assert.equal(run('floorBasis(cur).ebayReview'),true);
   assert.match(run('floorSearchReviewWarnings(cur)[0].label'),/3-year/);
   assert.equal(run('cur.directEbay.result.sales.length'),1);
@@ -40,6 +58,7 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   assert.equal(run('floorSales(cur)[0].verification.state'),'sold');
   assert.equal(run('floorSales(cur)[0].verification.price'),6000);
   ctx.tek=game('Tekken 4');
+  assert.match(run('compCreditBadge(tek)'),/0 credits/);
   const tek=sale('377599142843','Tekken 4 Sony PlayStation 2 CIB Complete Refurbished & Tested Free Shipping','47.22');
   tek.averageShipping=null;
   ctx.page={source:'ebay_sold_history',displayCurrency:'USD',results:[tek]};

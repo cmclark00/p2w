@@ -904,6 +904,11 @@ confirm free delivery or a USD charge at the same price. Review conflicting
 or unknown postage. Grouped averages and manual JSON imports
 under **Sold listings** are for review only.
 
+The **CompSniper** badge beside the pricing review badges counts credits used
+since you selected this game, including condition comparisons and manual checks.
+Cached requests cost zero. An unconfirmed request may have been charged if
+the reply was interrupted. Selecting a game again starts a fresh count.
+
 Searches send a game query and date range. Detail checks send the listing ID.
 Allow one credit per uncached page or successful listing check. The shop
 shares six-hour searches, one-hour active item details and 24-hour closed

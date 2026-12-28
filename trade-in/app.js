@@ -6979,6 +6979,46 @@ function floorComparisonItem(cur, helper, url, retry, fresh = false, sale = null
 // Sold History is the transaction source. The current listing can show a
 // different asking price, lifetime quantity, or ended status after an offer.
 let compEnabled = false;
+
+// One meter per selected game, shared with its CIB and standard-edition checks.
+// Count individual replies so concurrent searches at other registers don't leak in.
+function compMeter(cur) {
+  return cur.compUsage ||= {used:0,cached:0,pending:0,unknown:0};
+}
+function compCreditLabel(m) {
+  return 'CompSniper · ' + m.used + (m.used === 1 ? ' credit' : ' credits')
+    + (m.cached ? ' · '+m.cached+' cached' : '')
+    + (m.pending ? ' · checking…' : '')
+    + (m.unknown ? ' · '+m.unknown+' unconfirmed' : '');
+}
+function compCreditBadge(cur) {
+  if (!compEnabled && !cur.compUsage) return '';
+  return '<span class="badge info" id="compCredits" title="Credits used since selecting this game, including comparisons and manual checks. Cached requests are free. Unconfirmed requests may have been charged.">'+compCreditLabel(compMeter(cur))+'</span>';
+}
+async function compMeteredRequest(cur, request, route, options) {
+  const meter = compMeter(cur);
+  const update = () => {
+    if (floorCur?.compUsage !== meter) return;
+    const badge = document.querySelector('#compCredits');
+    if (badge) badge.textContent = compCreditLabel(meter);
+  };
+  meter.pending++;
+  update();
+  try {
+    const result = await request(route,options);
+    if (result?.cached === true) meter.cached++;
+    else if (result?.cached === false) meter.used++;
+    else meter.unknown++;
+    return result;
+  } catch (err) {
+    // A lost reply may follow a successful provider lookup.
+    if (![400,401,403,404,409,429].includes(err?.status)) meter.unknown++;
+    throw err;
+  } finally {
+    meter.pending--;
+    update();
+  }
+}
 function compCandidate(row, product, condition) {
   if (row.count !== 1 || row.inconsistent || row.title.length > 499 || !row.isoDate
       || floorSaleDateProblem(row.isoDate, floorSaleAgeWindow().today)) return false;
@@ -7141,8 +7181,9 @@ async function compPrimary(cur, progress, cancelled, request) {
   try {
     delete cur.compBackupCondition;
     const onBackup = () => { cur.compBackupCondition = condition; };
+    const metered = (route,options) => compMeteredRequest(cur,request,route,options);
     const activity = () => cur.marketWindow?.activity?.();
-    const result = await compSearch(cur.product,condition,stopped,signal,request,activity,onBackup);
+    const result = await compSearch(cur.product,condition,stopped,signal,metered,activity,onBackup);
     if (stopped()) return true;
     if (!result) return false;
     state.result = result;
@@ -7150,7 +7191,7 @@ async function compPrimary(cur, progress, cancelled, request) {
     // Edition and standard scans use independent product filters, sharing server data.
     const standard = floorStandardGame(cur.product);
     if (standard) {
-      const base = await compSearch(standard,condition,stopped,signal,request,activity,onBackup);
+      const base = await compSearch(standard,condition,stopped,signal,metered,activity,onBackup);
       if (stopped()) return true;
       if (!base) return false;
       state.standard = {result:base};
@@ -14458,13 +14499,13 @@ function wireComp() {
   $('#compRemove').onclick = () => save(true);
   const lookup = async (sort, file) => {
     if (!floorCur) return;
-    const generation = ++compGeneration, product = floorCur.product;
+    const generation = ++compGeneration, owner = floorCur, product = owner.product;
     const keyword = $('#compQuery').value.trim();
     panel.textContent = 'Checking sold history…';
     try {
       if (file && file.size > 2000000) throw Error('Choose a single sold history page under 2 MB.');
       const result = file ? {data:JSON.parse(await file.text())}
-        : await api('floor/compsniper',{method:'POST',body:{keyword,sort}});
+        : await compMeteredRequest(owner,api,'floor/compsniper',{method:'POST',body:{keyword,sort}});
       if (generation !== compGeneration) return;
       const rows = compRows(result.data);
       const source = file ? 'Local import · '+file.name : keyword + (result.cached ? ' · Cached' : ' · New lookup');
@@ -14487,7 +14528,7 @@ function wireComp() {
           button.onclick = async () => {
             button.disabled = true;
             try {
-              const res = await api('floor/compsniper',{method:'POST',body:{itemId:row.id}});
+              const res = await compMeteredRequest(owner,api,'floor/compsniper',{method:'POST',body:{itemId:row.id}});
               details.innerHTML = (res.cached ? 'Cached' : 'New lookup') + compDetails(res.data);
             } catch(e) { details.textContent = e.message; button.disabled = false; }
           };
@@ -14530,6 +14571,7 @@ function renderFloorPricer() {
   el.hidden = !floorCur;
   if (!floorCur) { el.innerHTML = ''; return; }
   const cur = floorCur = floorConditionCur(floorCur);
+  if (compEnabled) compMeter(cur); // Share before creating the CIB comparison.
   const condition = cur.condition;
   const quick = floorQuickPricing(cur);
   if (quick && !cur.quickLoosePending) {
@@ -14647,6 +14689,7 @@ function renderFloorPricer() {
           : b.cibReview ? '<p class="muted small-print">CIB comparison needs review · see review notes.</p>' : ''}
         ${!quick && cur.marketWindow.expired ? `<p class="small-print">Marketplace checks stalled after retry · <button type="button" class="link" data-floor-act="retry-market">Retry unfinished checks</button></p>` : ''}
         <div class="floor-review-summary">
+          ${compCreditBadge(cur)}
           ${floorAiBadges(cur, b)}
           ${b.msrpReview ? '<span class="badge info">Automatic price · MSRP review later</span>' : ''}
           ${b.ebayReview ? `<span class="badge warn">Price needs review · ${b.photoWarning ? esc(b.photoWarning) : b.multiSoldReview ? 'eBay multi-quantity price' : b.searchReview ? esc(floorSearchReviewWarnings(cur).map(w => w.label).join(' · ')) : b.highSaleWarning ? 'Few comparable sales' : 'eBay sale unverified'}</span>` : ''}
