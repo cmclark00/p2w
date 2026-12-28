@@ -1096,6 +1096,28 @@ test('A complete game can list included cover art without admitting bare packagi
     }
   }
 });
+test('Boxed game downloads stay separate from physical copies with expired or bonus content', () => {
+  for (const [name,platform,tag] of [
+    ['Horizon Forbidden West','Playstation 5','PS5'],['God of War Ragnarok','Playstation 4','PS4'],
+    ['Super Mario Odyssey','Nintendo Switch','Switch'],['Halo Infinite','Xbox Series X','Xbox Series X']
+  ]) {
+    const product={'product-name':name,'console-name':platform};
+    const allowed=['CIB + DLC Code Used','CIB + Bonus DLC Code Expired','CIB + DLC Code Redeemed',
+      'CIB No Digital Copy','CIB Includes Digital Copy','CIB Digital Copy Not Included',
+      'CIB Digital Copy of the Manual','CIB Bonus Download Card','CIB With Download Card for DLC','CIB Download Code Used'];
+    const denied=['CIB Digital Game Code','Digital Game Download','CIB Full Game Download Code','Full Game Voucher',
+      'CIB Full Game Code + DLC Code Used','Digital Copy','Download Card','Factory Sealed Game Download Card',
+      'Factory Sealed Digital Game Code','CIB + Controller + DLC Code Used','CIB + Other Game + DLC Code Used'];
+    for (const suffix of [...allowed,...denied]) {
+      const title=name+' '+tag+' '+suffix,sale={title,price:2800};
+      const condition=suffix.startsWith('Factory')?'new':'cib';
+      const cur={product,condition,sales:{[condition]:[sale]}};
+      assert.equal(invoke('floorQuickSales',{...cur,quickSales:cur})[0].odd,denied.includes(suffix),title);
+      for (const reviewed of [false,true])
+        assert.equal(!!invoke('floorSaleListingMismatch',sale,product,title,reviewed),denied.includes(suffix),title);
+    }
+  }
+});
 test('Bare cover art, inserts and download vouchers cannot become game prices', () => {
   for (const [name,platform,tag] of [
     ['Fire Emblem Path of Radiance','Gamecube','Gamecube'],['Horizon Zero Dawn [Complete Edition]','Playstation 4','PS4'],

@@ -8928,6 +8928,10 @@ const FLOOR_EXTRA_ITEMS = ['figurines?|figures?|statues?', 'sound[ -]?tracks?|mu
 const FLOOR_PACK_IN = String.raw`(?:(?:original|included|pack[ -]?in|factory|fold[ -]?out)\s+)*(?:(?:registration|reg\.?|warranty)\s+cards?|registration|reg|instructions?(?:\s+(?:manuals?|booklets?))?|manuals?|(?:instruction|warranty)\s+booklets?|(?:paper|advertising|safety|warranty)\s+inserts?|inserts?|posters?|maps?|foam(?:\s+(?:inserts?|blocks?))?)\b`;
 const FLOOR_GAME_CONTENTS = String.raw`(?:(?:original|included|factory)\s+)*(?:(?:jewel\s+|game\s+)?cases?|box(?:es)?|packaging|(?:game\s+)?(?:discs?|disks?|cartridges?|carts?))\b`;
 function floorBundleTitle(title, gameContents = false) {
+  // An exhausted DLC code isn't a second item. Keep live extras and
+  // unrelated games behind their own separators.
+  if (gameContents && /\b(?:cib|complete|disc|cartridge)\b/i.test(title))
+    title = title.replace(/\+\s*(?=(?:bonus\s+)?dlc\s+code\s+(?:used|redeemed|expired)[.! ]*$)/i,' ');
   // Original cover art can be part of a retail copy. Keep bare case
   // inventories, prints and any other game or extra behind a separate "+".
   if (gameContents && /\b(?:cib|complete(?: in box)?(?=\s*\+\s*(?:original\s+)?cover)|(?:game|dis[ck]s?|cartridge)\s*\+\s*(?:original )?case)\b/i.test(title))
@@ -10492,8 +10496,25 @@ function floorGameMediaMismatch(title, product) {
     // Keep included extras, expired codes, and physical game-key cards.
     const token = /\b(?:(?:digital |game )?(?:activation|redemption|redeem|download|digital|dlc|season pass) (?:voucher|key|code)|dlc download)\b/;
     const tokenTitle = norm(title);
+    // A boxed download card can be listed as complete or factory sealed.
+    // Require actual media when the seller names a digital game format.
+    const digitalGame = /\b(?:digital game (?:code|voucher|download|key)|full game (?:download(?! required\b)|code|voucher|digital code)|(?:game )?download card|digital copy)\b/g;
+    const inventory = (' ' + tokenTitle + ' ').replace(' ' + norm(floorVariantName(product)) + ' ', ' ');
+    if (/\b(?:digital|download|full game)\b/.test(inventory)
+      && !/\b(?:dis[ck]s?|cartridge|cart|umd|game key card|physical (?:copy|game))\b/.test(inventory)
+      && !/\b(?:download card|digital (?:game|copy)|full game download)\b/.test(norm(product['product-name']))) {
+      for (const match of inventory.matchAll(digitalGame)) {
+        const before = inventory.slice(0,match.index).trim();
+        const after = inventory.slice(match.index + match[0].length).trim();
+        if (/\b(?:not|no|without|missing|isn t|isnt|bonus|dlc|soundtrack|manual|map)(?: a| the)?$/.test(before)
+          || /^(?:of|for) (?:the )?(?:dlc|bonus|soundtrack|manual|map)\b/.test(after)) continue;
+        if (match[0] === 'digital copy' && (/^(?:is )?(?:not included|missing|expired|redeemed|used)\b/.test(after)
+          || /\b(?:cib|complete in box)\b.*\b(?:with|includes?|w)$/.test(before))) continue;
+        return 'Digital code or voucher, physical game unconfirmed';
+      }
+    }
     if (token.test(tokenTitle) && !token.test(norm(product?.['product-name']))) {
-      const contents = (' ' + tokenTitle + ' ').replace(' ' + norm(floorVariantName(product)) + ' ', ' ');
+      const contents = inventory;
       const extra = /\b(?:no|without|missing|expired|used|redeemed|excludes) (?:bonus )?(?:dlc |download |activation |digital )?(?:code|voucher|key)\b|\b(?:code|voucher|key) (?:not included|missing|expired|used|redeemed)\b/.test(contents);
       if (!extra && (!/\b(?:cib|c i b|complete in box|(?:factory )?sealed (?:with|w|includes) (?:bonus )?dlc|dis[ck]s?|cart|cartridge|umd|game key card|physical (?:copy|game))\b/.test(contents)
         || /\b(?:voucher|key|code) only\b(?! available| valid| works| applies)/.test(contents)))
