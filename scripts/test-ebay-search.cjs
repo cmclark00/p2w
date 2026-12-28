@@ -2179,6 +2179,32 @@ async function checkScarfaceShortSearch() {
     assert.equal((await run(card,sparse)).price,4949,'A clean retry should keep explicit shipping for the same sale');
     assert.equal(sparse.shipping,null,'Never mutate a helper response');
     assert.equal((await run({...card,state:'offer'},card)).verification.state,'offer','A lost strike-through cannot establish a sale');
+    const offered={...card,state:'offer'};
+    const wrapped={...card,title:title.replace(' ','\n'),conditionText:'Pre\u2011Owned'};
+    assert.equal((await run(offered,wrapped)).verification.state,'offer','Wrapped title on a complete retry');
+    assert.equal((await run(card,{...wrapped,shipping:null})).shipping,null,'Formatting cannot supply missing shipping');
+    const memory=invoke(ctx,'floorOfferMemory');
+    memory.take([offered]);
+    const other={result:ready([]),shortSearch:{sales:[offered]}};
+    for (const [next,expected] of [
+      [wrapped,true],[{...card,title:title.replace(' ','\u00a0  ')},true],
+      [{...wrapped,price:4100},false],[{...wrapped,date:day(-3)},false],
+      [{...wrapped,id:newSale.id,url:newSale.url},false],[{...wrapped,conditionText:'New (Other)'},false],
+      [{...wrapped,title:title+' Limited Edition'},false],[{...wrapped,title:title.replace(' ','')},false]
+    ]) {
+      const current={...next,shipping:0,sellerCountry:'Canada'};
+      const comparison=invoke(ctx,'floorComparisonEvidence',{result:ready([current])},other);
+      for(const row of [memory.protect([current])[0],comparison.result.sales[0],
+        invoke(ctx,'floorMergeCurrentEvidence',current,offered)]) {
+        assert.equal(row.state,expected?'offer':'sold',JSON.stringify(next));
+        assert.equal(row.shipping,0);
+        assert.equal(row.sellerCountry,'Canada');
+        assert.equal(row.title,current.title);
+      }
+      assert.equal(invoke(ctx,'floorNewOfferEvidence',{directEbay:other},
+        {...current,directEbay:true,itemPrice:current.price}),expected);
+      assert.equal(current.state,'sold');
+    }
     assert.equal((await run(card,{...card,shipping:0})).price,4299,'New explicit shipping wins');
     for(const changed of [{price:4100},{date:day(-3)},{title:title+' Tested'},{conditionText:'New (Other)'},{sellerCountry:'Canada'}]) {
       assert.equal((await run(card,{...sparse,...changed})).shipping,null,'Never borrow shipping after a change');

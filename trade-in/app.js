@@ -6104,10 +6104,18 @@ function floorSameSearchTransaction(a, b) {
   return a.id === b.id && a.price === b.price && a.date === b.date
     && a.conditionText === b.conditionText && a.title === b.title;
 }
+// A rendered title and its image label can wrap differently on retry.
+// Only carry the hidden-price warning across these formatting differences.
+// Shipping, seller and verification evidence still require exact matches.
+function floorSameOfferTransaction(a, b) {
+  if (a.id !== b.id || a.price !== b.price || a.date !== b.date) return false;
+  const display = s => typeof s === 'string' ? s.replace(/\s+/g,' ').trim().replace(/[\u2010\u2011]/g,'-') : s;
+  return display(a.conditionText) === display(b.conditionText) && display(a.title) === display(b.title);
+}
 function floorMergeCurrentEvidence(prior, card) {
-  if (prior.state !== 'sold' || !floorSameSearchTransaction(prior, card)) return prior;
-  if (card.state === 'offer') return { ...prior, state:'offer' };
-  if (card.state !== 'sold') return prior;
+  if (prior.state !== 'sold') return prior;
+  if (card.state === 'offer' && floorSameOfferTransaction(prior, card)) return { ...prior, state:'offer' };
+  if (card.state !== 'sold' || !floorSameSearchTransaction(prior, card)) return prior;
   const origin = floorSaleLocation(prior), additional = floorSaleLocation(card);
   // Two current reads can disagree. Do not mix charges between sellers.
   // Keep explicit overseas evidence in either order. A verified original
@@ -6131,10 +6139,12 @@ function addFloorSearchCard(rows, card) {
 function floorReconcileSearchRead(latest, earlier, retry) {
   for (const old of earlier) {
     const card = latest.get(old.id);
-    if (card?.state !== 'sold' || !floorSameSearchTransaction(old, card)) continue;
-    if (old.state === 'offer') latest.set(old.id, { ...card, state:'offer' });
+    if (card?.state !== 'sold') continue;
+    if (old.state === 'offer') {
+      if (floorSameOfferTransaction(old, card)) latest.set(old.id, { ...card, state:'offer' });
+    }
     // Never fill shipping/location from a stale shared snapshot.
-    else if (retry) addFloorSearchCard(latest, old);
+    else if (retry && floorSameSearchTransaction(old, card)) addFloorSearchCard(latest, old);
   }
 }
 // Shorter queries can reveal an accepted offer or foreign origin for
@@ -6153,7 +6163,7 @@ function floorNewOfferEvidence(cur, sale) {
   for (const page of [cur.directEbay, cur.directEbay?.standard]) {
     if (page?.result?.state !== 'ready') continue;
     for (const rows of [page.result.sales, page.shortSearch?.sales]) {
-      if (rows?.some(row => row.state === 'offer' && floorSameSearchTransaction(row, raw))) return true;
+      if (rows?.some(row => row.state === 'offer' && floorSameOfferTransaction(row, raw))) return true;
     }
   }
   return false;
@@ -6473,7 +6483,7 @@ function floorRecentMatchingCount(sales) {
 // old charge or an unrelated relisting that happens to reuse the item ID.
 function floorProtectOffers(cards, offers) {
   if (!offers?.size) return cards;
-  return cards.map(card => card.state === 'sold' && offers.get(card.id)?.some(old => floorSameSearchTransaction(old, card))
+  return cards.map(card => card.state === 'sold' && offers.get(card.id)?.some(old => floorSameOfferTransaction(old, card))
     ? { ...card, state:'offer' } : card);
 }
 function floorShortRetryEvidence(backup, cur) {
