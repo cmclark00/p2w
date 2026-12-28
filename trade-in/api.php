@@ -1113,6 +1113,7 @@ switch ("$method $route") {
       'amazonSet' => $role !== null && amazon_keys() !== null,
       'floorAiSet' => $role !== null && floor_ai_enabled(config()),
       'floorAiKeySaved' => $role === 'manager' && !empty(config()['floorAiKey']),
+      'compSniperSet' => $role !== null && !empty(config()['compSniperKey']),
       'amazonSandbox' => $role !== null && !empty(config()['amazon']['sandbox']),
     ]);
 
@@ -1458,6 +1459,21 @@ switch ("$method $route") {
     @unlink(data_path('amazon-token.json'));
     foreach ((array)glob(data_path('cache') . '/amz-*.json') as $f) @unlink($f);
     respond(200, ['amazonSet' => amazon_keys() !== null, 'amazonSandbox' => !empty($amz['sandbox'])]);
+
+  case 'PUT floor/compsniper-key':
+    require_role('manager');
+    $key = json_body()['key'] ?? null;
+    if (!is_string($key) || ($key !== '' && !preg_match('/^cs_live_[A-Za-z0-9_-]{16,200}$/D', $key)))
+      fail(400, 'Enter a CompSniper live API key.');
+    $cfg = config();
+    $cfg['compSniperKey'] = $key;
+    save_config($cfg);
+    respond(200, ['compSniperSet' => $key !== '']);
+
+  case 'POST floor/compsniper':
+    require_role('staff');
+    require_once __DIR__ . '/compsniper.php';
+    respond(200, comp_lookup(json_body(), config()['compSniperKey'] ?? ''));
 
   case 'GET floor/ai-usage':
     require_role('manager');

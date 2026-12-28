@@ -6961,6 +6961,34 @@ test('Seller Hub keeps PS1 and PS2 subtitles and the US sold window across dayli
     assert.equal(url.searchParams.get('endDate'),'1798358400000');
   }
 });
+test('CompSniper preserves sold amounts, grouped averages and unknown shipping without trusting offer or image URLs', () => {
+  const usd = amount => ({amount,currency:'USD'});
+  const single = {title:'Kingdom Hearts PS2 Black Label SquareSoft CIB',itemId:'206687976733',
+    soldUnits:1,recordType:'single_unit_listing',averageSoldPrice:usd('60.00'),soldPrice:usd('60.00'),
+    totalSales:usd('60.00'),averageShipping:usd('6.85'),lastSoldDate:'2026-11-27',price:'69.99',
+    imageUrl:'https://i.ebayimg.com/00/s/test/$_57.JPG?set_id=123'};
+  const grouped = {...single,title:'Ratchet Deadlocked PS2',itemId:'356524439975',soldUnits:4,
+    recordType:'listing_aggregate',averageSoldPrice:usd('41.57'),totalSales:usd('166.26'),
+    soldPrice:null,averageShipping:null,imageUrl:'https://i.ebayimg.com.example.org/1'};
+  const read = (...results) => invoke('compRows',{source:'ebay_sold_history',displayCurrency:'USD',results});
+  const [a,b] = read(single,grouped,single);
+  assert.equal(a.price,6000);
+  assert.equal(a.shipping,685);
+  assert.equal(a.photo,single.imageUrl);
+  assert.equal(b.photo,undefined);
+  assert.equal(b.count,4);
+  assert.equal(b.price,4157);
+  assert.equal(b.shipping,null);
+  assert.equal(b.inconsistent,false);
+  assert.equal(read(single,single).length,1);
+  for (const patch of [{title:null},{soldPrice:usd('69.99')},{lastSoldDate:'2026-02-30'},
+    {soldUnits:2},{itemId:'invalid'},{totalSales:{currency:'CAD',amount:'60.00'}}])
+    assert.equal(read({...single,...patch}).length,0);
+  const html = invoke('compDetails',{description:'<img onerror=alert()>',images:['javascript:alert(1)',single.imageUrl]});
+  assert.ok(!html.includes('<img') && !html.includes('javascript:') && html.includes('Photo 1'));
+  assert.ok(invoke('floorSaleListingMismatch',{title:'Ratchet : Deadlocked Official Prima Strategy Guide PS2 DVD Included Clank',directEbay:true},
+    {'product-name':'Ratchet Deadlocked','console-name':'Playstation 2'}));
+});
 test('Seller Hub separates grouped averages, escapes titles and rejects unrelated links or inconsistent totals', () => {
   const row = (href, ...cells) => invoke('floorResearchRow',href,'Prince <img>',[...cells,'–','Nov 22, 2026']);
   const link = 'https://www.ebay.com/itm/356315172427';

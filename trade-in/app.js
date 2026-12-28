@@ -14168,6 +14168,117 @@ function floorResearchResults(rows) {
       + esc(r.title) + ' ↗</a></p>').join('');
 }
 
+// Separate evidence panel. Never promote a search result or a grouped average to a verified sale.
+function compRows(data) {
+  if (data?.source !== 'ebay_sold_history' || data.displayCurrency !== 'USD'
+      || !Array.isArray(data.results) || data.results.length > 50) throw Error('Choose a USD Sold History JSON export.');
+  const amount = v => v?.currency === 'USD' && typeof v.amount === 'string' && /^\d{1,6}\.\d{2}$/.test(v.amount)
+    ? '$' + v.amount : '';
+  const seen = new Set(), rows = [];
+  for (const v of data.results) {
+    if (!v || typeof v.title !== 'string' || !v.title.trim() || !/^\d{9,15}$/.test(v.itemId)
+        || seen.has(String(v.itemId)) || !Number.isSafeInteger(v.soldUnits) || v.soldUnits < 1
+        || !/^\d{4}-\d\d-\d\d$/.test(v.lastSoldDate)) continue;
+    const day = new Date(v.lastSoldDate+'T12:00:00Z');
+    if (!Number.isFinite(+day) || day.toISOString().slice(0,10) !== v.lastSoldDate) continue;
+    const single = v.soldUnits === 1;
+    if (single ? v.recordType !== 'single_unit_listing' || amount(v.soldPrice) !== amount(v.averageSoldPrice)
+        : v.recordType !== 'listing_aggregate' || v.soldPrice != null) continue;
+    const date = day.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
+    const row = floorResearchRow('https://www.ebay.com/itm/'+v.itemId, v.title,
+      [amount(v.averageSoldPrice), amount(v.averageShipping), String(v.soldUnits), amount(v.totalSales), '', date]);
+    if (!row) continue;
+    if (!single && !amount(v.totalSales)) row.inconsistent = true;
+    if (compPhoto(v.imageUrl)) row.photo = v.imageUrl;
+    seen.add(row.id);
+    rows.push(row);
+  }
+  return rows;
+}
+
+function compPhoto(url) {
+  return typeof url === 'string' && /^https:\/\/i\.ebayimg\.com\/[^\s\\]+$/i.test(url);
+}
+
+function compDetails(v) {
+  const photos = (Array.isArray(v.images) ? v.images : []).filter(compPhoto).slice(0,24);
+  return '<p>' + [v.title, v.status, v.condition, v.seller, v.sellerNotes, v.description]
+    .filter(x => typeof x === 'string' && x.trim()).map(x=>esc(x.slice(0,4000))).join(' · ') + '</p>'
+    + (photos.map((url,i)=>'<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">Photo '+(i+1)+'</a>').join(' · ') || 'No original photos returned.');
+}
+
+function compSettings(enabled) {
+  $('#compHelp').textContent = enabled ? 'Use Newest first to include recent grouped listings. Each lookup replaces this view.'
+    : 'A manager can connect the API in Settings. Local exports work without a key.';
+  $('#compStatus').textContent = enabled ? 'Key saved · Ready for on-demand checks' : 'No key saved · Local imports available';
+  $('#compSearch').disabled = $('#compLatest').disabled = !enabled;
+  $('#compRemove').disabled = !enabled;
+}
+
+let compGeneration = 0;
+function wireComp() {
+  const panel = $('#compResults');
+  if (!panel) return;
+  const save = async remove => {
+    const field = $('#compKey'), key = remove ? '' : field.value.trim();
+    if (!remove && !key) return;
+    field.value = '';
+    try {
+      compSettings((await api('floor/compsniper-key',{method:'PUT',body:{key}})).compSniperSet);
+    } catch(e) { $('#compStatus').textContent = e.message; }
+  };
+  $('#compSave').onclick = () => save(false);
+  $('#compRemove').onclick = () => save(true);
+  const lookup = async (sort, file) => {
+    if (!floorCur) return;
+    const generation = ++compGeneration, product = floorCur.product;
+    const keyword = $('#compQuery').value.trim();
+    panel.textContent = 'Checking sold history…';
+    try {
+      if (file && file.size > 2000000) throw Error('Choose a single sold history page under 2 MB.');
+      const result = file ? {data:JSON.parse(await file.text())}
+        : await api('floor/compsniper',{method:'POST',body:{keyword,sort}});
+      if (generation !== compGeneration) return;
+      const rows = compRows(result.data);
+      const source = file ? 'Local import · '+file.name : keyword + (result.cached ? ' · Cached' : ' · New lookup');
+      panel.textContent = source + ' · ' + rows.length + ' readable of ' + result.data.results.length
+        + ' · ' + result.data.startDate + ' to ' + result.data.endDate
+        + (result.data.hasNextPage ? ' · More pages exist' : '') + ' · Check condition, contents and dates in the original listing.';
+      for (const row of rows) {
+        const issue = floorSaleListingMismatch({...row,directEbay:true},product);
+        const line = document.createElement('p');
+        const label = row.inconsistent ? 'Check total' : (row.count > 1 ? 'Average of '+row.count+' sold · ' : '')
+          + money(row.price) + (row.shipping == null ? ' + unknown shipping' : ' + '+money(row.shipping)+' shipping');
+        line.innerHTML = '<strong>'+esc(label)+'</strong> · '+esc(row.date)+' · <a target="_blank" rel="noopener noreferrer" href="https://www.ebay.com/itm/'+row.id+'">'+esc(row.title)+' ↗</a> '
+          + (row.photo ? '<a target="_blank" rel="noopener noreferrer" href="'+esc(row.photo)+'">Photo ↗</a> ' : '')
+          + (issue ? '<b>Check match · '+esc(issue)+'</b> ' : '');
+        if (!$('#compSearch').disabled) {
+          const button = document.createElement('button'), details = document.createElement('div');
+          button.type = 'button';
+          button.className = 'btn';
+          button.textContent = 'Check listing';
+          button.onclick = async () => {
+            button.disabled = true;
+            try {
+              const res = await api('floor/compsniper',{method:'POST',body:{itemId:row.id}});
+              details.innerHTML = (res.cached ? 'Cached' : 'New lookup') + compDetails(res.data);
+            } catch(e) { details.textContent = e.message; button.disabled = false; }
+          };
+          line.append(button,details);
+        }
+        panel.append(line);
+      }
+    } catch(e) { if (generation === compGeneration) panel.textContent = file ? 'Cannot read this Sold History export.' : e.message; }
+  };
+  $('#compSearch').onclick = () => lookup('quantityAscending');
+  $('#compLatest').onclick = () => lookup('lastSoldDescending');
+  $('#compImport').onchange = e => {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (file) lookup(null,file);
+  };
+}
+
 function updateFloorResearch(cur) {
   const panel = $('#floorResearch');
   if (!panel || !panel.dataset) return;
@@ -14177,8 +14288,11 @@ function updateFloorResearch(cur) {
   panel.dataset.key = key;
   panel.open = false;
   $('#floorResearchResults').textContent = '';
+  ++compGeneration;
+  if ($('#compResults')) $('#compResults').textContent = '';
   if (cur) {
     $('#floorResearchLink').href = floorResearchUrl(cur.product);
+    if ($('#compQuery')) $('#compQuery').value = new URL(floorResearchUrl(cur.product)).searchParams.get('keywords');
     $('#floorResearchLink').textContent = 'Search ' + cur.product['product-name'] + ' · ' + cur.product['console-name'] + ' ↗';
   }
 }
@@ -14953,6 +15067,7 @@ async function deleteFloorSession() {
 }
 
 function wireFloor() {
+  wireComp();
   $('#floorResearchPaste')?.addEventListener('paste', event => {
     event.preventDefault();
     const rows = floorResearchPaste(event.clipboardData?.getData('text/html'));
@@ -15550,6 +15665,8 @@ function applyRole() {
 async function startApp(status) {
   auth.role = status.role;
   tokenSet = !!status.tokenSet;
+  $('#compSettings').hidden = !(status.auth && status.role === 'manager' && 'compSniperSet' in status);
+  compSettings(!!status.compSniperSet);
   floorAiSet = !!status.floorAiSet;
   $('#floorAiPanel').hidden = !(status.auth && status.role === 'manager' && 'floorAiSet' in status);
   floorAiKeySaved = !!status.floorAiKeySaved;

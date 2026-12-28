@@ -890,6 +890,16 @@ When the yellow **Stash separately for Mark** banner appears, set the item
 aside for Mark to check. It appears when the selected condition's PriceCharting
 market value is over $100, even if the shelf price is lower.
 
+**CompSniper** is an optional review tool under **Sold listings**. Managers
+can connect a live key in **Settings → CompSniper**. Searches send the game
+query and date range, and **Check listing** sends the eBay item number.
+Each uncached search page or listing lookup can use one request. The server
+keeps up to 50 recent lookups for an hour and limits attempts to 250 per UTC
+day across the shop. Opening a Sold History JSON export locally uses no credits.
+Try **Newest first** for grouped listings and check the title, release, photos
+and contents. Group prices are averages. Unknown shipping stays unknown.
+These rows do not change shelf prices or trade offers.
+
 Managers can switch **Use AI pricing** on or off under **Settings → AI floor pricing**.
 Turning it off keeps the saved key. For first-time setup, open **OpenAI project key**,
 save the key, then turn the switch on.
