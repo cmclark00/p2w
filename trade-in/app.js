@@ -10971,11 +10971,31 @@ function floorReleaseWording(title,p) {
  if (!/\bpro resurfaced\b/i.test(p['product-name']))
    title = title.replace(/\bpro(?:fessionally)?[ -]+resurfaced(?=[.!\s]*$)/i,'resurfaced');
  let text=floorAdvanceListing(floorBudgetName(title),p);
+ // A trailing print disclaimer describes the release being ruled out.
+ // Leave component-specific phrases ("not Greatest Hits case") intact.
+ if (/\b(?:not|non|isn['’]?t)[\s-]/i.test(text)) {
+   const disclaimer = /\b(?:not|non|isn['’]?t)[\s-]+(?:(?:a|the|an)[\s-]+)?((?:greatest|playstation|platinum) hits|(?:sega )?all[ -]?stars|black[ -]label)\b(?:\s+(?:edition|version))?[.! )\]]*$/i.exec(text);
+   if (disclaimer) {
+     const label = norm(disclaimer[1]);
+     const platformLabel = /^(?:playstation(?: [1-4]| portable)?|ps[1-4]|psx|psp)$/.test(system) ? /^(?:greatest|playstation) hits$/
+       : /^xbox(?: 360)?$/.test(system) ? /^platinum hits$/
+       : /^(?:sega )?dreamcast$/.test(system) ? /^(?:sega )?all ?stars$/ : null;
+     const prior = text.slice(0,disclaimer.index).trim();
+     if (platformLabel?.test(label) && !/\ball[ -]?stars\b/i.test(floorVariantName(p))) {
+       if (floorBudgetReprint(p) || /\b(?:(?:greatest|playstation|platinum) hits|(?:sega )?all[ -]?stars)\b/i.test(prior))
+         return {issue:'Conflicting reprint evidence'};
+       text=prior;
+     } else if (platformLabel && label==='black label' && floorBudgetReprint(p)) {
+       // The positive reprint marker must still pass the ordinary edition check.
+       text=prior;
+     }
+   }
+ }
  if(/^wii(?: u)?$/.test(system)&&!/\b(?:controller|remote|wiimote|bundle|nunchu(?:c)?k|motion[ -]?plus)\b/i.test(p['product-name'])){
    const withoutNotes=floorRemoteNotes(text);
    if(/\bnunchu(?:c)?k\b/i.test(text)&&!/\bnunchu(?:c)?k\b/i.test(withoutNotes))text=withoutNotes;
  }
- if(floorBudgetReprint(p)&&(/\b(?:not|non|isn['’]?t)[ -]+(?:(?:a|the|an)[ -]+)?(?:player's choice|nintendo selects|(?:greatest|playstation|platinum) hits)\b/i.test(text)
+ if(floorBudgetReprint(p)&&(/\b(?:not|non|no|isn['’]?t)[\s-]+(?:(?:a|the|an)[\s-]+)?(?:player's choice|nintendo selects|(?:greatest|playstation|platinum) hits|(?:sega )?all[ -]?stars)\b/i.test(text)
     || /\bblack[ -]label\b/i.test(text)))return {issue:'Conflicting reprint evidence'};
  if(floorNesGame(p)&&/\b(?:[1-5]|one|two|three|four|five) ?screws? (?:are |is )?(?:missing|removed|broken)\b/i.test(text))return {issue:'NES cartridge revision or condition unclear'};
  if(floorWiiExtras(text,p))return {issue:'Bundled extra equipment'};

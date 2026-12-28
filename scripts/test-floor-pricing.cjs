@@ -603,6 +603,34 @@ test('A known distinct catalog title blocks a mistaken AI restoration on the sam
     assert.equal(invoke('floorSaleListingMismatch',{title:name+' 2 Disc '+platform},p,name+' 2 Disc '+platform,true),null);
   }
 });
+test('A trailing reprint disclaimer is not a positive edition label', () => {
+  for (const [name,platform,tag,label] of [
+    ['Halo 2','Xbox','Xbox','Platinum Hits'],['Gears of War','Xbox 360','Xbox 360','Platinum Hits'],
+    ['Sonic Adventure','Sega Dreamcast','Dreamcast','Sega All Stars'],
+    ['Tekken 3','Playstation','PS1','Greatest Hits'],['Tekken 4','Playstation 2','PS2','Greatest Hits'],
+    ['Gran Turismo 5','Playstation 3','PS3','Greatest Hits'],['Bloodborne','Playstation 4','PS4','PlayStation Hits']
+  ]) {
+    const base=name+' '+tag+' ';
+    const original={'product-name':name,'console-name':platform};
+    const reprint={...original,'product-name':name+' ['+label+']'};
+    for (const [suffix,wanted] of [
+      ['CIB Not '+label,original],['CIB Non-'+label,original],['Black Label CIB Not the '+label+' Version',original],
+      ['CIB '+label,reprint],['CIB '+label+' NOT Black Label',reprint],
+      ['CIB '+label+' Not '+label,null],['CIB Black Label '+label,null],['CIB No '+label,null],
+      ['Case Only Not '+label,null],['CIB PAL Not '+label,null],['CIB + Controller Not '+label,null]
+    ]) {
+      const title=base+suffix,sale={title,price:2800};
+      for (const product of [original,reprint]) {
+        const cur={product,condition:'cib',sales:{cib:[sale]}};
+        assert.equal(invoke('floorQuickSales',{...cur,quickSales:cur})[0].odd,product!==wanted,title);
+        for (const reviewed of [true,false])
+          assert.equal(!!invoke('floorSaleListingMismatch',sale,product,title,reviewed),product!==wanted,title);
+      }
+    }
+    for (const suffix of ['Not '+label+' Case','Non-'+label+' Edition Tested','Not Black Label'])
+      assert.ok(invoke('floorSaleListingMismatch',{title:base+'CIB '+suffix},reprint),suffix);
+  }
+});
 test('Included Nintendo devices stay separate from compatibility, requirements and named packages', () => {
   for (const [name,platform,tag,device] of [
     ['Wii Sports Resort','Wii','Nintendo Wii','Wii Motion Plus'],
