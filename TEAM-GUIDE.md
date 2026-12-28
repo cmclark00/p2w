@@ -894,6 +894,10 @@ market value is over $100, even if the shelf price is lower.
 connects a live key in **Settings → CompSniper**. The browser helper checks
 original eBay listings for sales that can affect pricing. A matching cached
 original can satisfy that check. Sold History alone cannot verify a price.
+Searches no longer buy individual listing details in advance. When Chrome
+cannot read an original, the calculator can request CompSniper details for a
+matching sale with location evidence. The detail must independently confirm
+sold status, amount, date and identity. Explicit rejections stand.
 For domestic games the original or matched sold listing must establish a
 North American location. Use **Search with browser helper**
 for another comparison. Quick pricing, hardware and figures keep their existing
@@ -908,7 +912,8 @@ or unknown postage. Grouped averages and manual JSON imports
 under **Sold listings** are for review only.
 
 The **CompSniper** badge beside the pricing review badges counts credits used
-since you selected this game, including condition comparisons and manual checks.
+since you selected this game, split into searches and individual listings.
+Condition comparisons and manual checks count toward this total.
 Cached requests cost zero. An unconfirmed request may have been charged if
 the reply was interrupted. Selecting a game again starts a fresh count.
 

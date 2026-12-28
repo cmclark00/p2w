@@ -36,7 +36,7 @@ function comp_fetch(string $request, string $key): array {
   if ($code !== 200 || !is_array($data)) fail(502, 'CompSniper unavailable. Use Seller Hub.');
   if (strpos($request, 'items/') === 0) {
     if (('items/details?itemId='.($data['itemId'] ?? '')) !== $request) fail(502, 'Listing ID mismatch.');
-    return array_intersect_key($data, array_flip(['itemId','title','status','soldDate','condition',
+    return array_intersect_key($data, array_flip(['itemId','title','status','soldDate','condition','price','currency',
       'sellerNotes','description','images','seller','quantitySold','itemSpecifics']));
   }
   if (strpos($request, 'scrape?') === 0) {
@@ -55,7 +55,7 @@ function comp_fetch(string $request, string $key): array {
 }
 
 function comp_cache_name(string $request): string {
-  return 'comp-v2-' . hash('sha256', (strpos($request, 'scrape?') === 0 ? 'origin-' : '') . $request) . '.json';
+  return 'comp-v2-' . hash('sha256', (strpos($request, 'scrape?') === 0 ? 'origin-' : (strpos($request, 'items/') === 0 ? 'proof-' : '')) . $request) . '.json';
 }
 
 function comp_cached(string $request): ?array {
