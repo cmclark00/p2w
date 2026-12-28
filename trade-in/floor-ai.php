@@ -631,7 +631,8 @@ function floor_ai_sale(array $raw, string $key): void {
         // A title pasted into the description can be reordered or punctuated
         // differently. Independent support must contribute some new wording.
         $support = trim((string)($row['sellerEvidence'] ?? ''));
-        return ['exactTitle'=>$exact, 'sellerSupported'=>$exact && strlen($support) >= 8 && strlen($support) <= 300
+        return ['sellerExcerpt'=>preg_match('/^.{0,12000}/us',$description,$excerpt) ? $excerpt[0] : '',
+          'gallery'=>array_slice($raw['photos'],0,10),'exactTitle'=>$exact, 'sellerSupported'=>$exact && strlen($support) >= 8 && strlen($support) <= 300
             && str_contains($description, $support) && stripos($raw['title'], $support) === false
             && array_diff(explode(' ', floor_ai_cover_words($support)), explode(' ', floor_ai_cover_words($raw['title'])), ['']) !== [],
           'looseCartridge'=>isset($request['text']['format']['schema']['properties']['looseCartridge'])

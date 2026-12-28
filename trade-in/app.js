@@ -6318,6 +6318,176 @@ async function floorReleaseWrites(cur,state,cancelled){
  await Promise.all(slot.jobs.map(commit=>commit()));
 }
 
+// Shared listing evidence. Reads/writes are local to Play2Win. Evidence is
+// scoped to the exact product and grade; a saved shelf recommendation is
+// never imported. Run today's pricing and corroboration rules again.
+function saleScope(cur) {
+  const product = String(cur.product?.id || ''), grade = cur.condition;
+  return /^[1-9]\d{0,14}$/.test(product) && ['loose','cib','new'].includes(grade)
+    && !floorIsHardware(cur.product) && !floorToyFamily(cur.product) ? {product,grade} : null;
+}
+function salePhoto(url) {
+  return typeof url==='string' && /^https:\/\/i\.ebayimg\.com\/images\/g\/[a-zA-Z0-9_~-]{1,160}\/s-l\d{2,4}\.(?:jpe?g|png|webp)$/i.test(url);
+}
+function saleBookFor(cur) {
+  const b=cur.saleBook;
+  return b?.product===String(cur.product?.id) && b.grade===cur.condition ? b : null;
+}
+function loadSaleBook(cur, redraw) {
+  if (!auth.enabled || !auth.role || !saleScope(cur) || saleBookFor(cur)) return;
+  const book=cur.saleBook={...saleScope(cur),rows:[],live:new Map(),loading:true};
+  api('floor/sale-library',{params:saleScope(cur),signal:AbortSignal.timeout(4000)}).then(data=>{
+    if (!Array.isArray(data.rows)) throw Error();
+    book.rows=data.rows.filter(r=>r.game===cur.product['product-name'] && r.platform===cur.product['console-name']);
+  }).catch(()=>{book.failed=true;}).finally(()=>{book.loading=false; if (cur.saleBook===book) redraw();});
+}
+function recordSaleEvidence(cur,sale,result,v) {
+  const scope=saleScope(cur), book=saleBookFor(cur), id=floorSaleKey(sale);
+  if (!scope || !book || !auth.role || !result || !v || !/^\d{9,15}$/.test(id)
+      || result.id && result.id!==id || !sale.date || sale.date<floorSaleAgeWindow().cutoff
+      || result.reason==='cancelled' || result.reason==='original-unavailable') return;
+  const row={id,date:sale.date,title:sale.title,game:cur.product['product-name'],platform:cur.product['console-name'],
+    price:sale.itemPrice??sale.price,shipping:sale.shipping??null,advertised:sale.advertised,
+    shippingConflict:sale.shippingConflict,conditionText:sale.conditionText,state:v.state,
+    sellerCountry:result.locationSource==='ebay-located-in' && floorSaleLocation(result)!=='unknown' ? result.sellerCountry : sale.sellerCountry,
+    source:result.source,originalGrade:result.conditionText,originalTitle:result.title,originalPrice:result.detailPrice??result.price,
+    seller:sale.compSeller,status:result.detailStatus||result.state,units:result.unitsSold??result.detailUnits,
+    direct:!!sale.directEbay,confirmedUnsold:v.confirmedUnsold,inferred:!!(v.inferredStatus || v.textSupport || v.needsComparable || v.photoIssue),
+    note:v.aiNote || v.photoIssue || FLOOR_EBAY_LABELS[v.state],photoMatched:!!v.photoMatched,
+    looseCartridge:!!v.looseCartridge,descriptionRead:!!result.descriptionRead,description:result.savedDescription || '',
+    photos:(result.savedPhotos?.length ? result.savedPhotos : result.photos || []).filter(salePhoto).slice(0,10)};
+  book.live.set(id,row);
+  if (v.state==='unknown' && (!result.id || !result.detailStatus)) return;
+  void api('floor/sale-library',{method:'POST',params:scope,body:row,signal:AbortSignal.timeout(8000)})
+    .catch(()=>{book.writeFailed=true;});
+}
+function saleBookMerge(cur,rows) {
+  const book=saleBookFor(cur);
+  if (!book?.rows.length || cur.compUsage?.fresh || cur.forceRankedEbaySearch || cur.directEbay?.refreshPages
+      || book.loading || floorQuickPricing(cur)) return rows;
+  const {today,cutoff}=floorSaleAgeWindow(), byId=new Map(rows.map((s,i)=>[floorSaleKey(s),i]));
+  const output=rows.slice();
+  for (const r of book.rows) {
+    if (!r.verified || r.conflict || (floorAiGame(cur) && !r.photoMatched) || r.date<cutoff || r.date>today || r.state!=='sold' || r.shipping==null
+        || r.game!==cur.product['product-name'] || r.platform!==cur.product['console-name']
+        || !/^\d{9,15}$/.test(r.id) || !Number.isSafeInteger(r.price) || !Number.isSafeInteger(r.shipping)) continue;
+    const i=byId.get(r.id), existing=output[i], total=r.price+r.shipping;
+    const base={id:r.id,date:r.date,title:r.title,conditionText:r.conditionText,price:total,itemPrice:r.price,
+      shipping:r.shipping,url:'https://www.ebay.com/itm/'+r.id,directEbay:true,state:'sold',
+      sellerCountry:r.sellerCountry,locationSource:'ebay-located-in',searchVerification:{state:'search',price:r.price}};
+    const current=cur.directEbay;
+    const fresh=[...(current?.result?.sales||[]),...(current?.shortSearch?.sales||[])].find(c=>c.id===r.id);
+    if (floorNewOfferEvidence(cur,base) || (!existing && fresh)) continue;
+    if (existing && (existing.date!==r.date || existing.title!==r.title || existing.state==='offer'
+        || existing.searchVerification?.state==='offer' || existing.shippingConflict
+        || (existing.itemPrice??existing.price)!==r.price || existing.shipping!=null && existing.shipping!==r.shipping
+        || existing.conditionText && existing.conditionText!==r.conditionText
+        || existing.compSeller && r.seller && existing.compSeller!==r.seller
+        || floorSaleLocation(existing)!=='unknown' && floorOriginCountry(existing)!==floorOriginCountry(base))) {
+      output[i]={...existing,savedConflict:true};
+      continue;
+    }
+    if (!floorAllowsOverseasSellers(cur.product) && floorSaleLocation(base)!=='north-america') continue;
+    const proof=floorEbayResult(base,cur.product,{...base,conditionText:r.originalGrade,price:r.price,source:r.source},cur.condition,r.looseCartridge);
+    if (proof.state!=='sold') continue;
+    Object.assign(proof,{savedAt:r.at,photoMatched:r.photoMatched,looseCartridge:r.looseCartridge,aiNote:r.note});
+    const merged={...existing,...base,savedProof:proof};
+    if (existing) output[i]=merged; else output.push(merged);
+  }
+  return output;
+}
+let archiveRequest=0;
+async function findSavedListings() {
+  const n=++archiveRequest, box=$('#saleArchiveResults');
+  box.textContent='Reading saved listings…';
+  box.onclick=null;
+  try {
+    const {games}=await api('floor/sale-library',{params:{q:$('#saleArchiveQuery').value.trim()}});
+    if (n!==archiveRequest || !auth.role) return;
+    box.innerHTML=games.map((g,i)=>'<button type="button" class="sale-entry" data-game="'+i+'"><strong>'+esc(g.game)+'</strong><span>'+esc(g.platform)+' · '+esc(g.grade.toUpperCase())+' · '+g.count+' saved</span></button>').join('') || 'No saved checks found. Listings are saved during full research.';
+    box.onclick=async e=>{
+      const button=e.target.closest('[data-game]');
+      if (!button || button.disabled) return;
+      const g=games[Number(button.dataset.game)];
+      button.disabled=true;
+      try {
+        const {rows}=await api('floor/sale-library',{params:{product:g.product,grade:g.grade}});
+        if (n!==archiveRequest || !auth.role || $('#saleViewer').open) return;
+        openSaleLibrary({product:{id:g.product,'product-name':g.game,'console-name':g.platform},condition:g.grade,
+          saleBook:{...g,live:new Map(),rows}});
+      } catch (_) { if (n===archiveRequest) toast('Could not open saved listings.','error'); }
+      finally {button.disabled=false;}
+    };
+  } catch (_) {if (n===archiveRequest) box.textContent='Saved listings are unavailable. Try again later.';}
+}
+function saleLink(s) {
+  const id=floorSaleKey(s);
+  if (!/^\d{9,15}$/.test(id)) return '';
+  const info={id,date:s.date,title:s.title,price:s.itemPrice??s.price,shipping:s.shipping??null,
+    advertised:s.advertised,conditionText:s.conditionText,seller:s.compSeller,sellerCountry:s.sellerCountry,
+    state:s.verification?.state || 'search',units:s.verification?.unitsSold,
+    note:s.exclusion || s.mismatch || s.verification?.aiNote || s.outlier?.reason || '',
+    photo:s.previewPhoto,conflict:s.savedConflict,shippingConflict:s.shippingConflict};
+  return '<button type="button" class="link sale-open" data-evidence="'+esc(JSON.stringify(info))+'">View listing</button>'
+    +(s.verification?.savedAt ? ' <span class="badge info">Saved verification</span>' : s.savedConflict ? ' <span class="badge warn">Saved details differ</span>' : '');
+}
+function saleLibraryBar(cur) {
+  const b=saleBookFor(cur);
+  if (!b) return '';
+  const n=new Set([...b.live.keys(),...b.rows.map(r=>r.id)]).size;
+  return '<div class="sale-library"><button class="link" type="button" data-library>Saved listings ('+n+')</button> · '
+    + (b.failed ? 'Shared records unavailable' : b.writeFailed ? 'Could not save all checks' : b.loading ? 'Loading shared records…' :
+      cur.compUsage?.fresh ? 'Saved prices bypassed for this test' : 'All registers · Viewing uses no credits')+'</div>';
+}
+function saleViewerHtml(r) {
+  const amount=v=>Number.isSafeInteger(v)?money(v):'Unknown';
+  const images=(r.photos?.length ? r.photos : [r.photo]).filter(salePhoto).slice(0,10);
+  const field=(k,v)=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v || 'Unavailable')+'</dd></div>';
+  const state=r.conflict?'Conflicting records · review':FLOOR_EBAY_LABELS[r.state] || r.state || 'Not checked';
+  const priceLabel=r.state==='offer'?'Displayed price only':r.state==='multi-sold'?'Listing price':r.state==='sold' && !r.conflict?'Verified item price':'Reported item price';
+  return '<h3>'+esc(r.title)+'</h3><p class="muted">eBay #'+esc(r.id)+' · '+esc(r.date)+' · '+esc(r.conditionText || 'Grade unknown')+'</p>'
+    +(r.conflict || r.shippingConflict ? '<p class="sale-alert">Conflicting evidence. Review the listing before pricing.</p>' : '')
+    +(r.previous ? '<p>Earlier record · '+esc(r.previous.date)+' · '+amount(r.previous.price)+' + '+amount(r.previous.shipping)+' shipping</p>' : '')
+    +'<div class="sale-columns"><div>'+(images.length ? '<img class="sale-main" alt="Listing photo" referrerpolicy="no-referrer" src="'+esc(images[0])+'"><div class="sale-thumbs">'+images.map((url,i)=>'<button type="button" data-photo="'+esc(url)+'" aria-label="Show photo '+(i+1)+'"><img alt="" referrerpolicy="no-referrer" loading="lazy" src="'+esc(url)+'"></button>').join('')+'</div><small>Photos load from eBay’s image server when available.</small>' : '<p class="muted">No saved photos.</p>')+'</div>'
+    +'<div><dl class="sale-facts">'+field(priceLabel,amount(r.price))+field('Shipping',amount(r.shipping))
+    +field('Delivered',Number.isSafeInteger(r.shipping) && !r.shippingConflict && r.state!=='offer'?amount(r.price+r.shipping):'Unconfirmed')
+    +field('Displayed on eBay',amount(r.advertised??r.originalPrice))+(r.originalPrice!=null && r.originalPrice!==r.price ? field('Original page price',amount(r.originalPrice)) : '')+field('Units reported',r.units==null?'Unknown':String(r.units))
+    +field('Original status',r.status)+field('Seller',r.seller)+field('Location',r.sellerCountry)+'</dl>'
+    +'<strong>'+esc(state)+'</strong><p>'+esc(r.note || 'No additional review notes.')+'</p>'
+    +'<small>'+esc(r.source==='compsniper'?'CompSniper original':r.source==='browser-helper'?'Chrome original':'Search evidence')
+    +(r.at?' · Saved '+esc(new Date(r.at*1000).toLocaleDateString('en-US')):'')
+    +(r.photoMatched?' · Photos matched':'')+'</small></div></div>'
+    +'<h4>Seller description</h4><div class="sale-description">'+esc(r.description || 'No description saved. This viewer never requests paid details.')+'</div>';
+}
+function openSaleLibrary(cur,info=null) {
+  const dialog=$('#saleViewer'), content=$('#saleViewerBody');
+  const books=[cur,cur.standardGame && {...cur.standardGame,condition:cur.condition}].filter(Boolean).map(saleBookFor).filter(Boolean);
+  const records=books.flatMap(book=>[...book.live.values(),...book.rows]);
+  const same=r=>r.id===info.id && r.date===info.date && r.price===info.price && r.title===info.title;
+  const saved=info && records.find(same);
+  const view=r=>{content.innerHTML=saleViewerHtml(r);dialog.scrollTop=0;};
+  if (info) view({...saved,...info,seller:info.seller||saved?.seller,advertised:info.advertised??saved?.advertised,units:info.units??saved?.units,note:[info.note,saved?.note].filter((n,i,a)=>n && a.indexOf(n)===i).join(' · '),conflict:info.conflict||saved?.conflict});
+  else {
+    const rows=[...new Map(records.slice().reverse().map(r=>[r.id,r])).values()].reverse();
+    const list=()=>{content.innerHTML='<h3>'+esc(cur.product['product-name'])+' · '+esc(cur.condition.toUpperCase())+'</h3><p class="muted">All registers · Only matching verified sales within 90 days can be reused.</p>'
+      +(rows.length ? rows.map((r,i)=>'<button type="button" class="sale-entry" data-entry="'+i+'"><strong>'+money(r.price)+'</strong><span>'+esc(r.title)+'<br><small>'+esc(r.date)+' · '+esc(r.conflict?'Conflict':FLOOR_EBAY_LABELS[r.state]||r.state)+'</small></span></button>').join('') : '<p>No saved checks yet.</p>');};
+    list();
+    dialog._entries={rows,list};
+  }
+  content.onclick=e=>{
+    const btn=e.target.closest('button');
+    if (!btn) return;
+    if (btn.dataset.photo && salePhoto(btn.dataset.photo)) content.querySelector('.sale-main').src=btn.dataset.photo;
+    if (btn.dataset.entry!=null) {
+      view(dialog._entries.rows[Number(btn.dataset.entry)]);
+      content.insertAdjacentHTML('afterbegin','<button class="link" type="button" data-back>← All saved listings</button>');
+    }
+    if (btn.hasAttribute('data-back')) dialog._entries.list();
+  };
+  dialog.onclose=()=>{content.onclick=null;content.innerHTML='';delete dialog._entries;};
+  dialog.showModal();
+}
+
 function floorMergedSales(cur, pool) {
   const compared = floorComparisonEvidence(cur.directEbay, cur.directEbay?.standard);
   const result = compared?.result;
@@ -7057,7 +7227,11 @@ function compSearchCard(row, item, condition) {
   const card = {id:row.id,url:'https://www.ebay.com/itm/'+row.id,title:row.title,date:row.isoDate,
     price:row.price,shipping:row.shipping,state:'sold',conditionText:grade || 'Grade pending',
     compHistory:true,compPending:grade ? null : condition,compSeller:match ? item.sellerUsername?.trim().toLowerCase() : ''};
-  if (match) compPostage(card,item);
+  if (match) {
+    compPostage(card,item);
+    card.advertised=Math.round(Number(item.soldPrice)*100);
+    if (salePhoto(item.fullResThumbnailUrl)) card.previewPhoto=item.fullResThumbnailUrl;
+  }
   return card;
 }
 
@@ -7079,6 +7253,7 @@ function compDetailProof(sale, detail) {
   const photos = [...new Set((Array.isArray(detail.images) ? detail.images : []).filter(url =>
     typeof url === 'string' && /^https:\/\/i\.ebayimg\.com\/images\/g\/[A-Za-z0-9_~-]{1,160}\/s-l\d{2,4}\.(?:jpe?g|png|webp)$/i.test(url)))].slice(0,10);
   return {id,source:'compsniper',state:'sold',price,title:detail.title,conditionText:detail.condition,
+    detailUnits:detail.quantitySold,savedDescription:[detail.sellerNotes,detail.description].filter(Boolean).join('\n').slice(0,12000),
     checkedAt:Math.floor(Date.now()/1000),photos};
 }
 // The meter follows the selected game through condition/standard comparisons.
@@ -7117,7 +7292,15 @@ async function compAfterHelper(cur, target, sale, result, stopped, signal, autom
     const reply = await compOriginalRequest(cur,sale.id,signal,automatic);
     if (stopped() || signal?.aborted) return result;
     const proof = compDetailProof(sale,reply?.data);
-    if (!proof) return {source:'compsniper',id:sale.id,state:'unknown',reason:'detail-unconfirmed'};
+    if (!proof) {
+      const d=reply?.data;
+      // Show conflicting source evidence without returning a positive verdict.
+      const extra=d && d.itemId===sale.id && d.title===sale.title ? {
+        detailStatus:d.status,detailUnits:d.quantitySold,detailPrice:d.currency==='USD' ? Math.round(Number(d.price)*100) : null,
+        savedPhotos:Array.isArray(d.images) ? d.images : [],savedDescription:[d.sellerNotes,d.description].filter(Boolean).join('\n').slice(0,12000)
+      } : {};
+      return {source:'compsniper',id:sale.id,state:'unknown',reason:'detail-unconfirmed',...extra};
+    }
     if (result?.sellerCountry) Object.assign(proof,{sellerCountry:result.sellerCountry,locationSource:result.locationSource});
     return proof;
   } catch (_) { return result; }
@@ -8016,6 +8199,10 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
         signal: signal && typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, timeout]) : timeout });
       if (abandoned()) return { state:'unknown' };
       if (!floorAiSet) return inspect ? { state:'unknown' } : original;
+      // Keep the evidence already returned by this check for the staff viewer.
+      if (review.descriptionRead) result.descriptionRead=true;
+      if (review.sellerExcerpt) result.savedDescription=review.sellerExcerpt;
+      if (review.gallery?.length) result.savedPhotos=review.gallery;
       if (checkDescription && review.descriptionConflict)
         return { ...original, state:'mismatch', aiNote:`AI seller description mismatch · “${review.descriptionConflict}”` };
       const havePhotos = photos.length > 0 || review.photosRead === true;
@@ -8119,6 +8306,7 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
       if (hidden()) return checks;
       if (!cancelled()) {
         floorRememberOriginal(sale, result);
+        recordSaleEvidence(cur,sale,result,value);
         if (value.state === 'unknown' && previous) checks.inconclusive = true;
         checks.results[key] = value.state === 'unknown' && previous ? previous : value;
       }
@@ -8519,7 +8707,7 @@ function floorBasis(cur = floorCur, display = null) {
   const searchReview = cur.directEbay && !cur.directEbay.loading && (!!floorShortSearchIssues(cur.directEbay.shortSearch)
     || !!cur.compBackupCondition && cur.compBackupCondition === cur.condition
     || [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial || r.backup || r.unresolvedHigh || r.shippingReview));
-  const review = !!cur.compUsage?.deferred || !!b.ebayReview || !!state?.serviceError || multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
+  const review = !!cur.saleBook?.failed || checkedSales.some(s=>s.savedConflict) || !!cur.compUsage?.deferred || !!b.ebayReview || !!state?.serviceError || multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
   const gapSupport = !checking && floorPriceGapSupport(cur, b, ownRows, standardRows);
   if (gapSupport) {
     b.checks = [...b.checks, gapSupport.note];
@@ -8661,7 +8849,7 @@ function floorHighCandidate(cur) {
       if (high.pcMultiUnits && high.verification.state === 'multi-sold') break;
       const peers = floorHighPeers(target, rows, high, cutoff, today, true);
       if (peers.length < 2 || !peers.includes(high)) continue;
-      const sale = peers.find(s => !holder.ebayChecks?.results?.[floorSaleKey(s)]);
+      const sale = peers.find(s => !s.savedProof && !holder.ebayChecks?.results?.[floorSaleKey(s)]);
       if (sale) return {target, holder, key:floorSaleKey(sale), sale:{...sale, checkHighPair:true}};
     }
   }
@@ -8730,6 +8918,7 @@ function floorEbayCandidates(cur, limit, early = false) {
 }
 async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => false,
   helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null) {
+  if (saleBookFor(cur)?.loading || cur.standardGame?.saleBook?.loading) return;
   if (cur.directEbay?.compHistory && cur.directEbay.loading) return;
   if (cur.marketWindow?.expired || floorQuickPricing(cur) || floorSwitchGsBasis(cur)) return;
   if (cur.targetedEbay?.running || cur.ebayChecks?.loading || cancelled() || cur.typed != null) return;
@@ -8875,6 +9064,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
           if (!stopped() && !superseded()) {
             floorRememberOriginal(sale, result);
             floorStageComparisonOriginal(cur, holder, sale, result, value);
+            recordSaleEvidence(target,sale,result,value);
           }
           if (!stopped() && value.state === 'unknown' && superseded()) { delete holder.ebayChecks.results[key]; return; }
           if (floorUnreadableOriginal(result))
@@ -8971,12 +9161,12 @@ function floorSales(cur = floorCur, previewMatches = false) {
   const cap = rhythmDiscSaleCap(cur);
   const pool = floorToyFamily(cur.product) ? Object.entries(cur.sales || {}).flatMap(([condition, rows]) =>
     rows.filter((s) => floorFigureSaleCondition(s, condition) === cur.condition)) : floorCatalogConditionRows(cur.sales, cur.condition, cur.product);
-  const unique = floorMergedSales(cur, floorToyFamily(cur.product) ? [...new Map(pool.map((s) => [floorSaleKey(s), s])).values()] : pool);
+  const unique = saleBookMerge(cur, floorMergedSales(cur, floorToyFamily(cur.product) ? [...new Map(pool.map((s) => [floorSaleKey(s), s])).values()] : pool));
   const photoLimit = floorPhotoBudgetHit(cur);
   const { today, cutoff, oldest } = floorSaleAgeWindow();
   const sales = unique.map((s, i) => {
     const titleIssue = floorSaleListingMismatch(s, cur.product);
-    const proof = cur.ebayChecks?.results?.[floorSaleKey(s)];
+    const proof = cur.ebayChecks?.results?.[floorSaleKey(s)] || s.savedProof;
     const looseIssue = floorLooseConditionMismatch(s.title, cur.condition, cur.product);
     const loosePhoto = looseIssue === 'Loose condition unconfirmed — review' && proof?.looseCartridge
       && proof.photoMatched && proof.state === 'sold' && proof.saleCard?.direct && s.directEbay
@@ -8998,7 +9188,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
       mismatch = 'Condition conflict — listed as used but advertised as new';
     const invalid = !!mismatch || odd || s.price > cap
       || (!floorConsoleProduct(cur.product) && HOME_CONSOLE_RE.test(s.title));
-    let checked = cur.ebayChecks?.results[floorSaleKey(s)];
+    let checked = cur.ebayChecks?.results[floorSaleKey(s)] || s.savedProof;
     // Research must not revive the same ended or hidden-price transaction
     // after an unavailable reread. A quick check never confirms a full sale.
     const terminal = cur.condition === 'loose' && cur.quickLooseEvidence?.get(floorQuickLooseKey(s))?.terminal;
@@ -14232,7 +14422,7 @@ function floorSaleTable(rows, b, selectable = true) {
   return `<table class="floor-sales"><tbody>${rows.map(s => `<tr${selectable ? ` data-sale="${s.i}"` : ''} class="${['sale', 'pcsale'].includes(b.from) && b.sale?.i === s.i ? 'picked' : ''}${s.odd || s.outlier ? ' odd' : ''}">
     <td class="num">${s.verification?.state === 'offer' ? `<s>${money(s.price)}</s><br><small>Paid price hidden</small>` : money(s.price)}${floorHighLimitNote(s,b)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay</span><br><small>${esc(floorHighSupportLabel(s))}</small>` : ''}${s.repeatedHigh ? '<br><small>Repeated listing details · counts once</small>' : ''}</td>
     <td>${s.url ? `<a href="${esc(floorOriginalSaleUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.titlePhoto ? ' <span class="badge info" title="' + esc(s.titlePhoto.detail || '') + '">' + esc(s.titlePhoto.label) + '</span>' : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
-    <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>${s.compRanked ? 'CompSniper ranked' : s.compHistory ? 'CompSniper Sold History' : 'Direct eBay'} · ${esc(s.verification?.confirmedGrade || s.conditionText)}${s.verification?.compDetail ? ' (CompSniper original)' : ''}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included${s.shippingRecovered ? ' · matched listing' : s.shippingConflict ? ' · conflicting shipping, check total' : ''}` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
+    <td class="muted">${saleLink(s)}${floorSaleDateHtml(s)}${s.directEbay ? `<br>${s.compRanked ? 'CompSniper ranked' : s.compHistory ? 'CompSniper Sold History' : 'Direct eBay'} · ${esc(s.verification?.confirmedGrade || s.conditionText)}${s.verification?.compDetail ? ' (CompSniper original)' : ''}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included${s.shippingRecovered ? ' · matched listing' : s.shippingConflict ? ' · conflicting shipping, check total' : ''}` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
 function floorSalesHtml(cur, sales, b) {
   const { eligible, groups } = floorSalesSections(sales, b);
@@ -14734,7 +14924,16 @@ function renderFloorPricer() {
     const check = checkFloorQuickLoose(cur, () => floorCur === cur && cur.condition === 'loose', api, globalThis.window?.P2WEbayHelper);
     if (check) void check.then(() => { if (floorCur === cur) renderFloorPricer(); });
   }
-  if (!quick) floorMarketWindow(cur);
+  if (!quick) {
+    floorMarketWindow(cur);
+    const redraw=()=>{if (floorCur===cur && cur.condition===condition) queueFloorPricerRender(cur,condition);};
+    loadSaleBook(cur,redraw);
+    if (cur.standardGame) {
+      const base={...cur.standardGame,condition};
+      loadSaleBook(base,redraw);
+      cur.standardGame.saleBook=base.saleBook;
+    }
+  }
   if (quick || !cur.marketWindow.expired) runFloorTitleChecks(cur);
   if (quick && !cur.quickSales) startFloorResearch(); // Stock checks may return a loose Switch game to quick mode.
   if (!quick && floorLooseSwitch(cur) && cur.gamestopStock?.state === 'in'
@@ -14753,6 +14952,7 @@ function renderFloorPricer() {
     Object.assign(cib, comparison);
     const stopped = () => floorCur !== cur || cur.condition !== 'new' || cur.typed != null || cur.cibComparison !== cib;
     const progress = () => { if (!stopped()) queueFloorPricerRender(cur, 'new'); };
+    loadSaleBook(cib,progress);
     void runFloorEbaySearch(cib, progress, stopped);
     void runFloorTargetedEbay(cib, progress, stopped);
   }
@@ -14882,6 +15082,7 @@ function renderFloorPricer() {
         <p class="muted small-print">${b.quickFallback ? 'PriceCharting average fallback. ' : b.sale ? `Highest matching PriceCharting sale: ${money(b.sale.price)}. ` : ''}${cur.condition === 'loose' ? 'Loose condition requires explicit listing evidence. Sale prices come from PriceCharting.' : cur.aiReviews?.[floorAiScope(cur, true)]?.photos ? 'Title photo check shown below. Prices from PriceCharting.' : 'Local checks only · sales not verified.'} Use <strong>Research this item</strong> for full checks.</p>
         ${floorQuickSalesHtml(cur, b)}` : `
         <div class="eyebrow">Recent ${esc(GAME_CONDITIONS[cur.condition])} eBay sales · PriceCharting + direct search</div>
+        ${saleLibraryBar(cur)}
         ${floorDirectSearchHtml(cur)}
           <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.serviceError ? (cur.targetedEbay.paused ? 'Sale checks paused after earlier eBay errors.' : 'eBay returned an error page.') + ' <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button>' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Automatic checks skip lower sales that cannot affect pricing. Select a sale for a manual check.`}${floorManualCheckNote(cur.ebayChecks)}</p>
         ${salesHtml}
@@ -15078,6 +15279,11 @@ function addFloorItem() {
 
 function onFloorPricerClick(e) {
   if (!floorCur || e.target.isConnected === false) return;
+  const open=e.target.closest('[data-evidence],[data-library]');
+  if (open) {
+    openSaleLibrary(floorCur,open.dataset.evidence ? JSON.parse(open.dataset.evidence) : null);
+    return;
+  }
   const cond = e.target.closest('[data-floor-cond]')?.dataset.floorCond;
   if (cond) {
     const amazonChanged = cond !== floorCur.condition;
@@ -15498,6 +15704,13 @@ function wireFloor() {
     event.preventDefault();
     const rows = floorResearchPaste(event.clipboardData?.getData('text/html'));
     $('#floorResearchResults').innerHTML = floorResearchResults(rows);
+  });
+  $('#saleArchive')?.addEventListener('toggle',()=>{
+    if ($('#saleArchive').open) void findSavedListings();
+  });
+  $('#saleArchiveSearch')?.addEventListener('submit',event=>{
+    event.preventDefault();
+    void findSavedListings();
   });
   $('#floorHistory')?.addEventListener('toggle', () => {
     if ($('#floorHistory').open) void loadFloorHistory();
@@ -16008,6 +16221,14 @@ function wireDeadGames() {
 /* ================================================================== login (website only) */
 
 function showAuth(mode) {
+  $('#saleViewer')?.close?.();
+  archiveRequest++;
+  if ($('#saleArchive')) {
+    $('#saleArchive').open=false;
+    $('#saleArchiveResults').textContent='';
+    $('#saleArchiveResults').onclick=null;
+    $('#saleArchiveQuery').value='';
+  }
   floorHistoryRequest++;
   if ($('#floorHistory')) {
     $('#floorHistory').open = false;
@@ -16091,6 +16312,7 @@ function applyRole() {
 async function startApp(status) {
   auth.role = status.role;
   tokenSet = !!status.tokenSet;
+  if ($('#saleArchive')) $('#saleArchive').hidden=!(status.auth && status.role && status.saleLibrary);
   $('#compSettings').hidden = !(status.auth && status.role === 'manager' && 'compSniperSet' in status);
   compSettings(!!status.compSniperSet);
   floorAiSet = !!status.floorAiSet;

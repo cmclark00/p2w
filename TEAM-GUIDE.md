@@ -890,6 +890,20 @@ When the yellow **Stash separately for Mark** banner appears, set the item
 aside for Mark to check. It appears when the selected condition's PriceCharting
 market value is over $100, even if the shelf price is lower.
 
+**Saved listings · All registers** in Floor Pricing searches prior listing
+checks by game, platform or condition without starting market research.
+Open a game and select a listing, or choose **View listing** on a sale
+during research. Review item price, shipping, photos, seller text and any
+exclusion notes. Opening the viewer costs no CompSniper credits. Photos
+use saved links and can expire. Missing evidence stays marked unavailable.
+
+Full game research saves up to 120 recent checks per catalog game and
+condition across registers. A matching verified single sale can be reused
+for 90 days from the sale date. The current pricing rules still apply.
+A changed price, shipping conflict or hidden offer requires review.
+Grouped listings and older records are for reference. A new search or
+manual check can still use credits.
+
 **CompSniper** supplies eBay sales first for full game research when a manager
 connects a live key in **Settings → CompSniper**. The calculator checks saved
 originals before opening eBay and checks one price candidate at a time.

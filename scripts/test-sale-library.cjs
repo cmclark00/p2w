@@ -1,0 +1,90 @@
+'use strict';
+// Two registers with an offline API. Optional recorded data via stdin.
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const {execFileSync}=require('node:child_process');
+const today=new Date().toISOString().slice(0,10);
+const title='Tekken 4 PS2 Black Label Complete CIB';
+const original={itemId:'128058739352',title,status:'sold',soldDate:today,condition:'Like New',price:'54.99',
+  seller:'abc',quantitySold:1,currency:'USD',description:'Original <script>bad()</script> case',images:['https://i.ebayimg.com/images/g/abc~a/s-l1600.jpg']};
+const fixture={d:original,item:{itemId:original.itemId,title,soldPrice:'54.99',shippingType:'free',shippingPrice:'0',endedAt:today,
+  condition:'New (Other)',sellerUsername:'abc',itemLocation:'United States'},price:5499,date:today};
+const data=process.argv.includes('--recorded')?JSON.parse(fs.readFileSync(0,'utf8')):[fixture];
+const save=[];
+const code=fs.readFileSync('trade-in/app.js','utf8').replace(/\binit\(\);\s*$/,'');
+const register=()=>{
+  const ctx=vm.createContext({console,Date,URL,URLSearchParams,setTimeout,clearTimeout,AbortController,AbortSignal,
+    document:{querySelector:()=>null,addEventListener(){}},localStorage:{getItem:()=>null}});
+  const run=s=>vm.runInContext(s,ctx);
+  run(code);
+  ctx.cur={product:{id:'5878','product-name':'Tekken 4','console-name':'Playstation 2','cib-price':3000},
+    condition:'cib',sales:{cib:[]},amazon:{found:false},quickPricingEnabled:true};
+  run("auth.enabled=true; auth.role='staff'; compEnabled=true");
+  return {ctx,run};
+};
+(async()=>{
+  const a=register(),b=register();
+  const routes=[];
+  a.ctx.stub=async(path,{body})=>{routes.push(path);if(body)save.push(body);return {rows:[]}};
+  a.run("api=stub");
+  await new Promise(done=>{a.ctx.done=done;a.run("loadSaleBook(cur,done)")});
+  for (const {item,d,price,date} of data) {
+    Object.assign(a.ctx,{item,d,price,date});
+    a.run("var card=compSearchCard({id:item.itemId,title:item.title,isoDate:date,price},item,'cib'); var sale={...card,directEbay:true,itemPrice:price,price:price+(card.shipping||0),searchVerification:{state:'search'}}");
+    const match=a.run("compDetailProof(sale,d)");
+    if (!match) {assert.notEqual(d.status,'sold');continue;}
+    a.ctx.match=match;
+    a.run("recordSaleEvidence(cur,sale,match,floorEbayResult(sale,cur.product,match,'cib'))");
+  }
+  assert.ok(save.length);
+  const stored=JSON.parse(execFileSync('php',['scripts/test-sale-library.php','--replay'],{input:JSON.stringify(save),encoding:'utf8'}));
+  assert.ok(stored[0].verified);
+  b.ctx.stub=async path=>{routes.push(path);return {rows:stored}};
+  b.run('api=stub');
+  await new Promise(done=>{b.ctx.done=done;b.run('loadSaleBook(cur,done)')});
+  // With AI checks enabled, price-only evidence cannot bypass photo review.
+  b.run('floorAiSet=true');
+  assert.equal(b.run('floorSales(cur).length'),0);
+  b.run('cur.saleBook.rows[0].photoMatched=true');
+  const rows=b.run('floorSales(cur)');
+  assert.equal(rows.length,1);
+  assert.equal(rows[0].verification.state,'sold');
+  assert.ok(rows[0].verification.savedAt);
+  assert.equal(rows[0].price,5499);
+  assert.equal(b.run('floorBasis(cur).sale?.price'),5499);
+  assert.equal(b.run('floorEbayCandidates(cur,1).length'),0);
+  b.ctx.s=rows[0];
+  const html=b.run('saleViewerHtml(cur.saleBook.rows[0])');
+  assert.match(html,/54\.99/);
+  assert.match(html,/i\.ebayimg\.com/);
+  assert.doesNotMatch(html,/<script>/);
+  assert.match(b.run('saleLink(s)'),/Saved verification/);
+  const modal={showModal(){this.open=true}}, body={innerHTML:'',insertAdjacentHTML(_,val){this.innerHTML=val+this.innerHTML}};
+  b.ctx.document.querySelector=q=>q==='#saleViewer'?modal:q==='#saleViewerBody'?body:null;
+  b.run('openSaleLibrary(cur)');
+  assert.ok(modal.open);
+  assert.match(body.innerHTML,/data-entry="0"/);
+  body.onclick({target:{closest:()=>({dataset:{entry:'0'},hasAttribute:()=>false})}});
+  assert.match(body.innerHTML,/54\.99/);
+  assert.match(body.innerHTML,/Seller description/);
+  modal.onclose();
+  assert.equal(body.innerHTML,'');
+  b.run("openSaleLibrary(cur,{id:s.id,title:s.title,date:s.date,price:s.itemPrice,state:'sold'})");
+  assert.match(body.innerHTML,/Listing photo/);
+  modal.onclose();
+  assert.doesNotMatch(b.run("saleViewerHtml({state:'offer',photos:['javascript:evil'],description:'<b>Reader</b>'})"),/<b>|javascript:evil/);
+  assert.equal(b.run("saleBookMerge({...cur,condition:'loose'},[]).length"),0);
+  assert.equal(b.run("saleBookMerge({...cur,compUsage:{fresh:true}},[]).length"),0);
+  assert.equal(b.run("saleBookMerge({...cur,product:{...cur.product,id:'999'}},[]).length"),0);
+  b.ctx.plainCard={...rows[0],savedProof:null};
+  assert.equal(b.run("floorSaleKey(plainCard)"),stored[0].id);
+  for(const change of ["price:6000,itemPrice:6000","shipping:799","state:'offer'","date:'2023-01-01'","title:'Tekken 5'"]) {
+    const result=b.run("saleBookMerge(cur,[{...plainCard,"+change+"}])");
+    assert.equal(result.length,1);
+    assert.ok(!result[0].savedProof && result[0].savedConflict);
+  }
+  assert.equal(b.run('saleBookMerge(cur,[plainCard]).length'),1);
+  b.run("cur.saleBook.rows[0].date='2020-01-01'");
+  assert.equal(b.run('floorSales(cur).length'),0);
+  assert.ok(routes.every(x=>x==='floor/sale-library'));
+  console.log('PASS two-register replay, price, reuse, condition, conflict, gallery, age, no marketplace calls.',data.length,'records,',stored[0].photos.length,'photos');
+})().catch(e=>{console.error(e);process.exitCode=1});

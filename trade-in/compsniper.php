@@ -45,7 +45,7 @@ function comp_fetch(string $request, string $key): array {
     foreach (array_slice($data['items'], 0, 240) as $item) {
       if (($item['listingType'] ?? '') !== 'sold' || ($item['soldCurrency'] ?? '') !== 'USD') continue;
       $items[] = array_intersect_key($item, array_flip(['itemId','title','endedAt','sellerUsername',
-        'bestOfferAccepted','acceptedOfferPrice','acceptedOfferPriceCurrency','acceptedOfferPriceStatus',
+        'fullResThumbnailUrl','bestOfferAccepted','acceptedOfferPrice','acceptedOfferPriceCurrency','acceptedOfferPriceStatus',
         'soldPrice','condition','itemLocation','shippingType','shippingPrice','shippingCurrency']));
     }
     return ['items'=>$items];

@@ -7,7 +7,7 @@
   <title>Trade-In Calculator · Play2Win</title>
   <!-- ../ paths resolve to the site's /assets online and to /assets on the shop PC's local server -->
   <link rel="icon" href="../favicon-32.png">
-  <link rel="stylesheet" href="styles.css?v=20261216-mark-stash">
+  <link rel="stylesheet" href="styles.css?v=20261228-sale-library">
 </head>
 <body>
   <header class="topbar">
@@ -306,6 +306,16 @@
         </div>
         <div id="floorResults" class="results" hidden></div>
       </div>
+
+      <details id="saleArchive" class="panel" hidden>
+        <summary>Saved listings · All registers</summary>
+        <form id="saleArchiveSearch" class="token-row">
+          <input id="saleArchiveQuery" aria-label="Search saved listings" maxlength="150" placeholder="Game, platform or condition">
+          <button type="submit" class="btn">Search saved listings</button>
+        </form>
+        <p class="muted small-print">Past checks only · No new research or credits. Only eligible sales from the last 90 days can be reused.</p>
+        <div id="saleArchiveResults" aria-live="polite"></div>
+      </details>
 
       <details id="floorResearch" class="panel" hidden>
         <summary>Sold listings · CompSniper and Seller Hub</summary>
@@ -717,6 +727,10 @@
   </footer>
 
   <!-- Complete trade: payout choice, serials, ID check -> saved to the trade log -->
+  <dialog id="saleViewer" aria-labelledby="saleViewerHeading">
+    <form method="dialog"><strong id="saleViewerHeading">Listing evidence</strong><button type="submit" autofocus>Close</button></form>
+    <div id="saleViewerBody"></div>
+  </dialog>
   <dialog id="completeDialog" class="dialog">
     <form id="completeForm" method="dialog" novalidate>
       <h2>Complete trade</h2>
@@ -763,6 +777,6 @@
   <script src="stock-helper-client.js?v=20261214-helper121"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20261228-hybrid"></script>
+  <script src="app.js?v=20261228-sale-library"></script>
 </body>
 </html>

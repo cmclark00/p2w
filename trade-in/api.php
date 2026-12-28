@@ -1113,6 +1113,7 @@ switch ("$method $route") {
       'amazonSet' => $role !== null && amazon_keys() !== null,
       'floorAiSet' => $role !== null && floor_ai_enabled(config()),
       'floorAiKeySaved' => $role === 'manager' && !empty(config()['floorAiKey']),
+      'saleLibrary' => $role !== null,
       'compSniperSet' => $role !== null && !empty(config()['compSniperKey']),
       'amazonSandbox' => $role !== null && !empty(config()['amazon']['sandbox']),
     ]);
@@ -1507,6 +1508,22 @@ switch ("$method $route") {
     }
     save_config($cfg);
     respond(200, ['enabled' => floor_ai_enabled($cfg), 'keySaved' => !empty($cfg['floorAiKey'])]);
+
+  case 'GET floor/sale-library':
+  case 'POST floor/sale-library':
+    require_role('staff');
+    require_once __DIR__ . '/sale-library.php';
+    if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0)>65536) fail(413,'Listing too large.');
+    try {
+      if ($method==='GET' && is_string($_GET['q'] ?? null))
+        respond(200,['games'=>sale_book_catalog(data_dir(),$_GET['q'])]);
+      respond(200,sale_book(data_dir(), $_GET, $method==='POST' ? json_body() : null, time()));
+    } catch (InvalidArgumentException $e) {
+      fail(400,'Invalid sale record.');
+    } catch (Throwable $e) {
+      fail(503,'Saved listings temporarily unavailable.');
+    }
+    break;
 
   case 'GET floor/history':
   case 'POST floor/history':
