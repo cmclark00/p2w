@@ -1470,6 +1470,13 @@ switch ("$method $route") {
     save_config($cfg);
     respond(200, ['compSniperSet' => $key !== '']);
 
+  // A cache probe must never contact the provider, including on a miss.
+  case 'GET floor/compsniper-original':
+    require_role('staff');
+    require_once __DIR__ . '/compsniper.php';
+    $lookup = comp_request(['itemId'=>$_GET['itemId'] ?? '']);
+    respond(200, ['data'=>comp_cached($lookup)]);
+
   case 'POST floor/compsniper':
     require_role('staff');
     require_once __DIR__ . '/compsniper.php';

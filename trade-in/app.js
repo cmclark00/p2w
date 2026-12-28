@@ -6910,6 +6910,17 @@ async function floorReadOriginal(cur, helper, url, retry, fresh, sale) {
       if (floorOriginalMatches(cached?.item, params, cached?.now)) return {...cached.item, sharedOriginal:true};
     } catch (_) { /* An unavailable cache cannot establish a sale. */ }
   }
+  if (automatic && compEnabled && sale?.compHistory && auth.enabled && auth.role && !signal?.aborted) {
+    try {
+      const cached = await api('floor/compsniper-original', {params:{itemId:sale.id},signal:AbortSignal.timeout(FLOOR_CACHE_READ_MS)});
+      if (signal?.aborted || floorSearchOnHold) return {state:'unknown',reason:'cancelled'};
+      const proof = compDetailProof(sale,cached?.data);
+      if (proof && (floorAllowsOverseasSellers(cur.product) || floorSaleLocation(sale)==='north-america')) {
+        compMeter(cur).cached++;
+        return {...proof,sharedOriginal:true};
+      }
+    } catch (_) { /* A miss cannot establish the outcome. */ }
+  }
   if (automatic && !signal?.aborted) {
     const key = floorUnreadableKey(sale);
     if (key && floorUnreadableItems.has(key)) {
@@ -6919,6 +6930,8 @@ async function floorReadOriginal(cur, helper, url, retry, fresh, sale) {
       floorUnreadableItems.delete(key);
     }
   }
+  if (compEnabled && cur.directEbay?.compHistory && (!helper?.checkTargeted || cur.compUsage?.offline))
+    return {state:'unknown',reason:'original-unavailable'};
   return floorPacedEbayRead(helper, signal, () => helper.checkTargeted(url, signal, fresh));
 }
 // Original checks can complete before the second search returns. Defer
@@ -6971,7 +6984,7 @@ function floorSaveOriginal(sale, result, verdict) {
     .catch(() => { /* A competing register may already have saved this listing. */ });
 }
 function floorComparisonItem(cur, helper, url, retry, fresh = false, sale = null) {
-  if (!helper?.checkTargeted) return Promise.resolve(null);
+  if (!helper?.checkTargeted && !(compEnabled && cur.directEbay?.compHistory)) return Promise.resolve(null);
   return floorComparisonRead(cur, floorComparisonItems, [url, retry, fresh, sale?.date, sale?.itemPrice ?? sale?.price],
     () => floorReadOriginal(cur, helper, url, retry, fresh, sale),
     value => value?.reason === 'ebay-service-error' || !!value?.id);
@@ -6990,6 +7003,8 @@ function compCreditLabel(m) {
     + (m.used ? ' ('+(m.used-m.details)+' search, '+m.details+' listing)' : '')
     + (m.cached ? ' · '+m.cached+' cached' : '')
     + (m.fresh ? ' (uncached)' : '')
+    + (m.offline ? ' · Chrome checks paused for this game' : '')
+    + (m.deferred ? ' · Further listings need manual review' : '')
     + (m.pending ? ' · checking…' : '')
     + (m.unknown ? ' · '+m.unknown+' unconfirmed' : '');
 }
@@ -7066,7 +7081,30 @@ function compDetailProof(sale, detail) {
   return {id,source:'compsniper',state:'sold',price,title:detail.title,conditionText:detail.condition,
     checkedAt:Math.floor(Date.now()/1000),photos};
 }
-async function compAfterHelper(cur, target, sale, result, stopped, signal) {
+// The meter follows the selected game through condition/standard comparisons.
+// Reserve before awaiting the provider so concurrent checks cannot overspend.
+async function compOriginalRequest(cur, itemId, signal, automatic) {
+  const get = () => compMeteredRequest(cur,api,'floor/compsniper',{method:'POST',body:{itemId},signal});
+  if (!automatic) return get();
+  const meter = compMeter(cur);
+  const requests = meter.originals ||= new Map();
+  if (requests.has(itemId)) return requests.get(itemId);
+  if (requests.size >= 2 || meter.providerLimited) {
+    meter.deferred = true;
+    return null;
+  }
+  const pending = get();
+  requests.set(itemId,pending);
+  try {
+    const reply = await pending;
+    if (reply.cached) requests.delete(itemId);
+    return reply;
+  } catch (err) {
+    if (err?.status === 429) meter.providerLimited = true;
+    throw err;
+  }
+}
+async function compAfterHelper(cur, target, sale, result, stopped, signal, automatic = false) {
   if (!compEnabled || !sale.compHistory || !compReadFailed(result) || stopped() || signal?.aborted
       || floorSearchOnHold || floorNewOfferEvidence(cur,sale)
       || result?.id && result.id !== sale.id
@@ -7076,9 +7114,9 @@ async function compAfterHelper(cur, target, sale, result, stopped, signal) {
       || !floorAllowsOverseasSellers(target.product) && floorSaleLocation(sale) !== 'north-america'
         && floorSaleLocation(result || {}) !== 'north-america') return result;
   try {
-    const reply = await compMeteredRequest(cur,api,'floor/compsniper',{method:'POST',body:{itemId:sale.id},signal});
+    const reply = await compOriginalRequest(cur,sale.id,signal,automatic);
     if (stopped() || signal?.aborted) return result;
-    const proof = compDetailProof(sale,reply.data);
+    const proof = compDetailProof(sale,reply?.data);
     if (!proof) return {source:'compsniper',id:sale.id,state:'unknown',reason:'detail-unconfirmed'};
     if (result?.sellerCountry) Object.assign(proof,{sellerCountry:result.sellerCountry,locationSource:result.locationSource});
     return proof;
@@ -8045,9 +8083,16 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
   if (!previous) checks.results[key] = { state: 'pending' };
   cur.ebayChecks = checks; progress();
   try {
-    if (!helper || !await helper.available()) { checks.unavailable = true; return checks; }
+    const comp = compEnabled && sale.compHistory;
+    let connected = false;
+    try { connected = !(comp && cur.compUsage?.offline) && helper && await helper.available(); } catch (_) {}
+    if (!connected && !comp) { checks.unavailable = true; return checks; }
     if (cancelled()) return checks;
-    const read = await floorPacedEbayRead(helper, null, () => cancelled() ? null : helper.check(sale.url)).catch(()=>null);
+    let read = connected ? await floorPacedEbayRead(helper, null, () => cancelled() ? null : helper.check(sale.url)).catch(()=>null) : null;
+    if (comp && (read?.paused || read?.reason === 'ebay-service-error')) {
+      compMeter(cur).offline = true;
+      read = {...read,state:'unknown',paused:false};
+    }
     const result = await compAfterHelper(cur,cur,sale,read,cancelled);
     if (!cancelled()) {
       if (result?.reason === 'ebay-service-error') {
@@ -8474,7 +8519,7 @@ function floorBasis(cur = floorCur, display = null) {
   const searchReview = cur.directEbay && !cur.directEbay.loading && (!!floorShortSearchIssues(cur.directEbay.shortSearch)
     || !!cur.compBackupCondition && cur.compBackupCondition === cur.condition
     || [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial || r.backup || r.unresolvedHigh || r.shippingReview));
-  const review = !!b.ebayReview || !!state?.serviceError || multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
+  const review = !!cur.compUsage?.deferred || !!b.ebayReview || !!state?.serviceError || multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
   const gapSupport = !checking && floorPriceGapSupport(cur, b, ownRows, standardRows);
   if (gapSupport) {
     b.checks = [...b.checks, gapSupport.note];
@@ -8689,6 +8734,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
   if (cur.marketWindow?.expired || floorQuickPricing(cur) || floorSwitchGsBasis(cur)) return;
   if (cur.targetedEbay?.running || cur.ebayChecks?.loading || cancelled() || cur.typed != null) return;
   const previous = cur.targetedEbay;
+  const hybrid = compEnabled && cur.directEbay?.compHistory && cur.directEbay.result?.state === 'ready';
   // A search that returned actual rows proves the bridge can respond. Recover
   // once from a missed initial capability ping instead of latching off forever.
   // A partial/failed later page must not block checking rows already received.
@@ -8701,7 +8747,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
   const ready = () => cur.gamestopStock?.state !== 'loading';
   const next = () => {
     if (cur.targetedEbay?.attempts && !ready()) return [];
-    return floorEbayCandidates(cur, cur.targetedEbay?.attempts ? 2 : 1, true);
+    return floorEbayCandidates(cur, !hybrid && cur.targetedEbay?.attempts ? 2 : 1, true);
   };
   if (!recover && !next().length) return;
   const state = cur.targetedEbay = previous || { attempts: 0, checked: new Map() };
@@ -8712,7 +8758,14 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
   progress();
   try {
     if (recover) { await delay(250); if (stopped()) return; }
-    if (!helper?.targetedAvailable || !await helper.targetedAvailable()) { state.unavailable = true; return; }
+    let connected = false;
+    try { connected = !!helper?.targetedAvailable && await helper.targetedAvailable(); } catch (_) {}
+    if (!connected) {
+      const usable = hybrid && (auth.enabled && auth.role || floorAllowsOverseasSellers(cur.product)
+        || [cur.directEbay.result,cur.directEbay.standard?.result].some(r=>r?.sales?.some(s=>floorSaleLocation(s)==='north-america')));
+      if (!usable) { state.unavailable = true; return; }
+      compMeter(cur).offline = true;
+    }
     while (!stopped()) {
       if (state.attempts && !ready()) break; // A later source-completion render resumes this run.
       const candidates = next();
@@ -8761,6 +8814,13 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
           if (superseded()) { delete holder.ebayChecks.results[key]; return; }
           // One delayed retry per lookup, shared across sale pairs. A repeated
           // service failure is a source outage, not evidence against the game.
+          // During an outage, don't spend the rest of the scan retrying Chrome.
+          // A non-CompSniper row can use cached evidence but never a paid lookup.
+          if (hybrid && (!result || result.reason === 'ebay-service-error' || result.serviceError
+              || result?.reason === 'helper-disconnected' || result?.reason === 'helper-update-required')) {
+            compMeter(cur).offline = true;
+            result = {...result,state:'unknown',reason:'original-unavailable',paused:false};
+          }
           if (result?.reason === 'ebay-service-error' && !result.paused && !state.serviceRetried) {
             state.serviceRetried = true;
             state.recoveringServiceError = true;
@@ -8782,7 +8842,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
               result = { state:'unknown', reason:'ebay-service-error' };
           }
           if (stopped() || superseded()) { delete holder.ebayChecks.results[key]; return; }
-          result = await compAfterHelper(cur,target,sale,result,stopped,cur.marketWindow?.ebayController?.signal);
+          result = await compAfterHelper(cur,target,sale,result,()=>stopped() || superseded(),cur.marketWindow?.ebayController?.signal,true);
           if (stopped()) return;
           if (result?.reason === 'ebay-service-error') {
             state.checked.delete(key);

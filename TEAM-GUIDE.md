@@ -891,12 +891,15 @@ aside for Mark to check. It appears when the selected condition's PriceCharting
 market value is over $100, even if the shelf price is lower.
 
 **CompSniper** supplies eBay sales first for full game research when a manager
-connects a live key in **Settings → CompSniper**. The browser helper checks
-original eBay listings for sales that can affect pricing. A matching cached
-original can satisfy that check. Sold History alone cannot verify a price.
-Searches no longer buy individual listing details in advance. When Chrome
-cannot read an original, the calculator can request CompSniper details for a
-matching sale with location evidence. The detail must independently confirm
+connects a live key in **Settings → CompSniper**. The calculator checks saved
+originals before opening eBay and checks one price candidate at a time.
+If the helper is disconnected or eBay returns an error page, the calculator
+skips further automatic Chrome item checks for this game. Eligible listings
+with known seller location can use CompSniper details instead. Automatic
+checks can request up to two uncached originals per game, shared across
+condition and edition comparisons. Search pages count separately.
+Review unresolved prices before labeling. Manual listing checks can use
+additional credits. The detail must independently confirm
 sold status, amount, date and identity. Explicit rejections stand.
 For domestic games the original or matched sold listing must establish a
 North American location. Use **Search with browser helper**
