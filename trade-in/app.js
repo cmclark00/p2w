@@ -9898,6 +9898,9 @@ function floorPackageOrSaveIssue(raw, product, description = false) {
     || /\b(?:mail in|send (?:us )?your (?:cart|cartridge|game))\b/.test(t) && /\bbatter(?:y|ies)\b/.test(t))
     return 'Battery parts or mail-in work — game not confirmed';
   const note = t.replace(/\b(?:not (?:a )?battery replacement service|no need for battery replacement|(?:saves fine )?after battery replacement|new battery for (?:the )?clock)\b/g,' ')
+    // "Cart only with replacement battery" describes an included part.
+    // Keep standalone batteries, service listings and unresolved faults out.
+    .replace(/\b((?:cart(?:ridge)?|game) only) (?:with|w) (?:a )?replacement battery$/, '$1')
     .replace(/\bno saves (?:lost|(?:on file )?(?:game saves (?:fine|well)|saves tested))\b(?! (?:but|except|however|yet))/g,' ')
     .replace(/\bnot missing (?:the )?(?:save )?battery\b/g,' ');
   if (/\b(?:(?:save )?battery (?:replacement|repair|installation|swap) service|replace (?:the )?(?:save )?battery service)\b(?! (?:completed|done|performed))/.test(note)
@@ -9926,6 +9929,7 @@ function floorGameInventoryTitle(raw, product) {
   }
   if (!raw || !/\b(?:battery|save[sd]?)\b/i.test(raw) || !floorCartridgeGame(product) ||
     floorIsHardware(product) || floorToyFamily(product) || floorGamePair(product)) return raw;
+  raw = raw.replace(/\b((?:cart(?:ridge)?|game) only)\s+w\s*\/\s*((?:a )?replacement battery[.!]*)$/i,'$1 with $2');
   const match = /(?:[|/]\s*|\s)(?:fresh (?:save )?battery installed|(?:save )?battery (?:replaced|changed)|dead battery replaced,? saves|save (?:files?|data) (?:cleared|erased|deleted)|no saves (?:lost|(?:on file,? )?(?:game saves (?:fine|well)|saves tested))|saves tested and working|does not need (?:a )?new battery)[.!]*$/i.exec(raw);
   if (!match) return raw;
   const left = raw.slice(0,match.index).trim(), name = norm(floorVariantName(product));
@@ -10046,17 +10050,21 @@ function floorOnlyPackaging(title,product){
 
 // Do not treat a seller's authenticity claim as positive proof of identity.
 function floorCopyConcern(title,product,detail=false){
- if(!title||!product||!/(?:repl[ií]ca|boot[\s-]*leg|counterfeit|fakes?|authentic|genuine|original|oem|official|authorized|re[\s-]*pro)/i.test(title))return null;
+ if(!title||!product||!/(?:repl[ií]ca|boot[\s-]*leg|counterfeit|fakes?|authentic|genuine|original|oem|official|authorized|re[\s-]*pro|after[\s-]*market)/i.test(title))return null;
  if(floorIsHardware(product)||floorToyFamily(product))return null;
  let line=' '+norm(title)+' ';
  const stem=norm(floorVariantName(product));
  if(stem)line=line.replace(' '+stem+' ',' ');
+ // A replacement battery, label or shell alone does not identify a copy.
+ const hold='Game authenticity unconfirmed — check original copy';
+ const copy = /\b(?:after ?market|non ?oem) (?:game card|game cart(?:ridge)?|cart(?:ridge)?|copy|game|dis[ck])\b(?=\s*(?:$|(?:only|tested|working|with|and|version|included|loose|cib)\b))/;
+ const claim = line.replace(/\b(?:not|isn t|isnt|no|never|without) (?:an? )?(?:after ?market|non ?oem)\b/g,' ');
+ if (copy.test(claim) && (!detail || /^(?:(?:this|the) )?(?:(?:it|copy|item|game|cart(?:ridge)?) )?(?:is |was )?(?:an? )?(?:after ?market|non ?oem)\b/.test(line.trim())))return hold;
  if(detail){
   // Keep plot summaries, return policies and hypotheticals out of this gate.
   if(/\b(?:if|unless|may|might|sometimes|depending|warranty|returns? policy)\b/.test(line))return null;
   if(!/^(?:(?:(?:this|the|our) )?(?:it|copy|item|game|product|listing|game card|cart(?:ridge)?|dis[ck]|umd) (?:is |was |is a |is an |is for |is for a )?|this is |you (?:will )?receive |includes? )?(?:an? )?(?:re ?pro(?:duction)?s?|counterfeit|boot ?leg|fake|replica|not (?:an? )?(?:authentic|genuine)|non authentic|unauthorized|unofficial)\b(?=\s*(?:$|(?:game|copy|version|cart(?:ridge)?|dis[ck]|umd|release|item|product|manual|box|label|case|tested|working|and|with)\b))/.test(line.trim()))return null;
  }
- const hold='Game authenticity unconfirmed — check original copy';
  // Preserve the existing repro exclusion. Never remove a second contradictory label.
  if(/\b(?:repro|reproduction)\b/.test(line))return hold;
  line=line.replace(/\b(?:not|isn t|isnt|no|never|without) (?:an? )?(?:boot ?legs?|counterfeits?|fakes?|replicas?|re ?productions?)\b/g,' ');

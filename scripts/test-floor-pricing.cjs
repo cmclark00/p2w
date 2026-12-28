@@ -1304,6 +1304,31 @@ test('Foil packaging stays separate in either direction, even after a positive t
     }
   }
 });
+test('Replacement batteries stay distinct from service listings and aftermarket games', () => {
+  for (const [name,platform,tag] of [
+    ['Shining Force','Sega Genesis','Sega Genesis'],['Sonic Chaos','Sega Game Gear','Game Gear'],
+    ['Pokemon Crystal','Gameboy Color','GBC'],['Metroid Fusion','Gameboy Advance','GBA']
+  ]) {
+    const product={'product-name':name,'console-name':platform};
+    const allowed=['Authentic Cart Only With Replacement Battery','Cartridge Only w/ Replacement Battery',
+      'Cart Only Non OEM Battery','Cart Only Not an Aftermarket Copy','Cart Only Aftermarket Cartridge Shell'];
+    const excluded=['Replacement Battery','Battery Replacement Service','Cart Only Needs Replacement Battery',
+      'Does Not Save Cart Only With Replacement Battery','Cart Only Aftermarket Copy',
+      'Cart Only Non-OEM Game','Cart Only Aftermarket Cartridge'];
+    for (const suffix of [...allowed,...excluded]) {
+      const title=name+' '+tag+' '+suffix, sale={title,price:3500};
+      const cur={product,condition:'loose',sales:{loose:[sale]}};
+      const reject=excluded.includes(suffix);
+      assert.equal(!!invoke('floorQuickSales',{...cur,quickSales:cur})[0].odd,reject,title);
+      for (const reviewed of [false,true])
+        assert.equal(!!invoke('floorSaleListingMismatch',sale,product,title,reviewed),reject,title);
+    }
+    assert.ok(invoke('floorCopyConcern','This is an aftermarket cartridge.',product,true));
+    for (const line of ['This is an aftermarket cartridge label.','This is not an aftermarket copy.',
+      'The game has a non-OEM battery.','Return it if it is an aftermarket copy.'])
+      assert.equal(invoke('floorCopyConcern',line,product,true),null,line);
+  }
+});
 test('Save defects are separate from replaced batteries and a new battery is not a sealed game', () => {
   for(const [name,system] of [['Pokemon Crystal','GameBoy Color'],['Super Mario Land 2','GameBoy'],['Metroid Fusion','GameBoy Advance']]){
     const p={'product-name':name,'console-name':system};
