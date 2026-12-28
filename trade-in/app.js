@@ -8878,7 +8878,7 @@ function floorBundleTitle(title, gameContents = false) {
   // In a complete game listing, a trailing "+ Mint Disc" grades the included disc.
   // Leave other separators intact so a second game or bonus disc still counts.
   if (gameContents && /\b(?:cib|complete)\b/i.test(title))
-    title = title.replace(/\+\s*(?=(?:near[ -]+)?(?:mint|pristine|immaculate)\s+dis[ck]s?[!.\s]*$)/i, ' ');
+    title = title.replace(/\+\s*(?=(?:(?:near[ -]+)?(?:mint|pristine|immaculate)|clean|scratch[ -]free)\s+dis[ck]s?[!.\s]*$)/i, ' ');
   const contents = gameContents ? `${FLOOR_PACK_IN}|${FLOOR_GAME_CONTENTS}` : FLOOR_PACK_IN;
   return String(title || '').replace(new RegExp(`(?:\\bwith\\b|\\bw/|\\+|\\bplus\\b|\\binclud(?:es?|ing)\\b|\\band\\b|&)\\s*(?:the\\s+|a\\s+|an\\s+)?(?:${contents})`, 'gi'), ' ');
 }
@@ -10387,6 +10387,12 @@ function floorBarePackaging(title,product) {
 }
 
 function floorGameMediaMismatch(title, product) {
+  // Merchandise can repeat the entire title, console and even the word "game".
+  // A regular folded poster in a complete copy is still a valid pack-in.
+  if (product && !floorIsHardware(product) && !floorToyFamily(product)
+    && /\b(?:art[ -]+print[ -]+posters?|wall[ -]+art[ -]+prints?|(?:game|wall|art)[ -]+posters?\s+[\d.]+\s*["”]?\s*[x×]\s*\d+)/i.test(title)
+    && !/\b(?:art print|wall art|poster)\b/i.test(product['product-name']))
+    return 'Art print or poster — game not confirmed';
  if(product&&!/\b(?:big|long|outer|large)[ -]?box\s+only\b/i.test(title)&&/\b(?:box|manual|case|cover art)\s+only\b/i.test(title)
   && !floorIsHardware(product)&&!floorToyFamily(product)&&!/\b(?:box|manual|case|cover art)\s+only\b/i.test(product['product-name']))
   return 'Package or printed materials only — game not confirmed';

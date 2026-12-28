@@ -5283,6 +5283,25 @@ test('PS1 and PS2 sold titles preserve disc, publisher, genre and print details'
   assert.ok(check('Blood Omen Legacy of Kain [Greatest Hits]','Blood Omen Legacy of Kain PS1 Disc Only BL','Playstation'));
 });
 
+test('Game art prints stay out of pricing while included posters and disc grades remain eligible', () => {
+  for (const [name,system,platform] of [
+    ['Castlevania Symphony of the Night','Playstation','Playstation 1 PS1'],
+    ['Tekken 4','Playstation 2','PS2'],
+    ['Halo 3','Xbox 360','Xbox 360']
+  ]) {
+    const p={...item,'product-name':name,'console-name':system};
+    const check=(suffix,reviewed=false)=>invoke('floorSaleListingMismatch',{directEbay:true},p,name+' '+platform+' '+suffix,reviewed);
+    for (const suffix of ['Game Art Print Poster (B)','Wall Art Print 11x17','Game Poster 12x18']) {
+      assert.match(check(suffix),/poster/i);
+      assert.match(check(suffix,true),/poster/i);
+    }
+    for (const suffix of ['Complete CIB w/ Poster','CIB + Reg Card + Clean Disc','Complete + Scratch-Free Disc'])
+      assert.equal(check(suffix),null,name+' '+suffix);
+    for (const suffix of ['CIB + Bonus Disc','CIB + Clean Disc + Memory Card','CIB + Demo Disc + Clean Disc'])
+      assert.ok(check(suffix),name+' '+suffix);
+  }
+});
+
 test('Blood Omen CIB disc grading keeps shipping and requires original sale checks', () => {
   const p={...item,'product-name':'Blood Omen Legacy of Kain','console-name':'Playstation','cib-price':3000};
   const date=invoke('floorSaleAgeWindow').today;
