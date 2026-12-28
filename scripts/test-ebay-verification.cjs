@@ -1077,7 +1077,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   const direct = cur(product, []);
   direct.directEbay = { result: { state:'ready', sales:[9499,8672,6088,5999].map((price,i)=>({
     ...sale(price,String(137429791286+i)), id:String(137429791286+i), state:'sold', shipping:0,
-    date:'2026-07-15', conditionText:'Pre-Owned', sellerCountry:'United States', locationSource:'ebay-located-in'
+    date:new Date(Date.now()-45*864e5).toISOString().slice(0,10), conditionText:'Pre-Owned', sellerCountry:'United States', locationSource:'ebay-located-in'
   })) } };
   direct.product = { ...product, 'cib-price':5520 };
   const directCalls=[];
@@ -1099,7 +1099,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     targetedAvailable:async()=>true,checkTargeted:async()=>{firstCalls++;return verified('137429791286',9499);}
   });
   assert.equal(firstCalls,1,'Highest confirmed search sale stops immediately');
-  const sellerArchive=cur(product,[{...sale(4000,'137429791286'),date:'2023-07-15'}]);
+  const sellerArchive=cur(product,[{...sale(4000,'137429791286'),date:new Date(Date.now()-365*864e5).toISOString().slice(0,10)}]);
   sellerArchive.ebayChecks={results:{'137429791286':{state:'ended',confirmedUnsold:true}}};
   assert.equal(invoke('floorSales',sellerArchive)[0].odd,true,'Explicit seller-ended PC evidence cannot use slow-seller exception');
   const c = cur(); let requests = [], release;
@@ -1154,7 +1154,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     } };
     return invoke('runFloorTargetedEbay', c, () => {}, cancel, helper).then(() => calls);
   };
-  const archive=cur(product,[{...sale(3000,'111111111111'),date:'2023-05-23'}]);
+  const archive=cur(product,[{...sale(3000,'111111111111'),date:new Date(Date.now()-365*864e5).toISOString().slice(0,10)}]);
   archive.ebayChecks={results:{'111111111111':{state:'unknown',skipped:true}}};
   assert.equal((await targeted(archive,['sold'])).length,0,'Already unreadable historical references do not loop');
   assert.equal(result(archive).b.basis,3000);assert.equal(result(archive).b.ebayReview,true);
@@ -1164,7 +1164,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   assert.equal(result(standardArchive).b.ebayReview,true);
   // Historical candidates get the same original-page checks as recent ones.
   // Ended archives stay excluded and checks advance to the next eligible sale.
-  const historyThenRecent=old([3000,2900,2800,2700,2600]);
+  const historyThenRecent=old([3000,2900,2800,2700]);
   historyThenRecent.sales.cib[0].date=new Date(Date.now()-120*864e5).toISOString().slice(0,10);
   historyThenRecent.sales.cib[1].date=historyThenRecent.sales.cib[0].date;
   const historyCalls=await targeted(historyThenRecent,['ended','sold','sold']);
@@ -1173,7 +1173,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   assert.equal(historyThenRecent.ebayChecks.results['111111111112'].state,'sold');
   assert.equal(invoke('floorSales',historyThenRecent)[0].odd,true,'Ended archive cannot return as historical evidence');
   assert.equal(result(historyThenRecent).b.basis,2900);
-  assert.equal(result(historyThenRecent).b.ebayReview,undefined);
+  assert.equal(result(historyThenRecent).b.ebayReview,true,'A verified older fallback still needs review');
   assert.equal((await targeted(historyThenRecent,['sold'])).length,0,'Renders stop at the verified next eligible sale');
   const historicalOnly=cur(product,[{...sale(3000,'111111111111'),date:new Date(Date.now()-120*864e5).toISOString().slice(0,10)},
     {...sale(2900,'222222222222'),date:new Date(Date.now()-121*864e5).toISOString().slice(0,10)}]);
@@ -1214,7 +1214,7 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
   });
   assert.deepEqual(standardHistoryCalls,[standardHistory.standardGame.sales.cib[0].url]);
   assert.equal(standardHistory.standardGame.ebayChecks.results['111111111111'].state,'sold');
-  assert.equal(result(standardHistory).b.ebayReview,undefined);
+  assert.equal(result(standardHistory).b.ebayReview,true,'Standard-game fallback needs the same age warning');
   const atari=cur({'product-name':'Atari 5200 System','console-name':'Atari 5200',genre:'Systems','loose-price':6896},[]);
   atari.condition='loose';atari.pick=0;
   atari.sales={loose:[{...sale(17000,'111111111111','Atari 5200 4 Port Console'),date:new Date(Date.now()-120*864e5).toISOString().slice(0,10)}]};

@@ -166,7 +166,7 @@ const ctx = vm.createContext({ console, URL, Date, AbortSignal, setTimeout, clea
 vm.runInContext(fs.readFileSync('trade-in/dead-games.js', 'utf8'), ctx);
 vm.runInContext(fs.readFileSync('trade-in/app.js', 'utf8').replace(/\binit\(\);\s*$/, ''), ctx);
 const product = { id: '123', 'product-name': 'The Order: 1886 [Steelbook Edition]', 'console-name': 'Playstation 4', 'cib-price': 2124 };
-const sold = parse(), ready = rows => ({ state: 'ready', sales: rows, checkedAt: 123456, partial: false, page: 1, sorted: true });
+const sold = {...parse(),date:new Date(Date.now()-864e5).toISOString().slice(0,10)}, ready = rows => ({ state: 'ready', sales: rows, checkedAt: 123456, partial: false, page: 1, sorted: true });
 const base = () => ({ product, condition: 'cib', sales: { cib: [{ ...sold, price: 2500, source: undefined, state: undefined }] }, typed: null, pick: null, amazon: { found: false }, directEbay: { result: ready([sold]) } });
 const result = c => invoke(ctx, 'floorResult', c);
 const rows = c => invoke(ctx, 'floorSales', c);
@@ -2133,7 +2133,9 @@ async function checkScarfaceShortSearch() {
   }});
   assert.deepEqual(geoPages,[1,2],'Overseas sales cannot stop search; Canadian shipping can');
   assert.equal(invoke(ctx,'floorAutoSale',rows(geo)).sale.sellerCountry,'Canada');
-  const oldDate=ctx.Date;ctx.Date=class extends Date{static now(){return Date.parse('2026-10-27T12:00:00Z');}};
+  const oldDate=ctx.Date, savedDay=sold.date;
+  sold.date='2026-09-12';
+  ctx.Date=class extends Date{static now(){return Date.parse('2026-10-27T12:00:00Z');}};
   try {
     const aging=searchCur(), agePages=[];
     await invoke(ctx,'runFloorEbaySearch',aging,()=>{},()=>false,{search:async(q,page)=>{
@@ -2142,13 +2144,13 @@ async function checkScarfaceShortSearch() {
         :[comp(3,'Pre-Owned','WWE 2K20 PS4 CIB'),comp(4,'Pre-Owned','WWE 2K20 PS4 CIB')]),page,more:true};
     }});
     assert.deepEqual(agePages,[1,2],'Old first-page evidence cannot falsely establish a slow seller');
-    assert.equal(rows(aging)[0].exclusion,'Older than six months');
+    assert.equal(rows(aging)[0].exclusion,'Older than 90 days');
     const scarce=searchCur(), scarcePages=[];
     await invoke(ctx,'runFloorEbaySearch',scarce,()=>{},()=>false,{search:async(q,page)=>{
       scarcePages.push(page);return {...ready(page===1?[{...comp(1,'Pre-Owned','WWE 2K20 PS4 CIB'),date:'2025-10-01'}]:[]),page,more:page===1};
     }});
     assert.deepEqual(scarcePages,[1,2]);assert.equal(rows(scarce)[0].ageInfo.retained,true,'Older evidence allowed after a scarce search exhausts');
-  } finally {ctx.Date=oldDate;}
+  } finally {ctx.Date=oldDate;sold.date=savedDay;}
   const newPages=[];paged.condition='new';
   await invoke(ctx,'runFloorEbaySearch',paged,()=>{},()=>false,{search:async(q,page)=>{newPages.push(page);return {...ready([comp(1,'Brand New','WWE 2K20 PS4 Brand New')]),page,more:true};}});
   assert.deepEqual(newPages,[1],'Condition change searches for its own highest match');
