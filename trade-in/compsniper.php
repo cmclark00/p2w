@@ -13,7 +13,7 @@ function comp_request(array $in): string {
     fail(400, 'Check the game name and sort order.');
   $today = new DateTimeImmutable('today', new DateTimeZone('America/Los_Angeles'));
   if ($sort === 'ranked') return 'scrape?' . http_build_query(['keyword'=>$q,
-    'sortOrder'=>'pricePlusPostageHighest','count'=>240,'sold'=>'true','relevance'=>'false']);
+    'sortOrder'=>'pricePlusPostageHighest','count'=>240,'bestOfferPrice'=>'true','sold'=>'true','relevance'=>'false']);
   $page = $in['page'] ?? 1;
   if (!is_int($page) || $page < 1 || $page > 3) fail(400, 'Invalid page.');
   $start = $today->modify(($in['backup'] ?? false) === true ? '-3 years' : '-90 days');
@@ -45,6 +45,7 @@ function comp_fetch(string $request, string $key): array {
     foreach (array_slice($data['items'], 0, 240) as $item) {
       if (($item['listingType'] ?? '') !== 'sold' || ($item['soldCurrency'] ?? '') !== 'USD') continue;
       $items[] = array_intersect_key($item, array_flip(['itemId','title','endedAt','sellerUsername',
+        'bestOfferAccepted','acceptedOfferPrice','acceptedOfferPriceCurrency','acceptedOfferPriceStatus',
         'soldPrice','condition','itemLocation','shippingType','shippingPrice','shippingCurrency']));
     }
     return ['items'=>$items];

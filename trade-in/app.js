@@ -7054,6 +7054,7 @@ function compReadFailed(result) {
 function compDetailProof(sale, detail) {
   const id = floorSaleKey(sale), price = sale.itemPrice ?? sale.price;
   if (!detail || detail.itemId !== id || detail.title !== sale.title
+      || sale.compRanked && detail.quantitySold !== 1
       || detail.status !== 'sold' || detail.currency !== 'USD' || !detail.condition
       || !/^\d{1,6}(?:\.\d{1,2})?$/.test(detail.price) || Math.round(Number(detail.price)*100) !== price
       || !/^\d{4}-\d\d-\d\d(?:T|$)/.test(detail.soldDate)
@@ -7148,12 +7149,10 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
       return false;
     }
   };
-  // Sold History isn't sorted by price. Always compare against ranked sold
-  // cards, which also supply condition, location and shipping for verification.
+  // The ranked page is the only search sorted by delivered price. Use
+  // history for gaps, never as a prerequisite for seeing a ranked lead.
   const broad = {keyword,sort:'quantityAscending'};
-  [more] = await Promise.all([page(broad),optional({keyword,sort:'ranked'})]);
-  const focus = condition === 'cib' && /\bPS[12]$/i.test(keyword)
-    && !/\[|greatest hits|platinum|black label/i.test(product['product-name']) && !floorAllowsOverseasSellers(product);
+  await optional({keyword,sort:'ranked'});
   const complete = row => condition !== 'cib' || /\b(cib|complete|manual)\b/i.test(row.title);
   const delivered = row => row.price + (row.shipping || 0);
   const rank = (a,b)=>delivered(b)-delivered(a);
@@ -7165,53 +7164,50 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     const row = {id:item.itemId,title:item.title,count:1,isoDate:item.endedAt,price:Math.round(item.soldPrice*100)};
     if (!compCandidate(row,product,condition)) continue;
     const card = compSearchCard(row,item,condition);
-    if (eligible(card)) ranked.push(card);
+    if (!eligible(card)) continue;
+    if (item.bestOfferAccepted === true) {
+      if (item.acceptedOfferPriceStatus !== 'found' || item.acceptedOfferPriceCurrency !== 'USD'
+          || !/^\d{1,6}(?:\.\d{1,2})?$/.test(item.acceptedOfferPrice) || Number(item.acceptedOfferPrice)<=0) {
+        card.unpricedOffer = true;
+      } else {
+        card.price = Math.round(Number(item.acceptedOfferPrice)*100);
+      }
+    }
+    card.compRanked = true;
+    ranked.push(card);
   }
   ranked.sort(rank);
-  // Protect the potential winner and the sale needed to corroborate it.
-  // A displayed offer is a lead only. It can never become the transaction price.
-  const missing = () => {
-    const rows = recent();
-    const floor = rows.length < FLOOR_RECENT_SALE_MIN ? 0 : delivered(rows[1]);
-    // Preserve a third complete copy when a higher sale may fail verification.
-    const reserve = rows.filter(complete)[2];
-    return ranked.filter(card=>!matches.has(card.id) && (delivered(card)>=floor
-      || complete(card) && (!reserve || delivered(card)>delivered(reserve))));
-  };
-  const thin = () => recent().length < FLOOR_RECENT_SALE_MIN;
-  const blind = () => ranked.length < FLOOR_RECENT_SALE_MIN || !recent().some(card=>listings.has(card.id));
-  // Resolve one or two high leads directly. When there are many, try a
-  // focused page first, then reassess the remaining gap before paying again.
-  if (more && (thin() || blind() || missing().length > 2
-      || focus && recent().filter(card=>complete(card) && /\bblack label\b/i.test(card.title)).length < 2)) {
-    await optional({keyword:focus ? keyword+' Black Label CIB' : keyword,sort:'lastSoldDescending'});
+  // Do not use a struck price, even if the original repeats it. A history
+  // match supersedes the displayed amount. Originals still have to verify it.
+  const clear = ranked.filter(c=>!c.unpricedOffer && c.price>0);
+  const sparse = clear.length < FLOOR_RECENT_SALE_MIN || clear.filter(complete).length < 2;
+  const priority = ranked.filter(c=>delivered(c)>=Math.min(delivered(clear[2] || {price:0}),
+    delivered(clear.filter(complete)[2] || clear[2] || {price:0})));
+  const uncertain = priority.filter(c=>c.unpricedOffer || !c.compSeller || c.shipping == null || c.compPending
+    || /refurbished/i.test(c.conditionText+' '+c.title));
+  const queryFor = c=>c.title.replace(/[^a-z0-9 ]/gi,' ').replace(/\s+/g,' ').trim();
+  const lead = uncertain.find(c=>complete(c) && !c.unpricedOffer) || uncertain[0];
+  if (sparse || failed) {
+    more = await optional(broad);
+    for (let n=2;more && n<=3 && recent().length<FLOOR_RECENT_SALE_MIN;n++)
+      more = await optional({...broad,page:n});
   }
-  const titles = new Set();
-  const queryFor = card=>card.title.replace(/[^a-z0-9 ]/gi,' ').replace(/\s+/g,' ').trim();
-  for (let n=0;n<2;n++) {
-    const gaps = missing();
-    const priority = gaps.filter(complete);
-    const lead = (priority.length ? priority.concat(gaps) : gaps)
-      .map(queryFor)
-      .find(title=>title && title.length<=200 && !titles.has(title) && title!==keyword);
-    if (!lead) break;
-    titles.add(lead);
-    await optional({keyword:lead,sort:'lastSoldDescending'});
+  if (!sparse && !failed && uncertain.some(c=>complete(c) && !c.compSeller && /\bblack label\b/i.test(c.title))
+      && condition==='cib' && /\bPS[12]$/i.test(keyword) && keyword.length<=184)
+    await optional({keyword:keyword+' Black Label CIB',sort:'lastSoldDescending'});
+  if (lead && !matches.has(lead.id) && !failed) {
+    const title = queryFor(lead);
+    if (title && title.length<=200 && title!==keyword)
+      await optional({keyword:title,sort:'lastSoldDescending'});
   }
-  for (let n=2;more && n<=3;n++) {
-    const rows = recent();
-    // Avoid paging through the same broad query to chase a lead already
-    // searched by title. Keep it visible as unresolved if still higher.
-    const reserve = rows.filter(complete)[2];
-    const uncovered = !rows.length || missing().some(card=>!titles.has(queryFor(card)) && delivered(card)>=delivered(rows[0]));
-    const fallbackGap = condition === 'cib' && missing().some(card=>complete(card)
-      && titles.has(queryFor(card)) && (!reserve || delivered(card)>delivered(reserve))
-      && rows[0] && delivered(card)<delivered(rows[0]));
-    if (!thin() && !blind() && !fallbackGap && !(n === 2 && uncovered)) break;
-    more = await optional({...broad,page:n});
-  }
-  sales.push(...recent().slice(0,5));
-  const unresolvedHigh = missing().some(card=>!sales.length || delivered(card)>=delivered(sales[0]));
+  const history = recent();
+  const combined = [...history, ...clear.filter(c=>!matches.has(c.id))].sort(rank);
+  const selected = new Map(combined.slice(0,10).map(c=>[c.id,c]));
+  // Keep backups when a high loose, refurbished or multi-unit card fails.
+  for (const c of combined.filter(complete).slice(0,3)) selected.set(c.id,c);
+  for (const c of history.slice(0,2)) selected.set(c.id,c);
+  sales.push(...[...selected.values()].sort(rank));
+  const unresolvedHigh = uncertain.some(c=>!matches.has(c.id));
   if (stopped()) return null;
   if (!more && !failed && sales.length < FLOOR_RECENT_SALE_MIN) {
     backup = true;
@@ -7225,7 +7221,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   const issues = failed ? [{code:'unreadable'}] : [];
   const shippingReview = sales.some(s=>s.shippingConflict || s.shipping == null);
   return {state:'ready',compHistory:true,pages,scanned,grouped,cached,sales,issues,more,backup,shippingReview,unresolvedHigh,partial:failed,
-    checkedAt:Math.floor(Date.now()/1000),reason:'Single-unit Sold History amounts only. Grouped averages excluded.'};
+    checkedAt:Math.floor(Date.now()/1000),reason:'Ranked sold candidates require original verification. Sold History overrides displayed prices.'};
 }
 
 async function compPrimary(cur, progress, cancelled, request) {
@@ -7846,7 +7842,7 @@ function floorDirectSearchHtml(cur) {
   const r = s.result;
   if (s.compHistory && s.loading) return '<p class="small-print muted">Checking CompSniper sold history and original listings…</p>';
   if (r?.compHistory) return '<p class="small-print muted">CompSniper · '+r.scanned+' rows across '+r.pages+' page(s) · '
-    +r.sales.length+' single-unit listing(s) matched · '+r.grouped+' grouped averages skipped'
+    +r.sales.length+' candidate listing(s) matched · '+r.grouped+' grouped averages skipped'
     +(r.backup ? ' · <strong>3-year backup · review required</strong>' : ' · Last 90 days')
     +(r.cached ? ' · Cached search' : '')+(r.more ? ' · More pages exist' : '')+(r.partial ? ' · Some listings unavailable' : '')
     +' · <button type="button" class="link" data-floor-act="ebay-search">Search with browser helper</button></p>';
@@ -8438,7 +8434,9 @@ function floorPriceGapSupport(cur, b, ownRows, standardRows) {
 function floorBasis(cur = floorCur, display = null) {
   if (floorQuickPricing(cur)) return floorQuickBasis(cur);
   const inspected = [];
-  const b = floorUnverifiedBasis(cur, inspected), driver = floorEbayDriver(cur, b);
+  // Plan checks with every candidate, but never quote an unchecked ranked
+  // amount as the final price, even after a timeout or missing helper.
+  const b = floorUnverifiedBasis(cur, inspected, true), driver = floorEbayDriver(cur, b);
   if (b.from === 'msrp' || b.from === 'switchgs') return b;
   const state = cur.targetedEbay;
   const historical = !!(driver?.sale.historicalInfo?.retained || driver?.sale.ageInfo?.retained);
@@ -8476,7 +8474,7 @@ function floorBasis(cur = floorCur, display = null) {
   const searchReview = cur.directEbay && !cur.directEbay.loading && (!!floorShortSearchIssues(cur.directEbay.shortSearch)
     || !!cur.compBackupCondition && cur.compBackupCondition === cur.condition
     || [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial || r.backup || r.unresolvedHigh || r.shippingReview));
-  const review = !!state?.serviceError || multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
+  const review = !!b.ebayReview || !!state?.serviceError || multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
   const gapSupport = !checking && floorPriceGapSupport(cur, b, ownRows, standardRows);
   if (gapSupport) {
     b.checks = [...b.checks, gapSupport.note];
@@ -8966,6 +8964,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
         checked = {state:'unknown',skipped:true,aiNote:'Seller location unconfirmed - check original listing'};
       verification = checked;
     }
+    if (s.compRanked && verification?.state === 'unknown') verification = {...verification,skipped:true};
     if (s.compHistory && cur.targetedEbay?.unavailable && verification?.state === 'search')
       verification = {state:'unknown',skipped:true,aiNote:'Original listing check unavailable'};
     if (!invalid && photoLimit && (!checked || checked.state === 'unknown')) verification = { state:'photo-deferred' };
@@ -13295,7 +13294,7 @@ function floorAmazonLowest(cur, showPartial = false) {
 // the nearby-Amazon preference for ordinary low-price games.
 // Games with sold evidence and a $500+ sale or Amazon offer
 // use sales/GameStop instead of either Amazon baseline. Specific adjustments follow.
-function floorUnverifiedBasis(cur = floorCur, inspected = null) {
+function floorUnverifiedBasis(cur = floorCur, inspected = null, confirmedRanked = false) {
   const switchGs = floorSwitchGsBasis(cur);
   if (switchGs) return switchGs;
   const msrp = floorSwitchMsrpStatus(cur);
@@ -13304,7 +13303,16 @@ function floorUnverifiedBasis(cur = floorCur, inspected = null) {
     if (!inspected) return floorOwnBasis(item);
     const rows = floorSales(item);
     inspected.push(rows);
-    return floorOwnBasis(item, rows);
+    if (!confirmedRanked) return floorOwnBasis(item, rows);
+    const eligible = rows.filter(row=>!row.compRanked
+      || ['sold','multi-sold'].includes(row.verification?.state) && !row.verification.inferredStatus);
+    const basis = floorOwnBasis(item, eligible);
+    if (rows.some(row=>row.compRanked && !row.odd && !eligible.includes(row)
+        && row.price>(basis.basis || 0))) {
+      basis.ebayReview = true;
+      basis.checks.push('Higher ranked listing awaiting original verification. Check before labeling.');
+    }
+    return basis;
   };
   const own = evaluate(cur);
   if (msrp?.need) {
@@ -13353,7 +13361,7 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (specificRule) checks.push(`Specific pricing rule: ${specificRule.phrase}${specificRule.system ? ` on ${specificRule.system}` : ''}. General 3× PriceCharting, isolated-high-sale and median-group exclusions do not apply; listing identity, condition, location and sale verification checks still apply`);
   if (cur.directEbay?.result) {
     const search = cur.directEbay.result;
-    checks.push(search.state === 'ready' ? `${search.compHistory ? 'CompSniper Sold History' : 'Direct eBay search'} read ${search.sales.length} sold-result cards. ${search.reason || 'Visible sold dates and non-struck prices required.'} Direct sale totals include known shipping once; item/shipping amounts are shown in each row. Shipping marked unknown is not assumed free. Matching used copies, including loose games, can support CIB pricing.` : search.reason);
+    checks.push(search.state === 'ready' ? `${search.compHistory ? 'CompSniper' : 'Direct eBay search'} read ${search.sales.length} sold-result cards. ${search.reason || 'Visible sold dates and non-struck prices required.'} Direct sale totals include known shipping once; item/shipping amounts are shown in each row. Shipping marked unknown is not assumed free. Matching used copies, including loose games, can support CIB pricing.` : search.reason);
   }
   if (floorGsOutOfStock(cur)) checks.push('GameStop is confirmed out of stock online; its price is reference-only and does not set a minimum');
   const oldRetained = sales.filter(s => s.ageInfo?.retained);
@@ -14164,7 +14172,7 @@ function floorSaleTable(rows, b, selectable = true) {
   return `<table class="floor-sales"><tbody>${rows.map(s => `<tr${selectable ? ` data-sale="${s.i}"` : ''} class="${['sale', 'pcsale'].includes(b.from) && b.sale?.i === s.i ? 'picked' : ''}${s.odd || s.outlier ? ' odd' : ''}">
     <td class="num">${s.verification?.state === 'offer' ? `<s>${money(s.price)}</s><br><small>Paid price hidden</small>` : money(s.price)}${floorHighLimitNote(s,b)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay</span><br><small>${esc(floorHighSupportLabel(s))}</small>` : ''}${s.repeatedHigh ? '<br><small>Repeated listing details · counts once</small>' : ''}</td>
     <td>${s.url ? `<a href="${esc(floorOriginalSaleUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.titlePhoto ? ' <span class="badge info" title="' + esc(s.titlePhoto.detail || '') + '">' + esc(s.titlePhoto.label) + '</span>' : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
-    <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>${s.compHistory ? 'CompSniper Sold History' : 'Direct eBay'} · ${esc(s.verification?.confirmedGrade || s.conditionText)}${s.verification?.compDetail ? ' (CompSniper original)' : ''}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included${s.shippingRecovered ? ' · matched listing' : s.shippingConflict ? ' · conflicting shipping, check total' : ''}` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
+    <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>${s.compRanked ? 'CompSniper ranked' : s.compHistory ? 'CompSniper Sold History' : 'Direct eBay'} · ${esc(s.verification?.confirmedGrade || s.conditionText)}${s.verification?.compDetail ? ' (CompSniper original)' : ''}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included${s.shippingRecovered ? ' · matched listing' : s.shippingConflict ? ' · conflicting shipping, check total' : ''}` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
 function floorSalesHtml(cur, sales, b) {
   const { eligible, groups } = floorSalesSections(sales, b);

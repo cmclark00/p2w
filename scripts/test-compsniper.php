@@ -25,7 +25,7 @@ if ($history['page'] !== '3' || $history['singleUnitOnly'] !== 'true'
   throw new Exception('Incorrect history window');
 expect_error(400,fn()=>comp_request($q+['page'=>4]));
 $ranked=comp_request(['keyword'=>'Kingdom Hearts PS2','sort'=>'ranked']);
-if (!str_contains($ranked,'sold=true') || !str_contains($ranked,'pricePlusPostageHighest')) throw new Exception('Missing sold filter');
+if (!str_contains($ranked,'count=240') || !str_contains($ranked,'bestOfferPrice=true') || !str_contains($ranked,'sold=true') || !str_contains($ranked,'pricePlusPostageHighest')) throw new Exception('Missing sold filter');
 expect_error(400, fn()=>comp_request(['itemId'=>'356524439975&x=1']));
 expect_error(400, fn()=>comp_request(['keyword'=>'x','sort'=>'invalid']));
 expect_error(409, fn()=>comp_lookup($q,''));
