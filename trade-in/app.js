@@ -11875,6 +11875,27 @@ function floorGameEquipment(title, product) {
   }
   return false;
 }
+function floorIncludedDevice(title, name) {
+  if (!/\b(?:joy[ -]?cons?|game[ -]?pads?|motion[ -]?plus|stylus(?:es)?|styli)\b|\bmotion\+/i.test(title)) return false;
+  // These devices can be requirements or supported inputs. Only explicit
+  // inclusion changes a game listing, and a named pack can include its part.
+  const devices = /\b(?:joy ?cons?|game ?pads?|motion ?plus(?: adapters?)?|stylus(?:es)?|styli)\b/g;
+  const deviceKey = part => part.replace(/ adapters?$/, '').replace(/^styli$|^styluses$/, 'stylus')
+    .replace(/ /g,'').replace(/^(joycon|gamepad)s$/, '$1');
+  const textWithJoins = norm(String(title).replace(/[+&]/g,' plus '));
+  const catalog = (norm(name.replace(/\bmotion\+/gi,'motion plus')).match(devices) || []).map(deviceKey);
+  for (const part of textWithJoins.matchAll(devices)) {
+    if (catalog.includes(deviceKey(part[0]))) continue;
+    const before = textWithJoins.slice(0,part.index).trim()
+      .replace(/(?: (?:a|an|the|oem|official|original|extra|new|nintendo|wii u|wii|switch|pair of|two|2|wireless))+$/, '');
+    const after = textWithJoins.slice(part.index + part[0].length).trim();
+    if (/\b(?:(?:compatible|works?|tested|use[ds]?|play(?:ed|able)?|(?:not|doesn t|doesnt) come)(?: only)? with|(?:not|doesn t|doesnt) includ(?:e|ing)|without|missing|no|w o)$/.test(before)
+      || /^(?:(?:is|are) )?(?:not included|missing|required|sold separately|compatible|compatibility|supports?|needed|mode|controls?)\b/.test(after)) continue;
+    if (/\b(?:with|w|includes?|including|plus|and)$/.test(before)
+      || /^(?:(?:is|are) )?(?:included|provided)\b/.test(after)) return true;
+  }
+  return false;
+}
 function floorExtraPeripheral(title, product) {
   const name = product?.['product-name'] || '';
   // Some sellers append the part without a connector ("OEM Zapper",
@@ -12283,6 +12304,8 @@ function floorPriorListingMismatch(title, product, sourceConsole = '', reviewedI
       return 'Multiple-game lot or bundle';
   }
   if (floorNamedGameBundle(title, product)) return 'Multiple-game title list — review';
+  if (!floorIsHardware(product) && !floorToyFamily(product) && floorIncludedDevice(title, name))
+    return 'Bundled extra equipment';
   const wantedCounts = floorGameCounts(name);
   if (/\btrilogy\b/i.test(name)) wantedCounts.push('3');
   const collection = /\b(?:collection|compilation|anthology)\b/i.test(name);

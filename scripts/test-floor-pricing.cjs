@@ -603,6 +603,31 @@ test('A known distinct catalog title blocks a mistaken AI restoration on the sam
     assert.equal(invoke('floorSaleListingMismatch',{title:name+' 2 Disc '+platform},p,name+' 2 Disc '+platform,true),null);
   }
 });
+test('Included Nintendo devices stay separate from compatibility, requirements and named packages', () => {
+  for (const [name,platform,tag,device] of [
+    ['Wii Sports Resort','Wii','Nintendo Wii','Wii Motion Plus'],
+    ['Super Mario 3D World','Wii U','Wii U','GamePad'],
+    ['Super Mario Odyssey','Nintendo Switch','Nintendo Switch','Joy-Cons'],
+    ['Mario Kart DS','Nintendo DS','Nintendo DS','Stylus'],
+    ['Mario Kart 7','Nintendo 3DS','Nintendo 3DS','Stylus']
+  ]) {
+    const product={'product-name':name,'console-name':platform};
+    const base=name+' '+tag+' CIB ';
+    const bundle=['with #','Includes #','# Included','with OEM #','and #','w/ #'];
+    const standard=['works only with #','compatible with #','tested with #','can be played with #',
+      'does not come with #','requires #','# not included','no # included','with # support'];
+    for (const suffix of [...bundle,...standard]) {
+      const title=base+suffix.replace('#',device), sale={title,price:3900};
+      const cur={product,condition:'cib',sales:{cib:[sale]}};
+      const reject=bundle.includes(suffix);
+      assert.equal(invoke('floorQuickSales',{...cur,quickSales:cur})[0].odd,reject,title);
+      for (const reviewed of [false,true])
+        assert.equal(!!invoke('floorSaleListingMismatch',sale,product,title,reviewed),reject,title);
+    }
+    const pack={...product,'product-name':name+' [With '+device+']'};
+    assert.equal(invoke('floorSaleListingMismatch',{title:base+'with '+device},pack),null,device);
+  }
+});
 test('A backwards compatibility claim cannot change the physical release generation', () => {
   for (const [name,system,tag,other,newer] of [
     ['Resident Evil 4','Playstation 4','PS4','Playstation 5','PS5'],
