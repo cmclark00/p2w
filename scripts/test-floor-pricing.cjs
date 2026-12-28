@@ -1944,6 +1944,30 @@ test('Original seal is inconsistent with opened contents, while an outer case fl
     }
   }
 });
+test('Cut seals and explicit denials of use stay separate in quick and original-page checks', () => {
+  for (const [name,platform,tag] of [
+    ['Tekken 3','Playstation','PS1'],['Kingdom Hearts','Playstation 2','PS2'],['Halo 2','Xbox','Xbox'],
+    ['Mario Kart DS','Nintendo DS','Nintendo DS'],['Sonic Adventure','Sega Dreamcast','Dreamcast']
+  ]) {
+    const product={'product-name':name,'console-name':platform};
+    const opened=['Factory Seal Cut','Factory Seal Has Been Slit','Factory Seal Was Cut Open','Factory Seal Open'];
+    const sealed=['Factory Seal Not Cut','Factory Sealed Not Played','Factory Sealed Not Used',
+      'Factory Sealed No Reseal','Factory Seal Is Not Broken'];
+    const conflicts=['Factory Sealed Not Used Disc Polished','Factory Sealed No Reseal Tested',
+      'Factory Sealed Not Played Open Box','Factory Sealed Not Used Rewrapped','Not Played','Not Used',
+      'Factory Sealed No Reseal Seal Cut','Factory Sealed Not Tested'];
+    for (const suffix of [...opened,...sealed,...conflicts]) {
+      const title=name+' '+tag+' '+suffix;
+      const sale={id:'123456789012',url:'https://www.ebay.com/itm/123456789012',title,price:4900};
+      const cur={product,condition:'new',sales:{new:[sale]}};
+      const original={...sale,state:'sold',conditionText:'Brand New'};
+      assert.equal(invoke('floorQuickSales',{...cur,quickSales:cur})[0].odd,!sealed.includes(suffix),title);
+      assert.equal(invoke('floorEbayResult',sale,product,original,'new').state==='sold',sealed.includes(suffix),title);
+      if (!conflicts.includes(suffix))
+        assert.equal(invoke('floorOdd',sale,'cib',null,product),sealed.includes(suffix),title);
+    }
+  }
+});
 test('Factory seal shorthand is different from a broken seal or an unsealed game', () => {
   for (const [name,platform] of [['Halo Combat Evolved','Xbox'],['Left 4 Dead 2','Xbox 360'],['Pokemon Violet','Nintendo Switch']]) {
     const product={'product-name':name,'console-name':platform};

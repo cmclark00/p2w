@@ -4424,9 +4424,14 @@ function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging
   if (condition === 'new') {
     // Explicit evidence of use or a replacement seal contradicts a New
     // bucket, even after a positive identity check. Preserve negations.
-    const label = gameSale ? (' ' + norm(sale.title) + ' ').replace(' ' + norm(product['product-name']) + ' ', ' ')
+    let label = gameSale ? (' ' + norm(sale.title) + ' ').replace(' ' + norm(product['product-name']) + ' ', ' ')
       .replace(/\bnever (?:been |before )?(?:opened|played|used|tested)(?: (?:or|nor) (?:opened|played|used|tested))*\b|\bfactory tested\b|\bunused code\b/g, ' ')
       .replace(/\b(?:not (?:a )?|never (?:been )?)(?:re ?seal(?:ed)?|re ?wrap(?:ped)?|re ?shrink ?wrapped)\b|\bnot opened\b/g, ' ') : sale.title || '';
+    // A seller denying use or a reseal still needs an independent seal
+    // claim. Keep separate statements about testing, use or broken seals.
+    if (gameSale && /\b(?:factory sealed|unopened|factory seal intact)\b/.test(label))
+      label = label.replace(/\b(?:not (?:used|played)|no re ?seal)\b/g,' ');
+    if (gameSale && /\b(?:seal|wrap) (?:(?:has been|was|is) )?(?:cut|slit|open)\b/.test(label)) return true;
     if (/\b(?:pre[ -]?owned|used|unsealed|opened|open box|new\s*(?:\(other\)| other\b)|like new|not sealed|no seal|loose copy|played (?:once|(?:one|1) time)|euc)\b/i.test(label)) return true;
     // A stated play result or treatment of the actual media means it
     // was accessed. Compatibility and cleaning the outer case are different.
@@ -4453,7 +4458,7 @@ function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging
     const text = norm(sale.title).replace(/\bnew (?:nintendo )?(?:2ds|3ds)(?: xl)?\b/g, ' ')
       .replace(/\b(?:like|almost|as|not|looks|practically|nearly|opened|open box|better than) new\b|\bnew (?:other|case|box|cover|manual|shell|battery|artwork|open box)\b/g, ' ').trim();
     if (/\bnew\b/.test(text) && /(?:\(\s*new\s*\)|\[\s*new\s*\]|\*+\s*new\s*\*+)/i.test(sale.title)) return true;
-    const wrap = text.replace(/\b(?:no|not|missing|broken|removed|without) (?:the )?(?:factory|fact) seal\b|\b(?:factory|fact) seal (?:is )?(?:broken|removed|missing)\b/g, ' ');
+    const wrap = text.replace(/\b(?:no|not|missing|broken|removed|without) (?:the )?(?:factory|fact) seal\b|\b(?:factory|fact) seal (?:(?:has been|was|is) )?(?:broken|removed|missing|cut|slit|open)\b/g, ' ');
     if (/\b(?:fact|factory) seal\b/.test(wrap)) return true;
     if (/\bnew (?:video )?game\b(?! (?:boy|gear|cube|plus|case|cover|box|manual|battery|save|file|mode|sleeve|shell|artwork)\b)/.test(text)
       && !/\bnew\b/.test(norm(product['product-name'])) && !/\bnew game\s*\+/i.test(sale.title)) return true;
