@@ -19,6 +19,13 @@ parse_str(explode('?', $request)[1], $args);
 if ($args['limit'] !== '50' || $args['keyword'] !== $q['keyword']
     || (new DateTime($args['startDate']))->diff(new DateTime($args['endDate']))->days !== 90)
   throw new Exception('Incorrect query');
+parse_str(explode('?',comp_request($q+['backup'=>true,'page'=>3]))[1],$history);
+if ($history['page'] !== '3' || $history['singleUnitOnly'] !== 'true'
+    || $history['startDate'] !== (new DateTimeImmutable($args['endDate']))->modify('-3 years')->format('Y-m-d'))
+  throw new Exception('Incorrect history window');
+expect_error(400,fn()=>comp_request($q+['page'=>4]));
+$ranked=comp_request(['keyword'=>'Kingdom Hearts PS2','sort'=>'ranked']);
+if (!str_contains($ranked,'sold=true') || !str_contains($ranked,'pricePlusPostageHighest')) throw new Exception('Missing sold filter');
 expect_error(400, fn()=>comp_request(['itemId'=>'356524439975&x=1']));
 expect_error(400, fn()=>comp_request(['keyword'=>'x','sort'=>'invalid']));
 expect_error(409, fn()=>comp_lookup($q,''));

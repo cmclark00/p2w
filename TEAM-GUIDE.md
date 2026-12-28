@@ -896,7 +896,12 @@ available when no usable match returns. Use **Search with browser helper**
 for another comparison. Quick pricing, hardware and figures keep their existing
 rules. Only a single-unit Sold History amount can set a price through CompSniper.
 The item page supplies condition, seller, description and up to ten photos.
-Missing shipping stays unknown. Grouped averages and manual JSON imports
+Full research checks up to three broad pages, a focused search when needed,
+and up to 240 sold listings ranked by delivered price. Up to two title searches
+can recover missing sales. The calculator checks up to five recent matches.
+When Sold History omits shipping, the same seller's matching sold listing can
+confirm free delivery or a USD charge at the same price. Review conflicting
+or unknown postage. Grouped averages and manual JSON imports
 under **Sold listings** are for review only.
 
 Searches send a game query and date range. Detail checks send the listing ID.
@@ -1136,8 +1141,9 @@ item prices agree. Hidden offers and ended listings stay excluded.
      **Retry unfinished checks** allows 45 seconds and reuses completed work.
      PriceCharting and required product details load separately. If a figure
      has no qualifying sale, set it aside for review.
-   - **Sale age and location:** use sales from the last six months. If fewer
-     than three valid matching sales are found, older sales can remain as
+   - **Sale age and location:** use sales from the last 90 days. If fewer
+     than three matching sales are found, CompSniper searches back three years
+     and flags the game for review. Older sales within that window can remain as
      clearly labeled slow-selling evidence. An incomplete search does not prove
      an item is slow-selling. **Limited sales history** shows the recent-sale
      count, latest matching date and PriceCharting fallback when used. While
@@ -1151,8 +1157,7 @@ item prices agree. Hidden offers and ended listings stay excluded.
      **Historical · not verified** and a review warning. Unreadable pages are not
      repeatedly reopened. Staff can still check them manually. Accepted offers,
      wrong items and price outliers remain excluded.
-     Untested sales within six months remain eligible under the existing rules;
-     the amber date does not introduce a new 90-day cutoff for pricing.
+     Amber dates identify sales outside the normal 90-day window.
      **Market Helper 1.1.21** searches eBay sold listings by North American
      item location. Imported game editions still get a worldwide search.
      Automatic searches include all seller grades. The tool flags missing
@@ -1393,7 +1398,7 @@ item prices agree. Hidden offers and ended listings stay excluded.
    - Lots, sealed copies, and other odd listings are marked "odd
      listing" and never count.
 4. Only look closer when it says **Double-check** (a possible outlier, very few sales, no
-   sale in the last 6 months, or a price of $100 or more). Clicking a sale
+   sale in the last 90 days, or a price of $100 or more). Clicking a sale
    includes it in the comparison but cannot undercut the highest valid sale.
    For a manual override, choose **Type a different price**. **Back to the automatic
    price** undoes that. The **eBay sold ↗**, **GameStop ↗**, **Amazon ↗**,

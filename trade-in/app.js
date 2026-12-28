@@ -3920,9 +3920,10 @@ function floorSaleDateProblem(date, today) {
   return date > today ? 'Future sale date' : null;
 }
 function floorSaleAgeWindow(now = Date.now()) {
-  const today = new Date(now), year = today.getUTCFullYear(), month = today.getUTCMonth(), day = today.getUTCDate();
-  const lastDay = new Date(Date.UTC(year, month - 5, 0)).getUTCDate();
-  return { today: today.toISOString().slice(0, 10), cutoff: new Date(Date.UTC(year, month - 6, Math.min(day, lastDay))).toISOString().slice(0, 10) };
+  const day = ms => new Date(ms).toISOString().slice(0,10);
+  const start = new Date(now);
+  start.setUTCFullYear(start.getUTCFullYear()-3);
+  return {today:day(now),cutoff:day(now-90*864e5),oldest:day(start)};
 }
 // Only explicit listing location is evidence of origin; shipping cost and
 // language alone cannot establish where a seller is located.
@@ -7007,56 +7008,126 @@ function compOriginal(sale) {
     conditionText:sale.conditionText, photos:sale.compPhotos, checkedAt:sale.searchVerification.checkedAt};
 }
 
-async function compSearch(product, condition, stopped, signal, request = api) {
+// Ranked search is discovery and postage evidence only. Even a best offer
+// must get its actual transaction amount from single-unit Sold History.
+function compPostage(card, item) {
+  if (!item || item.itemId !== card.id || item.title !== card.title
+      || item.sellerUsername?.trim().toLowerCase() !== card.compSeller
+      || ![0,86400000].includes(Date.parse(card.date)-Date.parse(item.endedAt))) return;
+  const charge = /^\d{1,5}(?:\.\d{1,2})?$/.test(item.shippingPrice) ? Math.round(Number(item.shippingPrice)*100) : null;
+  const free = item.shippingType === 'free' && charge === 0;
+  if (!free && !(item.shippingType === 'paid' && charge > 0 && item.shippingCurrency === 'USD')) return;
+  if (card.shipping != null) {
+    if (Math.abs(card.shipping-charge) > Math.max(200,card.shipping*.25)) card.shippingConflict = true;
+  } else if (free || Math.round(Number(item.soldPrice)*100) === card.price) {
+    card.shipping = charge;
+    card.shippingRecovered = true;
+  }
+}
+
+async function compSearch(product, condition, stopped, signal, request = api, activity = ()=>{}, onBackup = ()=>{}) {
   const read = async body => {
     if (stopped()) throw Error('Cancelled');
-    return request('floor/compsniper',{method:'POST',body,signal});
+    const response = await request('floor/compsniper',{method:'POST',body,signal});
+    if (stopped()) throw Error('Cancelled');
+    activity();
+    return response;
   };
   const keyword = floorEbaySearchQuery(product).replace(/&/g,' ').replace(/\s+/g,' ').trim();
-  const matches = new Map();
-  let pages = 0, scanned = 0, grouped = 0, cached = 0, failed = false, more = false;
-  for (const sort of ['quantityAscending','lastSoldDescending']) {
-    // The default page is ordered by quantity. A more specific query
-    // exposes black-label sales missing from broad PS1/PS2 searches.
-    const focus = pages && condition === 'cib' && /\bPS[12]$/i.test(keyword)
-      && !/\[|greatest hits|platinum|black label/i.test(product['product-name']) && !floorAllowsOverseasSellers(product);
-    if (pages && matches.size >= 2 && !focus) break;
-    let page;
-    try {
-      page = await read({keyword:focus ? keyword+' Black Label CIB' : keyword,sort});
-    } catch (err) {
-      if (!matches.size) throw err;
-      failed = true;
-      break;
-    }
-    if (stopped()) return null;
-    const rows = compRows(page.data);
+  const matches = new Map(), listings = new Map(), sales = [];
+  const {today,cutoff,oldest} = floorSaleAgeWindow();
+  let pages = 0, scanned = 0, grouped = 0, cached = 0, failed = false, more = false, backup = false;
+  const page = async body => {
+    const response = await read(body);
     pages++;
-    if (page.cached) cached++;
-    scanned += page.data.results.length;
-    more ||= !!page.data.hasNextPage;
-    grouped += rows.filter(row=>row.count>1).length;
-    for (const row of rows) if (compCandidate(row, product, condition)) matches.set(row.id,row);
-    if (!page.data.hasNextPage) break;
-  }
-  const ranked = [...matches.values()].sort((a,b)=>(b.price+b.shipping)-(a.price+a.shipping));
-  const sales = [];
-  // Bound paid work. One extra attempt can replace an unavailable/wrong-grade copy.
-  for (let i=0; i<Math.min(3,ranked.length) && sales.length<2;) {
-    const batch = ranked.slice(i,Math.min(3,i+2-sales.length));
-    i += batch.length;
-    const results = await Promise.allSettled(batch.map(row=>read({itemId:row.id})));
-    if (stopped()) return null;
-    for (const [index,result] of results.entries()) {
-      if (result.status !== 'fulfilled') { failed = true; continue; }
-      const card = compCard(batch[index],result.value.data,condition);
-      if (card) sales.push(card);
+    if (response.cached) cached++;
+    const data = response.data;
+    if (body.sort === 'ranked') {
+      scanned += data.items.length;
+      for (const item of data.items) {
+        if (!/^\d{9,15}$/.test(item.itemId) || typeof item.title !== 'string'
+            || typeof item.sellerUsername !== 'string' || !item.endedAt || floorSaleDateProblem(item.endedAt,today)
+            || item.endedAt < cutoff || !/^\d{1,6}(?:\.\d{1,2})?$/.test(item.soldPrice)) continue;
+        listings.set(item.itemId,item);
+      }
+      return;
     }
-    if (results.some(r=>r.reason?.status===429)) break;
+    const rows = compRows(data);
+    scanned += data.results.length;
+    grouped += rows.filter(row=>row.count>1).length;
+    for (const row of rows) {
+      if (body.backup ? row.isoDate >= cutoff || row.isoDate < oldest : row.isoDate < cutoff) continue;
+      if (compCandidate(row,product,condition) && !matches.has(row.id)) matches.set(row.id,row);
+    }
+    return !!data.hasNextPage;
+  };
+  const optional = async body => {
+    try { return await page(body); }
+    catch (err) {
+      if (stopped() || err.status === 429) throw err;
+      failed = true;
+      return false;
+    }
+  };
+  const broad = {keyword,sort:'quantityAscending'};
+  const [next] = await Promise.all([page(broad),optional({keyword,sort:'ranked'})]);
+  if (next) {
+    const focus = condition === 'cib' && /\bPS[12]$/i.test(keyword)
+      && !/\[|greatest hits|platinum|black label/i.test(product['product-name']) && !floorAllowsOverseasSellers(product);
+    const [third] = await Promise.all([optional({...broad,page:2}),
+      optional({keyword:focus ? keyword+' Black Label CIB' : keyword,sort:'lastSoldDescending'})]);
+    more = third && await optional({...broad,page:3});
   }
-  if (!sales.length) return null;
+  const delivered = row => {
+    const item = listings.get(row.id);
+    const estimated = item?.shippingType === 'paid' && item.shippingCurrency === 'USD' ? Math.round(Number(item.shippingPrice)*100) : 0;
+    return row.price + (row.shipping ?? (estimated || 0)); // Ranking only. Confirm identity before applying postage.
+  };
+  const rank = (a,b)=>delivered(b)-delivered(a);
+  // Look up the highest missing candidates by title. Never treat the displayed
+  // price as the accepted amount or let a different listing supply the price.
+  const threshold = delivered([...matches.values()].sort(rank)[4] || {price:0});
+  const titles = new Set();
+  const complete = item => condition === 'cib' && /\b(cib|complete|manual)\b/i.test(item.title);
+  for (const item of [...listings.values()].sort((a,b)=>Number(complete(b))-Number(complete(a)))) {
+    if (item.condition && !(condition === 'new' ? /^(Brand New|New)$/i.test(item.condition) : floorEbayUsedCondition(item.condition))) continue;
+    const row = {id:item.itemId,title:item.title,count:1,isoDate:item.endedAt,price:Math.round(item.soldPrice*100)};
+    if (matches.has(row.id) || row.price+Math.round((Number(item.shippingPrice)||0)*100) < threshold
+        || !compCandidate(row,product,condition)) continue;
+    const title = row.title.replace(/[^a-z0-9 ]/gi,' ').replace(/\s+/g,' ').trim();
+    if (title && title.length <= 200) titles.add(title);
+    if (titles.size === 2) break;
+  }
+  await Promise.all([...titles].map(keyword=>optional({keyword,sort:'lastSoldDescending'})));
+  const details = async (rows,limit,attempts) => {
+    for (let i=0; i<Math.min(attempts,rows.length) && sales.length<limit;) {
+      const batch = rows.slice(i,Math.min(attempts,i+Math.min(3,limit-sales.length)));
+      i += batch.length;
+      const results = await Promise.allSettled(batch.map(row=>read({itemId:row.id})));
+      if (stopped()) return;
+      for (const [index,result] of results.entries()) {
+        if (result.status !== 'fulfilled') { failed = true; continue; }
+        const card = compCard(batch[index],result.value.data,condition);
+        if (!card) continue;
+        compPostage(card,listings.get(card.id));
+        sales.push(card);
+      }
+      if (results.some(r=>r.reason?.status===429)) break;
+    }
+  };
+  await details([...matches.values()].sort(rank),5,7);
+  if (stopped()) return null;
+  if (!more && !failed && sales.length < FLOOR_RECENT_SALE_MIN) {
+    backup = true;
+    onBackup();
+    const history = {keyword,sort:'lastSoldDescending',backup:true};
+    if (await optional(history) && matches.size < 6) await optional({...history,page:2});
+    await details([...matches.values()].filter(r=>r.isoDate<cutoff).sort((a,b)=>b.isoDate.localeCompare(a.isoDate)),sales.length+3,4);
+  }
+  if (!sales.length || stopped()) return null;
   const issues = failed ? [{code:'unreadable'}] : [];
-  return {state:'ready',compHistory:true,pages,scanned,grouped,cached,sales,issues,more,partial:!!issues.length,
+  const shippingReview = sales.some(s=>s.shippingConflict || s.shipping == null);
+  return {state:'ready',compHistory:true,pages,scanned,grouped,cached,sales,issues,more,backup,shippingReview,partial:failed,
     checkedAt:Math.floor(Date.now()/1000),reason:'Single-unit Sold History amounts only. Grouped averages excluded.'};
 }
 
@@ -7068,7 +7139,10 @@ async function compPrimary(cur, progress, cancelled, request) {
     || cur.directEbay !== state || cur.condition !== condition || cur.typed != null || floorQuickPricing(cur);
   progress();
   try {
-    const result = await compSearch(cur.product,condition,stopped,signal,request);
+    delete cur.compBackupCondition;
+    const onBackup = () => { cur.compBackupCondition = condition; };
+    const activity = () => cur.marketWindow?.activity?.();
+    const result = await compSearch(cur.product,condition,stopped,signal,request,activity,onBackup);
     if (stopped()) return true;
     if (!result) return false;
     state.result = result;
@@ -7076,7 +7150,7 @@ async function compPrimary(cur, progress, cancelled, request) {
     // Edition and standard scans use independent product filters, sharing server data.
     const standard = floorStandardGame(cur.product);
     if (standard) {
-      const base = await compSearch(standard,condition,stopped,signal,request);
+      const base = await compSearch(standard,condition,stopped,signal,request,activity,onBackup);
       if (stopped()) return true;
       if (!base) return false;
       state.standard = {result:base};
@@ -7652,7 +7726,9 @@ function floorSearchReviewWarnings(cur) {
   const shortError = floorShortSearchIssues(cur.directEbay?.shortSearch);
   return [[cur.directEbay?.result, '', cur.product], [cur.directEbay?.standard?.result, 'Standard game: ', cur.standardGame?.product || cur.product],
     [shortError, 'Short search: ', cur.product]]
-    .flatMap(([result, prefix, product]) => floorSearchWarnings(result, product).map(w => ({ label: prefix + w.label, detail: prefix + w.detail })));
+    .flatMap(([result, prefix, product]) => [...floorSearchWarnings(result, product),
+      ...(result?.backup || (prefix === '' && cur.compBackupCondition && cur.compBackupCondition === cur.condition && !result?.compHistory) ? [{label:'3-year backup',detail:'Fewer than three recent matches. Review older sales before labeling.'}] : []),
+      ...(result?.shippingReview ? [{label:'Check shipping',detail:'Shipping is missing or conflicting. Check the delivered price before labeling.'}] : [])].map(w => ({ label: prefix + w.label, detail: prefix + w.detail })));
 }
 // Count the listing IDs available to the matcher, including suggestions
 // and hidden offers. These are neither verified sales nor catalog rows.
@@ -7672,6 +7748,7 @@ function floorDirectSearchHtml(cur) {
   if (s.compHistory && s.loading) return '<p class="small-print muted">Checking CompSniper sold history and original listings…</p>';
   if (r?.compHistory) return '<p class="small-print muted">CompSniper · '+r.scanned+' rows across '+r.pages+' page(s) · '
     +r.sales.length+' single-unit listing(s) matched · '+r.grouped+' grouped averages skipped'
+    +(r.backup ? ' · <strong>3-year backup · review required</strong>' : ' · Last 90 days')
     +(r.cached ? ' · Cached search' : '')+(r.more ? ' · More pages exist' : '')+(r.partial ? ' · Some listings unavailable' : '')
     +' · <button type="button" class="link" data-floor-act="ebay-search">Search with browser helper</button></p>';
   const warnings = s.loading ? [] : floorSearchReviewWarnings(cur);
@@ -8258,7 +8335,7 @@ function floorBasis(cur = floorCur, display = null) {
   const b = floorUnverifiedBasis(cur, inspected), driver = floorEbayDriver(cur, b);
   if (b.from === 'msrp' || b.from === 'switchgs') return b;
   const state = cur.targetedEbay;
-  const historical = !!(driver?.sale.historicalInfo?.retained);
+  const historical = !!(driver?.sale.historicalInfo?.retained || driver?.sale.ageInfo?.retained);
   const multiSold = driver?.sale.verification?.state === 'multi-sold';
   const checking = !!(state?.running && (state.checkingHigh || driver && !['sold', 'multi-sold'].includes(driver.sale.verification?.state)));
   if (display) {
@@ -8291,7 +8368,8 @@ function floorBasis(cur = floorCur, display = null) {
   const exhausted = state?.attempts > 0 && !driver && (b.from === 'pricecharting' || b.need);
   if (cur.typed != null) return b;
   const searchReview = cur.directEbay && !cur.directEbay.loading && (!!floorShortSearchIssues(cur.directEbay.shortSearch)
-    || [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial));
+    || !!cur.compBackupCondition && cur.compBackupCondition === cur.condition
+    || [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial || r.backup || r.shippingReview));
   const review = !!state?.serviceError || multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
   const gapSupport = !checking && floorPriceGapSupport(cur, b, ownRows, standardRows);
   if (gapSupport) {
@@ -8312,6 +8390,7 @@ function floorBasis(cur = floorCur, display = null) {
     : photoReview ? 'A higher eBay sale was set aside after two photo checks. Review its pictured edition in the excluded listings.'
     : multiSold ? 'Review multi-quantity eBay evidence: Sold appears in search and the original item shows units sold at the same displayed price. Individual transaction prices are not confirmed.'
     : searchReview ? floorSearchReviewWarnings(cur).map(w => w.detail).join(' ')
+    : driver?.sale.ageInfo?.retained && !driver.sale.historicalInfo?.retained ? 'Older sale retained because fewer than three recent matches qualified. Review the date before labeling.'
     : historical ? 'Historical PriceCharting sale retained. Its date is highlighted; current eBay sold status is unavailable. Review the evidence or Product Research before labeling.'
     : 'Price needs review: some eBay evidence could not be verified. Recent unreadable checked listings are skipped, not treated as sold. Review the marked listings or Product Research before labeling.';
   const checks = [...b.checks, message];
@@ -8728,7 +8807,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
     rows.filter((s) => floorFigureSaleCondition(s, condition) === cur.condition)) : floorCatalogConditionRows(cur.sales, cur.condition, cur.product);
   const unique = floorMergedSales(cur, floorToyFamily(cur.product) ? [...new Map(pool.map((s) => [floorSaleKey(s), s])).values()] : pool);
   const photoLimit = floorPhotoBudgetHit(cur);
-  const { today, cutoff } = floorSaleAgeWindow();
+  const { today, cutoff, oldest } = floorSaleAgeWindow();
   const sales = unique.map((s, i) => {
     const titleIssue = floorSaleListingMismatch(s, cur.product);
     const proof = cur.ebayChecks?.results?.[floorSaleKey(s)];
@@ -8740,6 +8819,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
     const aiTitleMatch = floorAiTitleMatch(cur, s, false, titleIssue);
     const reconsider = aiTitleMatch || previewMatches && FLOOR_AI_AMBIGUOUS.has(titleIssue);
     let mismatch = floorSaleDateProblem(s.date, today)
+      || (s.date && s.date < oldest && 'Older than three years')
       || (reconsider ? floorSaleListingMismatch(s, cur.product, s.title, true) : titleIssue) || (!loosePhoto && looseIssue)
       || (s.conditionUnknown && !loosePhoto ? 'Packaging/condition unconfirmed — review' : null) || floorAiMismatch(cur, s, false);
     const odd = !mismatch && floorOdd(s, cur.condition, rhythm, cur.product);
@@ -8874,7 +8954,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
     if (!sale.historicalInfo.retained) {
       sale.odd = true;
       sale.exclusion = sale.date < cutoff
-        ? (sale.historicalInfo.pending ? 'Older than six months — recent-sales check incomplete' : 'Older than six months')
+        ? (sale.historicalInfo.pending ? 'Older than 90 days — recent-sales check incomplete' : 'Older than 90 days')
         : (sale.historicalInfo.pending ? 'Historical sale — recent-sales check incomplete' : 'Historical sale — enough recent evidence');
     }
   }
@@ -8882,7 +8962,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
     const pending = sparse && searchUnfinished;
     sale.ageInfo = { old: true, recentCount, retained: sparse && !pending, pending };
     if (!sale.ageInfo.retained) {
-      sale.exclusion = pending ? 'Older than six months — recent-sales check incomplete' : 'Older than six months';
+      sale.exclusion = pending ? 'Older than 90 days — recent-sales check incomplete' : 'Older than 90 days';
       sale.odd = true;
     }
   }
@@ -13165,10 +13245,10 @@ function floorOwnBasis(cur = floorCur, projectedSales) {
   if (floorGsOutOfStock(cur)) checks.push('GameStop is confirmed out of stock online; its price is reference-only and does not set a minimum');
   const oldRetained = sales.filter(s => s.ageInfo?.retained);
   const oldExcluded = sales.filter(s => s.ageInfo && !s.ageInfo.retained);
-  if (oldRetained.length) checks.push(`${oldRetained.length} older sale${oldRetained.length === 1 ? '' : 's'} retained as slow-selling evidence: fewer than ${FLOOR_RECENT_SALE_MIN} valid matching sales found within six months. Review the age before labeling`);
+  if (oldRetained.length) checks.push(`${oldRetained.length} older sale${oldRetained.length === 1 ? '' : 's'} retained as slow-selling evidence: fewer than ${FLOOR_RECENT_SALE_MIN} valid matching sales found within 90 days. Review the age before labeling`);
   const historical = sales.filter(s => s.historicalInfo?.retained);
   if (historical.length) checks.push(`${historical.length} historical PriceCharting sale${historical.length === 1 ? '' : 's'} retained as unverified evidence. Automatic checks open eligible historical listings too; an Ended result is excluded at any age. Unreadable archives are checked once and remain subject to the slow-seller exception. Amber dates mark unverified history. Identity, condition, location, accepted-offer and price-outlier exclusions still apply`);
-  if (oldExcluded.length) checks.push(`${oldExcluded.length} sales older than six months excluded${oldExcluded.some(s => s.ageInfo.pending) ? '; recent-sales search incomplete, so slow-selling status is not established' : ''}`);
+  if (oldExcluded.length) checks.push(`${oldExcluded.length} sales older than 90 days excluded${oldExcluded.some(s => s.ageInfo.pending) ? '; recent-sales search incomplete, so slow-selling status is not established' : ''}`);
   if (sales.some(s => s.exclusion === 'Seller outside North America')) checks.push('Sales explicitly located outside North America are excluded. Canadian and other North American sales still include shipping; shipping cost alone never establishes location');
   if (sale?.directEbay && floorSaleLocation(sale) === 'unknown') checks.push('Selected direct eBay sale has no confirmed seller country; review its location. Shipping cost alone does not prove overseas origin');
   if (cur.gamestopStock?.mismatch || cur.gamestopStock?.title && (floorListingMismatch(cur.gamestopStock.title, cur.product) || floorGameMediaMismatch(cur.gamestopStock.title,cur.product))) checks.push('GameStop listing does not match this product or variant; its displayed price does not set a minimum');
@@ -13921,7 +14001,7 @@ function floorStandardHtml(b, currentSales = null) {
 const FLOOR_SALE_GROUPS = { abbreviation: 'Abbreviated titles needing review', game: 'Different game / sequel', variant: 'Edition / figure variant',
   foreign: 'Region / language mismatch', platform: 'Different platform', bundle: 'Bundles / extra items',
   condition: 'Condition / packaging', verification: 'Sale not verified / price unavailable',
-  age: 'Older than six months', location: 'Seller outside North America', outlier: 'Possible price outliers', other: 'Other excluded listings' };
+  age: 'Older than 90 days', location: 'Seller outside North America', outlier: 'Possible price outliers', other: 'Other excluded listings' };
 function floorSaleGroup(s) {
   if (s.unrelatedSuggestion) return 'suggestions';
   if (s.ageInfo?.pending || s.historicalInfo?.pending) return 'history';
@@ -13972,7 +14052,7 @@ function floorSaleTable(rows, b, selectable = true) {
   return `<table class="floor-sales"><tbody>${rows.map(s => `<tr${selectable ? ` data-sale="${s.i}"` : ''} class="${['sale', 'pcsale'].includes(b.from) && b.sale?.i === s.i ? 'picked' : ''}${s.odd || s.outlier ? ' odd' : ''}">
     <td class="num">${s.verification?.state === 'offer' ? `<s>${money(s.price)}</s><br><small>Paid price hidden</small>` : money(s.price)}${floorHighLimitNote(s,b)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay</span><br><small>${esc(floorHighSupportLabel(s))}</small>` : ''}${s.repeatedHigh ? '<br><small>Repeated listing details · counts once</small>' : ''}</td>
     <td>${s.url ? `<a href="${esc(floorOriginalSaleUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.titlePhoto ? ' <span class="badge info" title="' + esc(s.titlePhoto.detail || '') + '">' + esc(s.titlePhoto.label) + '</span>' : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
-    <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>${s.compHistory ? 'CompSniper Sold History' : 'Direct eBay'} · ${esc(s.conditionText)}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
+    <td class="muted">${floorSaleDateHtml(s)}${s.directEbay ? `<br>${s.compHistory ? 'CompSniper Sold History' : 'Direct eBay'} · ${esc(s.conditionText)}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included${s.shippingRecovered ? ' · matched listing' : s.shippingConflict ? ' · conflicting shipping, check total' : ''}` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
 function floorSalesHtml(cur, sales, b) {
   const { eligible, groups } = floorSalesSections(sales, b);
@@ -14007,7 +14087,7 @@ function floorLimitedHistoryHtml(cur, sales, b) {
   if (count >= FLOOR_RECENT_SALE_MIN) return '';
   const latest = comparable.map(s => s.date).sort().pop();
   const pending = floorHistoryIncomplete(cur);
-  return `<p class="muted small-print"><strong>Limited sales history</strong> · ${count} usable matching sale${count === 1 ? '' : 's'} found in six months${latest ? ` · Latest matching sale: <span${latest < cutoff ? ' class="floor-sale-date-old"' : ''}>${esc(latest)}</span>` : ''}${pending ? ' · Search incomplete' : ''}${b.from === 'pricecharting' ? ` · PriceCharting average fallback: ${money(b.basis)}` : ''}. Review before labeling.</p>`;
+  return `<p class="muted small-print"><strong>Limited sales history</strong> · ${count} usable matching sale${count === 1 ? '' : 's'} found in 90 days${latest ? ` · Latest matching sale: <span${latest < cutoff ? ' class="floor-sale-date-old"' : ''}>${esc(latest)}</span>` : ''}${pending ? ' · Search incomplete' : ''}${b.from === 'pricecharting' ? ` · PriceCharting average fallback: ${money(b.basis)}` : ''}. Review before labeling.</p>`;
 }
 function onFloorSalesToggle(e) {
   const detail = e.target, key = detail.dataset?.saleGroup;
