@@ -677,6 +677,46 @@ async function checkScarfaceShortSearch() {
   changedId.product={...scarface,id:'902'};
   for(const item of [expired,renamed,changed,changedId])
     assert.deepEqual(await retryScan(item),[1],'Never borrow progress for another search, product, grade or expired window');
+  // Each explicit refresh should fetch identical clean ranked pages once.
+  // Editions must still select their own matches and request further pages.
+  for (const mode of ['fresh','wrong-market','stale','missing-url','partial','wrong-order','malformed']) {
+    const item={...base(),sales:{cib:[]},directEbay:null};
+    const date=new Date().toISOString().slice(0,10);
+    const primary={...sold,date,conditionText:'Pre-Owned'};
+    const regular={...primary,id:'356524439975',url:'https://www.ebay.com/itm/356524439975',title:'The Order 1886 PS4 CIB'};
+    const pages=[];
+    const scan=async()=>{
+      invoke(ctx,'prepareFloorSearchRetry',item);
+      await invoke(ctx,'runFloorEbaySearch',item,()=>{},()=>false,{search:async(q,page,refresh)=>{
+        assert.equal(refresh,true);
+        pages.push(page);
+        const response={...ready([page===1?primary:regular]),page,more:page===1,
+          url:invoke(helperUrls,'ebaySearchUrl',q,page),checkedAt:Math.floor(Date.now()/1000)};
+        if (pages.length===1) {
+          if(mode==='wrong-market') response.url=invoke(helperUrls,'ebaySearchUrl',q,page,'price',true);
+          if(mode==='stale') response.checkedAt-=300;
+          if(mode==='missing-url') delete response.url;
+          if(mode==='partial') response.partial=true;
+          if(mode==='wrong-order') response.order='recent';
+          if(mode==='malformed') response.sales.push({...primary,price:0});
+        }
+        return response;
+      }},null,null);
+    };
+    await scan();
+    const retry=['partial','wrong-order','malformed'].includes(mode);
+    assert.deepEqual(pages,mode==='fresh'?[1,2]:retry?[1,1,1,2]:[1,1,2],mode);
+    const {result,standard}=item.directEbay;
+    assert.equal(result.pages,1);
+    assert.equal(standard.result.pages,2);
+    assert.ok(result.stoppedAtMatch && standard.result.stoppedAtMatch);
+    if(mode==='fresh'){
+      assert.notEqual(result.sales[0],standard.result.sales[0]);
+      assert.equal(standard.result.rankedStart,result.rankedStart);
+      await scan();
+      assert.deepEqual(pages,[1,2,1,2],'The next explicit refresh gets new pages');
+    }
+  }
   // A disconnect on the baseline search must leave the edition alone.
   const edition={...base(),sales:{cib:[]},directEbay:null};
   const comparePages=[];

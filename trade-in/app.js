@@ -7018,6 +7018,10 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
   const stopped = () => cancelled() || cur.directEbay !== state || cur.condition !== condition || cur.typed != null || floorQuickPricing(cur);
   const cacheWrites = [];
   let comparing = false;
+  // An explicit refresh bypasses the helper cache. A standard edition
+  // often uses exactly the same ranked URL as the selected release.
+  // Share only fresh raw pages within this run, never the filtering result.
+  const editionPages = new Map();
   progress();
   const read = async (product, evidence = {}, seed = null) => {
     delete state.resumedPages;
@@ -7030,6 +7034,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
     // Keep coverage that depended on an alternate query local to this card.
     const supplemental = product === cur.product && state.shortSearch?.sales?.length ? state.shortSearch : null;
     let rankedStart = seed?.rankedStart ?? Date.now();
+    let reusedEditionPage = false;
     // Brackets are stripped from real search queries. Keep readable rows from a
     // scan with skipped cards isolated from complete evidence, including for older clients.
     const reviewParams = { ...params, query: '[unreadable cards] ' + cacheQuery };
@@ -7084,7 +7089,7 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
         }
         sales=offerMarks.protect(sales);
       }
-      if (supplemental || seed?.localResume || !destination || stopped() || sales.length > FLOOR_EBAY_CACHE_MAX_ROWS || startAt == null) return;
+      if (supplemental || seed?.localResume || reusedEditionPage || !destination || stopped() || sales.length > FLOOR_EBAY_CACHE_MAX_ROWS || startAt == null) return;
       try {
         await cacheRequest(FLOOR_EBAY_CACHE_ROUTE, { method: 'POST', params: unreadable ? reviewParams : params, signal: AbortSignal.timeout(5000),
           body: { revision: destination.entry?.revision ?? null, startedAt: startAt, mode, sales, coverageId, more } });
@@ -7215,11 +7220,32 @@ async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => fa
       };
       // A failed incremental refresh uses the same single delayed retry
       // as a ranked error page. Do not open two more pages after an outage.
+      const sharedUrl = forceRankedSearch && standard && !seed && !retry
+        ? floorEbaySearchUrl(query, null, product, page) : null;
+      const shared = comparing && sharedUrl && (page === 1 || reusedEditionPage)
+        && !state.result.partial && editionPages.get(sharedUrl);
+      const now = Math.floor(Date.now() / 1000);
       if (recentOutage) { value = recentOutage; recentOutage = null; }
+      else if (shared && !floorSearchOnHold && !cur.marketWindow?.ebayController?.signal.aborted
+        && shared.checkedAt <= now && now - shared.checkedAt < 60) {
+        value = shared;
+        // Keep the original age. A second cache lookup must not give the
+        // first scan's evidence a newer shared timestamp or checkpoint.
+        result.rankedStart = state.result.rankedStart;
+        result.localResume = true;
+        reusedEditionPage = true;
+      }
       // Explicit search retries must also bypass the extension's cached
       // success or timeout. Ordinary lookups still share its cached pages.
       else try { value = await helper.search(query, page, !!state.refreshPages, cur.marketWindow?.ebayController?.signal); } catch (_) { value = null; }
       if (stopped()) return result;
+      if (!comparing && sharedUrl && page <= 10 && editionPages.size === page - 1 && validPage(value, page)
+        && value.url === sharedUrl && Number.isSafeInteger(value.checkedAt)
+        && value.checkedAt >= now && value.checkedAt <= Math.floor(Date.now() / 1000)
+        && !value.serviceError && !value.disconnected && !value.paused && !value.partial && !value.skipped
+        && floorEbayPageSales(value).length === value.sales.length) {
+        editionPages.set(sharedUrl, { ...value, sales:value.sales.map(row => ({...row})) });
+      }
       // Retry a dropped handshake once, including on later pages. Never
       // send a fresh-page command to a helper that lacks that capability.
       // One unreadable card on an otherwise useful page is common. Keep
