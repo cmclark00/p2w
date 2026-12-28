@@ -64,25 +64,27 @@ function comp_cached(string $request): ?array {
   return ($entry['expires'] ?? 0) > time() && is_array($entry['data'] ?? null) ? $entry['data'] : null;
 }
 
-function comp_reserve(): void {
-  $lock = @fopen(data_path('compsniper.lock'), 'c');
-  if (!$lock || !flock($lock, LOCK_EX)) fail(503, 'CompSniper usage unavailable.');
+// Cache housekeeping is best effort and never gates a lookup.
+function comp_clean_cache(): void {
+  $name = data_path('compsniper-cleanup.lock');
+  $lock = @fopen($name, 'c+');
+  if (!$lock) return;
   try {
+    if (!flock($lock, LOCK_EX | LOCK_NB)) return;
     $day = gmdate('Y-m-d');
-    $usage = read_json('compsniper-budget.json');
-    $count = ($usage['day'] ?? '') === $day ? $usage['count'] : 0;
-    if ($count >= 250) fail(429, 'Shop daily CompSniper limit reached.');
-    write_atomic('compsniper-budget.json', json_encode(['day'=>$day,'count'=>$count+1]));
-    if (!$count) {
-      foreach (glob(data_path('comp-v2-*.json*')) ?: [] as $path)
-        if (@filemtime($path) < time()-172800) @unlink($path);
+    if (fread($lock, 10) === $day) return;
+    foreach (glob(data_path('comp-v2-*.json*')) ?: [] as $path) {
+      $modified = @filemtime($path);
+      if ($modified !== false && $modified < time()-172800) @unlink($path);
     }
+    rewind($lock);
+    fwrite($lock, $day);
   } finally {
     fclose($lock);
   }
 }
 
-function comp_lookup(array $in, string $key): array {
+function comp_lookup(array $in, string $key, ?callable $fetch = null): array {
   if ($key === '') fail(409, 'A manager needs to save the CompSniper key in Settings.');
   $request = comp_request($in);
   $fresh = ($in['fresh'] ?? false) === true;
@@ -94,8 +96,8 @@ function comp_lookup(array $in, string $key): array {
   try {
     $hit = $fresh ? null : comp_cached($request);
     if ($hit !== null) return ['cached'=>true, 'data'=>$hit];
-    comp_reserve();
-    $data = comp_fetch($request, $key);
+    comp_clean_cache();
+    $data = ($fetch ?? 'comp_fetch')($request, $key);
     $ttl = isset($in['itemId']) ? (($data['status'] ?? '') === 'active' ? 3600 : 86400) : 21600;
     $name = comp_cache_name($request);
     write_atomic($name, json_encode(['expires'=>time()+$ttl, 'data'=>$data], JSON_INVALID_UTF8_SUBSTITUTE));

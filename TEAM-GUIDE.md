@@ -923,12 +923,12 @@ the reply was interrupted. Selecting a game again starts a fresh count.
 Managers can select **Test without cache** before starting a lookup to
 measure fresh CompSniper costs in that tab. It bypasses the shop's CompSniper
 cache and asks Chrome for fresh original checks. Each request can use a
-credit. The shop limit still applies. Turn it off or reload after testing.
+credit. Turn it off or reload after testing.
 
 Searches send a game query and date range. Detail checks send the listing ID.
 Allow one credit per uncached page or successful listing check. The shop
 shares six-hour searches, one-hour active item details and 24-hour closed
-item details, with a limit of 250 uncached attempts per UTC day.
+item details. All registers share the provider's monthly allowance and rate limits.
 
 Managers can switch **Use AI pricing** on or off under **Settings → AI floor pricing**.
 Turning it off keeps the saved key. For first-time setup, open **OpenAI project key**,
