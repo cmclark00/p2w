@@ -903,9 +903,11 @@ North American location. Use **Search with browser helper**
 for another comparison. Quick pricing, hardware and figures keep their existing
 rules. Only a single-unit Sold History amount can set a price through CompSniper.
 The item page supplies condition, seller, description and up to ten photos.
-Full research checks up to three broad pages, a focused search when needed,
-and up to 240 sold listings ranked by delivered price. Up to two title searches
-can recover missing sales. The calculator checks up to five recent matches.
+Full research starts with one Sold History page and up to 240 sold listings
+ranked by delivered price. Extra pages and focused searches run only for
+thin coverage or missing high sales. Up to two title searches can recover
+missing transactions. A higher unconfirmed listing triggers a review warning.
+The calculator checks up to five recent matches.
 When Sold History omits shipping, the same seller's matching sold listing can
 confirm free delivery or a USD charge at the same price. Review conflicting
 or unknown postage. Grouped averages and manual JSON imports
@@ -916,6 +918,11 @@ since you selected this game, split into searches and individual listings.
 Condition comparisons and manual checks count toward this total.
 Cached requests cost zero. An unconfirmed request may have been charged if
 the reply was interrupted. Selecting a game again starts a fresh count.
+
+Managers can select **Test without cache** before starting a lookup to
+measure fresh CompSniper costs in that tab. It bypasses the shop's CompSniper
+cache and asks Chrome for fresh original checks. Each request can use a
+credit. The shop limit still applies. Turn it off or reload after testing.
 
 Searches send a game query and date range. Detail checks send the listing ID.
 Allow one credit per uncached page or successful listing check. The shop

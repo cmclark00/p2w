@@ -6901,6 +6901,7 @@ function floorOriginalMatches(item, params, now) {
 async function floorReadOriginal(cur, helper, url, retry, fresh, sale) {
   const signal = cur.marketWindow?.ebayController?.signal;
   const params = floorItemCacheKey(sale);
+  fresh ||= !!cur.compUsage?.fresh;
   const automatic = !fresh && !retry && !cur.forceRankedEbaySearch && !cur.directEbay?.refreshPages;
   if (params && automatic && !signal?.aborted) {
     try {
@@ -6982,12 +6983,13 @@ let compEnabled = false;
 // One meter per selected game, shared with its CIB and standard-edition checks.
 // Count individual replies so concurrent searches at other registers don't leak in.
 function compMeter(cur) {
-  return cur.compUsage ||= {used:0,cached:0,pending:0,unknown:0,details:0};
+  return cur.compUsage ||= {fresh:isManager() && !!document.querySelector('#compFresh')?.checked,used:0,cached:0,pending:0,unknown:0,details:0};
 }
 function compCreditLabel(m) {
   return 'CompSniper · ' + m.used + (m.used === 1 ? ' credit' : ' credits')
     + (m.used ? ' ('+(m.used-m.details)+' search, '+m.details+' listing)' : '')
     + (m.cached ? ' · '+m.cached+' cached' : '')
+    + (m.fresh ? ' (uncached)' : '')
     + (m.pending ? ' · checking…' : '')
     + (m.unknown ? ' · '+m.unknown+' unconfirmed' : '');
 }
@@ -7005,7 +7007,7 @@ async function compMeteredRequest(cur, request, route, options) {
   meter.pending++;
   update();
   try {
-    const result = await request(route,options);
+    const result = await request(route,meter.fresh ? {...options,body:{...options.body,fresh:true}} : options);
     if (result?.cached === true) meter.cached++;
     else if (result?.cached === false) {
       meter.used++;
@@ -7146,58 +7148,83 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
       return false;
     }
   };
+  // Sold History isn't sorted by price. Always compare against ranked sold
+  // cards, which also supply condition, location and shipping for verification.
   const broad = {keyword,sort:'quantityAscending'};
-  const [next] = await Promise.all([page(broad),optional({keyword,sort:'ranked'})]);
-  if (next) {
-    const focus = condition === 'cib' && /\bPS[12]$/i.test(keyword)
-      && !/\[|greatest hits|platinum|black label/i.test(product['product-name']) && !floorAllowsOverseasSellers(product);
-    const [third] = await Promise.all([optional({...broad,page:2}),
-      optional({keyword:focus ? keyword+' Black Label CIB' : keyword,sort:'lastSoldDescending'})]);
-    more = third && await optional({...broad,page:3});
-  }
-  const delivered = row => {
-    const item = listings.get(row.id);
-    const estimated = item?.shippingType === 'paid' && item.shippingCurrency === 'USD' ? Math.round(Number(item.shippingPrice)*100) : 0;
-    return row.price + (row.shipping ?? (estimated || 0)); // Ranking only. Confirm identity before applying postage.
-  };
+  [more] = await Promise.all([page(broad),optional({keyword,sort:'ranked'})]);
+  const focus = condition === 'cib' && /\bPS[12]$/i.test(keyword)
+    && !/\[|greatest hits|platinum|black label/i.test(product['product-name']) && !floorAllowsOverseasSellers(product);
+  const complete = row => condition !== 'cib' || /\b(cib|complete|manual)\b/i.test(row.title);
+  const delivered = row => row.price + (row.shipping || 0);
   const rank = (a,b)=>delivered(b)-delivered(a);
-  // Look up the highest missing candidates by title. Never treat the displayed
-  // price as the accepted amount or let a different listing supply the price.
-  const threshold = delivered([...matches.values()].sort(rank)[4] || {price:0});
-  const titles = new Set();
-  const complete = item => condition === 'cib' && /\b(cib|complete|manual)\b/i.test(item.title);
-  for (const item of [...listings.values()].sort((a,b)=>Number(complete(b))-Number(complete(a)))) {
-    if (item.condition && !(condition === 'new' ? /^(Brand New|New)$/i.test(item.condition) : floorEbayUsedCondition(item.condition))) continue;
+  const eligible = card => card && (floorAllowsOverseasSellers(product) || floorSaleLocation(card) !== 'outside-north-america');
+  const recent = () => [...matches.values()].filter(r=>r.isoDate>=cutoff)
+    .map(r=>compSearchCard(r,listings.get(r.id),condition)).filter(eligible).sort(rank);
+  const ranked = [];
+  for (const item of listings.values()) {
     const row = {id:item.itemId,title:item.title,count:1,isoDate:item.endedAt,price:Math.round(item.soldPrice*100)};
-    if (matches.has(row.id) || row.price+Math.round((Number(item.shippingPrice)||0)*100) < threshold
-        || !compCandidate(row,product,condition)) continue;
-    const title = row.title.replace(/[^a-z0-9 ]/gi,' ').replace(/\s+/g,' ').trim();
-    if (title && title.length <= 200) titles.add(title);
-    if (titles.size === 2) break;
+    if (!compCandidate(row,product,condition)) continue;
+    const card = compSearchCard(row,item,condition);
+    if (eligible(card)) ranked.push(card);
   }
-  await Promise.all([...titles].map(keyword=>optional({keyword,sort:'lastSoldDescending'})));
-  const collect = (rows,limit) => {
-    for (const row of rows) {
-      const card = compSearchCard(row,listings.get(row.id),condition);
-      if (!card) continue;
-      if (!floorAllowsOverseasSellers(product) && floorSaleLocation(card) === 'outside-north-america') continue;
-      sales.push(card);
-      if (sales.length >= limit) break;
-    }
+  ranked.sort(rank);
+  // Protect the potential winner and the sale needed to corroborate it.
+  // A displayed offer is a lead only. It can never become the transaction price.
+  const missing = () => {
+    const rows = recent();
+    const floor = rows.length < FLOOR_RECENT_SALE_MIN ? 0 : delivered(rows[1]);
+    // Preserve a third complete copy when a higher sale may fail verification.
+    const reserve = rows.filter(complete)[2];
+    return ranked.filter(card=>!matches.has(card.id) && (delivered(card)>=floor
+      || complete(card) && (!reserve || delivered(card)>delivered(reserve))));
   };
-  collect([...matches.values()].sort(rank),5);
+  const thin = () => recent().length < FLOOR_RECENT_SALE_MIN;
+  const blind = () => ranked.length < FLOOR_RECENT_SALE_MIN || !recent().some(card=>listings.has(card.id));
+  // Resolve one or two high leads directly. When there are many, try a
+  // focused page first, then reassess the remaining gap before paying again.
+  if (more && (thin() || blind() || missing().length > 2
+      || focus && recent().filter(card=>complete(card) && /\bblack label\b/i.test(card.title)).length < 2)) {
+    await optional({keyword:focus ? keyword+' Black Label CIB' : keyword,sort:'lastSoldDescending'});
+  }
+  const titles = new Set();
+  const queryFor = card=>card.title.replace(/[^a-z0-9 ]/gi,' ').replace(/\s+/g,' ').trim();
+  for (let n=0;n<2;n++) {
+    const gaps = missing();
+    const priority = gaps.filter(complete);
+    const lead = (priority.length ? priority.concat(gaps) : gaps)
+      .map(queryFor)
+      .find(title=>title && title.length<=200 && !titles.has(title) && title!==keyword);
+    if (!lead) break;
+    titles.add(lead);
+    await optional({keyword:lead,sort:'lastSoldDescending'});
+  }
+  for (let n=2;more && n<=3;n++) {
+    const rows = recent();
+    // Avoid paging through the same broad query to chase a lead already
+    // searched by title. Keep it visible as unresolved if still higher.
+    const reserve = rows.filter(complete)[2];
+    const uncovered = !rows.length || missing().some(card=>!titles.has(queryFor(card)) && delivered(card)>=delivered(rows[0]));
+    const fallbackGap = condition === 'cib' && missing().some(card=>complete(card)
+      && titles.has(queryFor(card)) && (!reserve || delivered(card)>delivered(reserve))
+      && rows[0] && delivered(card)<delivered(rows[0]));
+    if (!thin() && !blind() && !fallbackGap && !(n === 2 && uncovered)) break;
+    more = await optional({...broad,page:n});
+  }
+  sales.push(...recent().slice(0,5));
+  const unresolvedHigh = missing().some(card=>!sales.length || delivered(card)>=delivered(sales[0]));
   if (stopped()) return null;
   if (!more && !failed && sales.length < FLOOR_RECENT_SALE_MIN) {
     backup = true;
     onBackup();
     const history = {keyword,sort:'lastSoldDescending',backup:true};
     if (await optional(history) && matches.size < 6) await optional({...history,page:2});
-    collect([...matches.values()].filter(r=>r.isoDate<cutoff).sort((a,b)=>b.isoDate.localeCompare(a.isoDate)),sales.length+3);
+    sales.push(...[...matches.values()].filter(r=>r.isoDate<cutoff).sort((a,b)=>b.isoDate.localeCompare(a.isoDate))
+      .map(r=>compSearchCard(r,listings.get(r.id),condition)).filter(eligible).slice(0,3));
   }
   if (!sales.length || stopped()) return null;
   const issues = failed ? [{code:'unreadable'}] : [];
   const shippingReview = sales.some(s=>s.shippingConflict || s.shipping == null);
-  return {state:'ready',compHistory:true,pages,scanned,grouped,cached,sales,issues,more,backup,shippingReview,partial:failed,
+  return {state:'ready',compHistory:true,pages,scanned,grouped,cached,sales,issues,more,backup,shippingReview,unresolvedHigh,partial:failed,
     checkedAt:Math.floor(Date.now()/1000),reason:'Single-unit Sold History amounts only. Grouped averages excluded.'};
 }
 
@@ -7799,6 +7826,7 @@ function floorSearchReviewWarnings(cur) {
     [shortError, 'Short search: ', cur.product]]
     .flatMap(([result, prefix, product]) => [...floorSearchWarnings(result, product),
       ...(result?.backup || (prefix === '' && cur.compBackupCondition && cur.compBackupCondition === cur.condition && !result?.compHistory) ? [{label:'3-year backup',detail:'Fewer than three recent matches. Review older sales before labeling.'}] : []),
+      ...(result?.unresolvedHigh ? [{label:'Higher listing unconfirmed',detail:'A higher ranked listing lacks a matching single-unit transaction. Check Seller Hub before labeling.'}] : []),
       ...(result?.shippingReview ? [{label:'Check shipping',detail:'Shipping is missing or conflicting. Check the delivered price before labeling.'}] : [])].map(w => ({ label: prefix + w.label, detail: prefix + w.detail })));
 }
 // Count the listing IDs available to the matcher, including suggestions
@@ -8447,7 +8475,7 @@ function floorBasis(cur = floorCur, display = null) {
   if (cur.typed != null) return b;
   const searchReview = cur.directEbay && !cur.directEbay.loading && (!!floorShortSearchIssues(cur.directEbay.shortSearch)
     || !!cur.compBackupCondition && cur.compBackupCondition === cur.condition
-    || [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial || r.backup || r.shippingReview));
+    || [cur.directEbay.result, cur.directEbay.standard?.result].filter(Boolean).some(r => r.state !== 'ready' || r.partial || r.backup || r.unresolvedHigh || r.shippingReview));
   const review = !!state?.serviceError || multiSold || historical || searchReview || photoReview || !!skipped || exhausted || !!(driver && driver.sale.verification?.state !== 'sold' && (driver.risky || state));
   const gapSupport = !checking && floorPriceGapSupport(cur, b, ownRows, standardRows);
   if (gapSupport) {
@@ -14520,6 +14548,11 @@ function compDetails(v) {
 
 function compSettings(enabled) {
   compEnabled = enabled;
+  const fresh = $('#compFresh');
+  if (fresh) {
+    fresh.parentElement.hidden = !enabled || !isManager();
+    fresh.checked = false;
+  }
   $('#compHelp').textContent = enabled ? 'Use Newest first to include recent grouped listings. Each lookup replaces this view.'
     : 'A manager can connect the API in Settings. Local exports work without a key.';
   $('#compStatus').textContent = enabled ? 'Key saved · Ready for on-demand checks' : 'No key saved · Local imports available';

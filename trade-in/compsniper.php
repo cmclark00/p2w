@@ -84,13 +84,14 @@ function comp_reserve(): void {
 function comp_lookup(array $in, string $key): array {
   if ($key === '') fail(409, 'A manager needs to save the CompSniper key in Settings.');
   $request = comp_request($in);
-  $hit = comp_cached($request);
+  $fresh = ($in['fresh'] ?? false) === true;
+  $hit = $fresh ? null : comp_cached($request);
   if ($hit !== null) return ['cached'=>true, 'data'=>$hit];
   // Lock only this request bucket, so different registers can read different items concurrently.
   $lock = @fopen(data_path('comp-'.substr(hash('sha256',$request),0,2).'.lock'), 'c');
   if (!$lock || !flock($lock, LOCK_EX)) fail(503, 'Could not lock CompSniper lookup.');
   try {
-    $hit = comp_cached($request);
+    $hit = $fresh ? null : comp_cached($request);
     if ($hit !== null) return ['cached'=>true, 'data'=>$hit];
     comp_reserve();
     $data = comp_fetch($request, $key);

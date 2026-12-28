@@ -266,6 +266,7 @@
           <span id="floorHelperStatus" class="floor-helper-status" role="status" aria-live="polite">Checking helper…</span>
           <a class="btn small" href="gamestop-stock-helper.zip?v=1.1.28" download>Download helper</a>
           <button type="button" id="floorSearchHold" class="btn small" aria-pressed="false">Pause eBay searches</button>
+          <label hidden class="small-print" title="Manager test for new lookups in this tab. Each request can use a credit. Reload to turn off."><input type="checkbox" autocomplete="off" id="compFresh"> Test without cache (uses credits)</label>
           <details id="floorHelperUpdateHelp" class="floor-helper-help">
             <summary>Install / update</summary>
             <p><strong>First install:</strong> Extract the ZIP to a permanent folder. Open <code>chrome://extensions</code>, enable <strong>Developer mode</strong>, then <strong>Load unpacked</strong> and select the folder containing <code>manifest.json</code>.</p>
@@ -762,6 +763,6 @@
   <script src="stock-helper-client.js?v=20261214-helper121"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20261228-helper-first"></script>
+  <script src="app.js?v=20261228-adaptive"></script>
 </body>
 </html>

@@ -33,6 +33,7 @@ $store['compsniper-budget.json'] = ['day'=>gmdate('Y-m-d'),'count'=>250];
 $store[comp_cache_name($request)] = ['expires'=>time()+60,'data'=>['results'=>[]]];
 try {
   if (!comp_lookup($q,'test')['cached']) throw new Exception('Expected cached page');
+  expect_error(429,fn()=>comp_lookup($q+['fresh'=>true],'test'));
   expect_error(429, fn()=>comp_lookup(['itemId'=>'356524439975'],'test'));
   $store[comp_cache_name($request)]['expires'] = time()-1;
   expect_error(429, fn()=>comp_lookup($q,'test'));

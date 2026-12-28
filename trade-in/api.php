@@ -1473,7 +1473,9 @@ switch ("$method $route") {
   case 'POST floor/compsniper':
     require_role('staff');
     require_once __DIR__ . '/compsniper.php';
-    respond(200, comp_lookup(json_body(), config()['compSniperKey'] ?? ''));
+    $lookup = json_body();
+    if (($lookup['fresh'] ?? false) === true) require_role('manager');
+    respond(200, comp_lookup($lookup, config()['compSniperKey'] ?? ''));
 
   case 'GET floor/ai-usage':
     require_role('manager');
