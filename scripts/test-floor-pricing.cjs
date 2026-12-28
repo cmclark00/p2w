@@ -603,6 +603,32 @@ test('A known distinct catalog title blocks a mistaken AI restoration on the sam
     assert.equal(invoke('floorSaleListingMismatch',{title:name+' 2 Disc '+platform},p,name+' 2 Disc '+platform,true),null);
   }
 });
+test('Explicit release regions, disclaimers and applied translations stay distinct', () => {
+  for(const [name,platform,tag] of [
+    ['Tekken 3','Playstation','PS1'],['Grandia','Playstation','PS1'],['Panzer Dragoon','Sega Saturn','Sega Saturn'],
+    ['Tekken 4','Playstation 2','PS2'],['Kingdom Hearts','Playstation 2','PS2']
+  ]) {
+    const domestic={'product-name':name,'console-name':platform};
+    const japan={...domestic,'console-name':'JP '+platform};
+    const groups=[
+      [domestic,['USA Not PAL','NTSC-U/C Not Japanese','US Version Not An Import','USA English Subtitles',
+        'Not a Fan Translation','Fan Translation Manual']],
+      [japan,['JAP Version','JAP Edition','JAP Import','JAP','Region Free JAP']],
+      [null,['USA PAL Not Japanese','Ships From USA Not PAL','USA Not PAL No Disc','JAP Version USA',
+        'JAP Version + Extra Game','Not JAP Version','Fan Translation','English Patched',
+        'English Patch Applied','Japan English Fan Translation','English Translation Patch']]
+    ];
+    for (const [wanted,notes] of groups) for (const note of notes) {
+      const title=name+' '+tag+' CIB '+note, sale={title,price:2800};
+      for (const product of [domestic,japan]) {
+        const cur={product,condition:'cib',sales:{cib:[sale]}};
+        assert.equal(invoke('floorQuickSales',{...cur,quickSales:cur})[0].odd,product!==wanted,title);
+        for (const reviewed of [false,true])
+          assert.equal(!!invoke('floorSaleListingMismatch',sale,product,title,reviewed),product!==wanted,title);
+      }
+    }
+  }
+});
 test('A trailing reprint disclaimer is not a positive edition label', () => {
   for (const [name,platform,tag,label] of [
     ['Halo 2','Xbox','Xbox','Platinum Hits'],['Gears of War','Xbox 360','Xbox 360','Platinum Hits'],

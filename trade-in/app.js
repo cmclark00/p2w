@@ -6791,7 +6791,16 @@ async function floorPacedEbayRead(helper, signal, request, pauses = floorEbayPau
       return {state:'unknown', serviceError:true, reason:'ebay-service-error', paused:true, sales:[]};
     }
     if (!gate.wait) break;
-    await gate.wait;
+    // Cancel just this waiter. Another scan may still own the recovery
+    // probe and must retain its place until the helper replies.
+    if (!signal?.addEventListener) await gate.wait;
+    else {
+      let stop;
+      const cancelled = new Promise(resolve => { stop = () => resolve(); });
+      signal.addEventListener('abort', stop, {once:true});
+      try { await Promise.race([gate.wait, cancelled]); }
+      finally { signal.removeEventListener('abort', stop); }
+    }
   }
   if (signal?.aborted) return {state:'unknown', reason:'cancelled'};
   let release;
@@ -10960,6 +10969,21 @@ function floorReleaseWording(title,p) {
  if (floorDownloadOnly(title,p)) return {issue:'Digital voucher, physical game unconfirmed'};
  if(typeof title!=='string'||!p||floorToyFamily(p)||floorIsHardware(p))return {title};
  const system=floorGamePlatform(p);
+ // Seller shorthand for Japanese packaging must pass the same checks as
+ // JPN. A domestic release may explicitly rule out another market.
+ if (/\bjap\b/i.test(title) && !/\bjap\b/i.test(p['product-name']))
+   title=title.replace(/\bjap\b(?=\s*(?:ver(?:sion)?\b|edition\b|import\b|ntsc\b|release\b|cib\b|[.! )\]]*$))/gi,'JPN');
+ if (/\b(?:usa|ntsc[ -]?u(?:\/?c)?|us (?:version|release|edition))\b/i.test(title)
+   && !/\b(?:non|not|from|in|to|seller)[ -]+(?:an? |the )?(?:usa?|ntsc)\b/i.test(title)
+   && /\bnot\b/i.test(title) && !floorAllowsOverseasSellers(p))
+   title=title.replace(/\bnot\s+(?:(?:an?|the)\s+)?(?:pal|japanese|import)(?:\s+(?:version|release|edition))?[.! )\]]*$/i,' ');
+ // An explicitly fan-translated copy is different from an original with
+ // English subtitles. A translated manual alone doesn't change the disc.
+ const translation = /\b(?:fan (?:translated|translation)|english (?:patched|translation patch|patch applied))\b(?= *(?:$|(?:game|copy|disc|cart|cartridge|version|cib|tested|working)\b))/;
+ if (/^(?:playstation(?: [12])?|ps[12]|psx|(?:sega )?(?:saturn|dreamcast))$/.test(system)
+   && /\b(?:fan|english)\b/i.test(title) && !/\b(?:translation|translated|patch(?:ed)?)\b/i.test(p['product-name'])
+   && translation.test(norm(title).replace(/\b(?:not|no|without|isn t|isnt) (?:a |an )?(?:fan|english)\b/g,' ')))
+   return {issue:'Translated or patched copy — check original release'};
  // Preserve the media, print and condition evidence when sellers abbreviate
  // packaging or append catalog details to a PS1/PS2 title.
  if (/^(?:playstation(?: [12])?|ps[12]|psx)$/.test(system)) {

@@ -124,6 +124,23 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     ctx.api=savedApi;
   }
   const errorPage={state:'unknown',reason:'ebay-service-error'};
+  for (const recovered of [false,true]) {
+    const helper={}, pauses=new WeakMap(), controller=new AbortController();
+    pauses.set(helper,{until:Date.now()-1});
+    let finish, reads=0;
+    const probe=invoke('floorPacedEbayRead',helper,null,()=>new Promise(resolve=>{finish=resolve;}),pauses);
+    const queued=signal=>invoke('floorPacedEbayRead',helper,signal,async()=>{reads++;return {state:'ready'};},pauses);
+    const cancelled=queued(controller.signal), sibling=queued(null);
+    controller.abort();
+    const early=await Promise.race([cancelled,new Promise(resolve=>setImmediate(()=>resolve(null)))]);
+    assert.equal(early?.reason,'cancelled','An aborted waiter must settle before the other scan replies');
+    assert.equal(reads,0,'Cancelling a waiter does not unlock another scan');
+    finish(recovered ? {state:'ready'} : errorPage);
+    await probe;
+    const reply=await sibling;
+    assert.equal(reads,recovered?1:0);
+    assert.equal(recovered?reply.state:reply.paused,recovered?'ready':true);
+  }
   {
     const c=cur({...product,'product-name':'Attack on Titan','cib-price':2624},[]);
     const card={id:'940040904235',url:'https://www.ebay.com/itm/940040904235',
