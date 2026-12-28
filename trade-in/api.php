@@ -1509,6 +1509,19 @@ switch ("$method $route") {
     save_config($cfg);
     respond(200, ['enabled' => floor_ai_enabled($cfg), 'keySaved' => !empty($cfg['floorAiKey'])]);
 
+  case 'POST floor/sale-import':
+    require_role('staff');
+    require_once __DIR__.'/sale-import.php';
+    require_once __DIR__.'/ebay-sales-cache.php';
+    require_once __DIR__.'/ebay-cache-upstream.php';
+    try {
+      respond(200,sale_import_step(data_dir(),time(),static function($params) {
+        [$status,$data]=ebay_cache_exchange('GET',$params,true);
+        return $status===200 ? ($data['item'] ?? []) : null;
+      }));
+    } catch (Throwable $e) { fail(503,'History import paused. Retry to resume.'); }
+    break;
+
   case 'GET floor/sale-library':
   case 'POST floor/sale-library':
     require_role('staff');

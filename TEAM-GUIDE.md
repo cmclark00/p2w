@@ -895,7 +895,7 @@ checks by game, platform or condition without starting market research.
 Open a game and select a listing, or choose **View listing** on a sale
 during research. Review item price, shipping, photos, seller text and any
 exclusion notes. Opening the viewer costs no CompSniper credits. Photos
-use saved links and can expire. Missing evidence stays marked unavailable.
+use saved links and can expire. Missing evidence stays marked unavailable. Use Recover saved sales to run or resume the one-time import from price history. Records marked Reference only cannot set prices.
 
 Full game research saves up to 120 recent checks per catalog game and
 condition across registers. A matching verified single sale can be reused

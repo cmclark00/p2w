@@ -1,6 +1,10 @@
 <?php
 // The browser uses the normal staff API. Only this server sees the upstream credential.
 function ebay_sales_cache_upstream(string $method, array $query, bool $original = false): void {
+  [$status,$data] = ebay_cache_exchange($method,$query,$original);
+  respond($status,$data);
+}
+function ebay_cache_exchange(string $method, array $query, bool $original): array {
   $config = read_json('ebay-cache-upstream.json');
   $url = $config['url'] ?? '';
   $token = $config['token'] ?? '';
@@ -8,7 +12,7 @@ function ebay_sales_cache_upstream(string $method, array $query, bool $original 
   if (!$parts || ($parts['scheme'] ?? '') !== 'https' || ($parts['path'] ?? '') !== '/cache'
     || isset($parts['user']) || isset($parts['pass']) || isset($parts['query']) || isset($parts['fragment'])
     || !is_string($token) || !preg_match('/^[a-f0-9]{64}$/D', $token)) {
-    fail(503, 'Shared eBay cache is unavailable.');
+    return [503,['status'=>'error','error-message'=>'Shared eBay cache is unavailable.']];
   }
   $params = array_intersect_key($query, array_flip($original ? ['item', 'date', 'price'] : ['id', 'query', 'condition']));
   if ($original) ebay_item_cache_file($params);
@@ -51,9 +55,9 @@ function ebay_sales_cache_upstream(string $method, array $query, bool $original 
     if ($raw === false) $status = 0;
   }
   $data = json_decode($raw, true);
-  if (!in_array($status, [200, 400, 409, 413], true) || !is_array($data)) fail(503, 'Shared eBay cache is unavailable.');
+  if (!in_array($status, [200, 400, 409, 413], true) || !is_array($data)) return [503,['status'=>'error','error-message'=>'Shared eBay cache is unavailable.']];
   if (!$original && $method === 'GET' && $status === 200 && is_int($data['now'] ?? null)) {
     $data['fresh'] = ebay_sales_cache_fresh($params, $data['entry'] ?? null, $data['now']);
   }
-  respond($status, $data);
+  return [$status,$data];
 }

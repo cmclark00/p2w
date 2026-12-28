@@ -6443,7 +6443,7 @@ function saleViewerHtml(r) {
   const amount=v=>Number.isSafeInteger(v)?money(v):'Unknown';
   const images=(r.photos?.length ? r.photos : [r.photo]).filter(salePhoto).slice(0,10);
   const field=(k,v)=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v || 'Unavailable')+'</dd></div>';
-  const state=r.conflict?'Conflicting records · review':FLOOR_EBAY_LABELS[r.state] || r.state || 'Not checked';
+  const state=r.history && !r.verified?'Previously verified · Reference only':r.conflict?'Conflicting records · review':FLOOR_EBAY_LABELS[r.state] || r.state || 'Not checked';
   const priceLabel=r.state==='offer'?'Displayed price only':r.state==='multi-sold'?'Listing price':r.state==='sold' && !r.conflict?'Verified item price':'Reported item price';
   return '<h3>'+esc(r.title)+'</h3><p class="muted">eBay #'+esc(r.id)+' · '+esc(r.date)+' · '+esc(r.conditionText || 'Grade unknown')+'</p>'
     +(r.conflict || r.shippingConflict ? '<p class="sale-alert">Conflicting evidence. Review the listing before pricing.</p>' : '')
@@ -6454,7 +6454,7 @@ function saleViewerHtml(r) {
     +field('Displayed on eBay',amount(r.advertised??r.originalPrice))+(r.originalPrice!=null && r.originalPrice!==r.price ? field('Original page price',amount(r.originalPrice)) : '')+field('Units reported',r.units==null?'Unknown':String(r.units))
     +field('Original status',r.status)+field('Seller',r.seller)+field('Location',r.sellerCountry)+'</dl>'
     +'<strong>'+esc(state)+'</strong><p>'+esc(r.note || 'No additional review notes.')+'</p>'
-    +'<small>'+esc(r.source==='compsniper'?'CompSniper original':r.source==='browser-helper'?'Chrome original':'Search evidence')
+    +'<small>'+esc(r.history?'Floor price history':r.source==='compsniper'?'CompSniper original':r.source==='browser-helper'?'Chrome original':'Search evidence')
     +(r.at?' · Saved '+esc(new Date(r.at*1000).toLocaleDateString('en-US')):'')
     +(r.photoMatched?' · Photos matched':'')+'</small></div></div>'
     +'<h4>Seller description</h4><div class="sale-description">'+esc(r.description || 'No description saved. This viewer never requests paid details.')+'</div>';
@@ -6470,7 +6470,7 @@ function openSaleLibrary(cur,info=null) {
   else {
     const rows=[...new Map(records.slice().reverse().map(r=>[r.id,r])).values()].reverse();
     const list=()=>{content.innerHTML='<h3>'+esc(cur.product['product-name'])+' · '+esc(cur.condition.toUpperCase())+'</h3><p class="muted">All registers · Only matching verified sales within 90 days can be reused.</p>'
-      +(rows.length ? rows.map((r,i)=>'<button type="button" class="sale-entry" data-entry="'+i+'"><strong>'+money(r.price)+'</strong><span>'+esc(r.title)+'<br><small>'+esc(r.date)+' · '+esc(r.conflict?'Conflict':FLOOR_EBAY_LABELS[r.state]||r.state)+'</small></span></button>').join('') : '<p>No saved checks yet.</p>');};
+      +(rows.length ? rows.map((r,i)=>'<button type="button" class="sale-entry" data-entry="'+i+'"><strong>'+money(r.price)+'</strong><span>'+esc(r.title)+'<br><small>'+esc(r.date)+' · '+esc(r.history && !r.verified?'Previously verified · Reference only':r.conflict?'Conflict':FLOOR_EBAY_LABELS[r.state]||r.state)+'</small></span></button>').join('') : '<p>No saved checks yet.</p>');};
     list();
     dialog._entries={rows,list};
   }

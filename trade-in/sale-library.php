@@ -56,7 +56,7 @@ function sale_clean(array $in, int $now): array {
     return $row;
 }
 
-function sale_book(string $root, array $q, ?array $input, int $now): array {
+function sale_book(string $root, array $q, ?array $input, int $now, bool $backfill=false): array {
     $key = sale_book_key($q);
     $entry = $input === null ? null : sale_clean($input,$now);
     $dir = $root.'/verified-sales-v1';
@@ -70,7 +70,11 @@ function sale_book(string $root, array $q, ?array $input, int $now): array {
         if (!$entry) return ['rows'=>array_values($rows)];
         $id = $entry['id'];
         $prior = $rows[$id] ?? null;
-        if ($prior) {
+        if ($backfill) {
+            if ($prior || count($rows)>=120) return ['saved'=>false];
+            $entry['history']=true;
+        }
+        if ($prior && empty($prior['history'])) {
             $same = true;
             foreach (['price','date','title','conditionText','shipping','game','platform'] as $field)
                 if ($entry[$field] !== $prior[$field]) $same = false;
@@ -84,7 +88,7 @@ function sale_book(string $root, array $q, ?array $input, int $now): array {
             }
             unset($rows[$id]);
         }
-        $rows = [$id=>$entry]+$rows;
+        $rows = $backfill ? $rows+[$id=>$entry] : [$id=>$entry]+$rows;
         $rows = array_slice($rows,0,120,true);
         $tmp = $path.'.'.bin2hex(random_bytes(6)).'.tmp';
         $json = json_encode($rows,JSON_THROW_ON_ERROR|JSON_UNESCAPED_SLASHES);
@@ -94,7 +98,7 @@ function sale_book(string $root, array $q, ?array $input, int $now): array {
         }
         sale_book_catalog($root,'',['product'=>$q['product'],'grade'=>$q['grade'],'game'=>$entry['game'],
             'platform'=>$entry['platform'],'count'=>count($rows),'at'=>$now]);
-        return ['saved'=>true];
+        return ['saved'=>true,'verified'=>$entry['verified']];
     } finally { fclose($lock); }
 }
 
