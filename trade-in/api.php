@@ -1114,6 +1114,7 @@ switch ("$method $route") {
       'floorAiSet' => $role !== null && floor_ai_enabled(config()),
       'floorAiKeySaved' => $role === 'manager' && !empty(config()['floorAiKey']),
       'saleLibrary' => $role !== null,
+      'floorReplay' => $role !== null,
       'compSniperSet' => $role !== null && !empty(config()['compSniperKey']),
       'amazonSandbox' => $role !== null && !empty(config()['amazon']['sandbox']),
     ]);
@@ -1483,7 +1484,33 @@ switch ("$method $route") {
     require_once __DIR__ . '/compsniper.php';
     $lookup = json_body();
     if (($lookup['fresh'] ?? false) === true) require_role('manager');
-    respond(200, comp_lookup($lookup, config()['compSniperKey'] ?? ''));
+    $ranked=null;
+    $reply=comp_lookup($lookup, config()['compSniperKey'] ?? '',null,$ranked);
+    if (isset($lookup['replay']) && !isset($lookup['itemId'])) {
+      try {
+        require_once __DIR__.'/floor-replay.php';
+        replay_append(data_dir(),replay_search($lookup,$reply,$ranked));
+        $reply['recorded']=true;
+      } catch (Throwable $e) { $reply['recorded']=false; }
+    }
+    respond(200,$reply);
+
+  case 'GET floor/replay':
+    require_role('manager');
+    require_once __DIR__.'/floor-replay.php';
+    replay_download(data_dir());
+    break;
+
+  case 'POST floor/replay':
+    require_role('staff');
+    if ((int)($_SERVER['CONTENT_LENGTH'] ?? 0)>65536) fail(413,'Review too large.');
+    require_once __DIR__.'/floor-replay.php';
+    try {
+      replay_append(data_dir(),replay_check(json_body()));
+      respond(200,['recorded'=>true]);
+    } catch (InvalidArgumentException|TypeError $e) { fail(400,'Invalid review.'); }
+      catch (Throwable $e) { fail(503,'Archive unavailable.'); }
+    break;
 
   case 'GET floor/ai-usage':
     require_role('manager');

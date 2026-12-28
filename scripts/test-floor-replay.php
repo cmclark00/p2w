@@ -1,0 +1,38 @@
+<?php
+declare(strict_types=1);
+if (PHP_SAPI!=='cli') exit;
+require __DIR__.'/../trade-in/floor-replay.php';
+require __DIR__.'/../trade-in/compsniper.php';
+function expect_replay($ok) { if (!$ok) throw new RuntimeException('Replay assertion failed'); }
+function read_json($name) { global $cached; return $cached; }
+$dir=sys_get_temp_dir().'/p2w-replay-'.bin2hex(random_bytes(6));
+mkdir($dir);
+try {
+    $scope=['scan'=>'example-scan-123','product'=>'1234','game'=>'Tekken 4','platform'=>'Playstation 2','grade'=>'cib','staff'=>'never'];
+    $in=['keyword'=>'Tekken 4 PS2','sort'=>'ranked','replay'=>$scope,'token'=>'never'];
+    $raw=['items'=>array_map(fn($n)=>['itemId'=>(string)(123456789000+$n),'title'=>'Title '.$n,'listingType'=>'sold'],range(0,239))];
+    $cached=['expires'=>time()+100,'data'=>['items'=>[]],'ranked'=>$raw];
+    $ranked=null;
+    $out=comp_lookup($in,'mock',function(){throw new Exception('Unexpected lookup');},$ranked);
+    expect_replay($out['cached'] && !isset($out['ranked']) && $ranked===$raw);
+    replay_append($dir,replay_search($in,$out,$ranked));
+    foreach (['helper','review'] as $kind) replay_append($dir,replay_check(['kind'=>$kind,'scope'=>$scope,
+        'card'=>['id'=>'123456789239','shipping'=>656,'price'=>2500],
+        'result'=>['state'=>$kind==='helper'?'unknown':'sold','photos'=>['https://i.ebayimg.com/images/g/test/s-l1600.jpg','never'],
+          'cookie'=>'never','savedDescription'=>'<b>Original</b>']]));
+    $path=glob($dir.'/floor-replays/*.jsonl.gz')[0];
+    $stream=gzopen($path,'rb');
+    $lines=[];
+    while (($line=gzgets($stream,4000000))!==false) $lines[]=$line;
+    gzclose($stream);
+    expect_replay(count($lines)===3 && strpos(implode('',$lines),'never')===false);
+    $records=array_map(fn($s)=>json_decode($s,true),$lines);
+    expect_replay(count($records[0]['data']['items'])===240 && $records[0]['scope']===$records[1]['scope']);
+    expect_replay($records[1]['result']['state']==='unknown' && $records[2]['result']['state']==='sold');
+    expect_replay($records[1]['result']['description']==='Original' && count($records[1]['result']['photos'])===1);
+    echo "PASS complete ranked cache, compressed replay, private field filtering and event separation\n";
+} finally {
+    foreach(glob($dir.'/floor-replays/*') ?: [] as $path) unlink($path);
+    @rmdir($dir.'/floor-replays');
+    rmdir($dir);
+}

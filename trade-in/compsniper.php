@@ -21,7 +21,7 @@ function comp_request(array $in): string {
     'page'=>$page,'singleUnitOnly'=>'true','startDate'=>$start->format('Y-m-d'),'endDate'=>$today->format('Y-m-d')]);
 }
 
-function comp_fetch(string $request, string $key): array {
+function comp_fetch(string $request, string $key, ?array &$ranked = null): array {
   if (!function_exists('curl_init')) fail(503, 'CompSniper needs server cURL.');
   $ch = curl_init('https://api.compsniper.com/v1/' . $request);
   curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER=>true, CURLOPT_CONNECTTIMEOUT=>5,
@@ -41,6 +41,10 @@ function comp_fetch(string $request, string $key): array {
   }
   if (strpos($request, 'scrape?') === 0) {
     if (!is_array($data['items'] ?? null)) fail(502, 'Unexpected sold listing response.');
+    // Private replay copy before any price, currency, edition or grade filters.
+    // Keep the listing fields, never HTTP headers, account data or credentials.
+    $ranked = ['items'=>array_slice($data['items'],0,240)] + array_intersect_key($data,
+      array_flip(['page','totalItems','totalResults','hasNextPage','autoSelectedCategory']));
     $items = [];
     foreach (array_slice($data['items'], 0, 240) as $item) {
       if (($item['listingType'] ?? '') !== 'sold' || ($item['soldCurrency'] ?? '') !== 'USD') continue;
@@ -59,8 +63,9 @@ function comp_cache_name(string $request): string {
   return 'comp-v2-' . hash('sha256', (strpos($request, 'scrape?') === 0 ? 'origin-' : (strpos($request, 'items/') === 0 ? 'proof-' : '')) . $request) . '.json';
 }
 
-function comp_cached(string $request): ?array {
+function comp_cached(string $request, ?array &$ranked = null): ?array {
   $entry = read_json(comp_cache_name($request));
+  $ranked = is_array($entry['ranked'] ?? null) ? $entry['ranked'] : null;
   return ($entry['expires'] ?? 0) > time() && is_array($entry['data'] ?? null) ? $entry['data'] : null;
 }
 
@@ -84,23 +89,24 @@ function comp_clean_cache(): void {
   }
 }
 
-function comp_lookup(array $in, string $key, ?callable $fetch = null): array {
+function comp_lookup(array $in, string $key, ?callable $fetch = null, ?array &$ranked = null): array {
   if ($key === '') fail(409, 'A manager needs to save the CompSniper key in Settings.');
   $request = comp_request($in);
   $fresh = ($in['fresh'] ?? false) === true;
-  $hit = $fresh ? null : comp_cached($request);
+  $hit = $fresh ? null : comp_cached($request,$ranked);
   if ($hit !== null) return ['cached'=>true, 'data'=>$hit];
   // Lock only this request bucket, so different registers can read different items concurrently.
   $lock = @fopen(data_path('comp-'.substr(hash('sha256',$request),0,2).'.lock'), 'c');
   if (!$lock || !flock($lock, LOCK_EX)) fail(503, 'Could not lock CompSniper lookup.');
   try {
-    $hit = $fresh ? null : comp_cached($request);
+    $hit = $fresh ? null : comp_cached($request,$ranked);
     if ($hit !== null) return ['cached'=>true, 'data'=>$hit];
     comp_clean_cache();
-    $data = ($fetch ?? 'comp_fetch')($request, $key);
+    $ranked = null;
+    $data = $fetch ? $fetch($request,$key) : comp_fetch($request,$key,$ranked);
     $ttl = isset($in['itemId']) ? (($data['status'] ?? '') === 'active' ? 3600 : 86400) : 21600;
     $name = comp_cache_name($request);
-    write_atomic($name, json_encode(['expires'=>time()+$ttl, 'data'=>$data], JSON_INVALID_UTF8_SUBSTITUTE));
+    write_atomic($name, json_encode(['expires'=>time()+$ttl, 'data'=>$data,'ranked'=>$ranked], JSON_INVALID_UTF8_SUBSTITUTE));
     @unlink(data_path($name.'.bak'));
     return ['cached'=>false, 'data'=>$data];
   } finally {

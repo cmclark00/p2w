@@ -7068,7 +7068,48 @@ function floorOriginalMatches(item, params, now) {
     && Number.isSafeInteger(now) && Number.isSafeInteger(item.checkedAt)
     && item.checkedAt <= now && item.checkedAt > now - 86400;
 }
-async function floorReadOriginal(cur, helper, url, retry, fresh, sale) {
+// Diagnostic events are separate from reusable proofs. Keep the raw helper
+// outcome even when a paid fallback or a later AI review changes the verdict.
+let floorReplayEnabled=false;
+function replayScope(cur,product=cur?.product) {
+  if (!floorReplayEnabled || !auth.role || !cur || !product?.id) return null;
+  return {scan:cur.replayId ||= uid(),product:String(product.id),game:product['product-name'],
+    platform:product['console-name'],grade:cur.condition,manualMissing:!!cur.manualMissing,
+    pc:Number(product[PC_FIELDS.market[cur.condition]])||null,gs:floorGs(product),
+    amazon:floorAmazonLowest(cur),version:FLOOR_HISTORY_VERSION};
+}
+function replayWarning() {
+  const el=document.querySelector('#replayWarning');
+  if (el) el.hidden=false;
+}
+function replayEvent(scope,kind,sale,result,manual=false,retry=false) {
+  if (!scope || !sale) return;
+  try {
+    const id=sale.id || floorSaleKey(sale);
+    if (!/^\d{9,15}$/.test(id)) return;
+    const card={id,date:sale.isoDate || sale.date,title:sale.title,price:sale.itemPrice??sale.price,
+      shipping:sale.shipping,conditionText:sale.conditionText,compSeller:sale.compSeller,
+      sellerCountry:sale.sellerCountry,checkHighPair:!!sale.checkHighPair};
+    const fields='source id state reason statusText conditionText price title serviceError paused confirmedUnsold unitsSold sellerCountry locationSource checkedAt photoMatched photoIssue descriptionRead aiNote inferredStatus textSupport sharedOriginal detailStatus detailPrice detailUnits shipping looseCartridge needsComparable'.split(' ');
+    const evidence=Object.fromEntries(fields.filter(k=>result?.[k]!=null).map(k=>[k,result[k]]));
+    evidence.photos=(result?.savedPhotos||result?.photos||[]).filter(salePhoto).slice(0,10);
+    evidence.savedDescription=result?.savedDescription?.slice(0,12000);
+    void api('floor/replay',{method:'POST',keepalive:true,body:{scope,kind,card,result:evidence,manual,retry}})
+      .catch(replayWarning);
+  } catch (_) { replayWarning(); }
+}
+async function replayHelper(cur,sale,read,manual=false,retry=false,product=cur?.product) {
+  const scope=replayScope(cur,product);
+  try {
+    const value=await read();
+    replayEvent(scope,'helper',sale,value || {state:'unknown',reason:'empty'},manual,retry);
+    return value;
+  } catch (err) {
+    replayEvent(scope,'helper',sale,{state:'unknown',reason:'read-error'},manual,retry);
+    throw err;
+  }
+}
+async function floorReadOriginal(cur, helper, url, retry, fresh, sale, product) {
   const signal = cur.marketWindow?.ebayController?.signal;
   const params = floorItemCacheKey(sale);
   fresh ||= !!cur.compUsage?.fresh;
@@ -7102,7 +7143,7 @@ async function floorReadOriginal(cur, helper, url, retry, fresh, sale) {
   }
   if (compEnabled && cur.directEbay?.compHistory && (!helper?.checkTargeted || cur.compUsage?.offline))
     return {state:'unknown',reason:'original-unavailable'};
-  return floorPacedEbayRead(helper, signal, () => helper.checkTargeted(url, signal, fresh));
+  return floorPacedEbayRead(helper, signal, () => replayHelper(cur,sale,()=>helper.checkTargeted(url, signal, fresh),false,retry,product));
 }
 // Original checks can complete before the second search returns. Defer
 // publishing the raw result, never the price calculation, on this scan.
@@ -7153,10 +7194,10 @@ function floorSaveOriginal(sale, result, verdict) {
     body:{id, price, title, source, checkedAt, state, conditionText, sellerCountry, locationSource, photos}})
     .catch(() => { /* A competing register may already have saved this listing. */ });
 }
-function floorComparisonItem(cur, helper, url, retry, fresh = false, sale = null) {
+function floorComparisonItem(cur, helper, url, retry, fresh = false, sale = null, product=cur.product) {
   if (!helper?.checkTargeted && !(compEnabled && cur.directEbay?.compHistory)) return Promise.resolve(null);
-  return floorComparisonRead(cur, floorComparisonItems, [url, retry, fresh, sale?.date, sale?.itemPrice ?? sale?.price],
-    () => floorReadOriginal(cur, helper, url, retry, fresh, sale),
+  return floorComparisonRead(cur, floorComparisonItems, [url, retry, fresh, retry ? null : sale?.date, retry ? null : sale?.itemPrice ?? sale?.price],
+    () => floorReadOriginal(cur, helper, url, retry, fresh, sale,product),
     value => value?.reason === 'ebay-service-error' || !!value?.id);
 }
 // Sold History is the transaction source. The current listing can show a
@@ -7209,14 +7250,19 @@ async function compMeteredRequest(cur, request, route, options) {
     update();
   }
 }
-function compCandidate(row, product, condition) {
+function compCandidate(row, product, condition, ranked = null) {
   if (row.count !== 1 || row.inconsistent || row.title.length > 499 || !row.isoDate
       || floorSaleDateProblem(row.isoDate, floorSaleAgeWindow().today)) return false;
   const sale = {...row, directEbay:true, date:row.isoDate, url:'https://www.ebay.com/itm/'+row.id};
+  // eBay often puts Brand New only in the condition field. For a history
+  // result only borrow grade from the same ranked transaction, as in compSearchCard.
+  const grade = ranked && ranked.itemId===row.id && ranked.title===row.title
+    && [0,86400000].includes(Date.parse(row.isoDate)-Date.parse(ranked.endedAt))
+    ? ranked.condition || row.grade : row.grade;
   return !floorSaleListingMismatch(sale, product)
     && !floorOdd(sale, condition, rhythmKind(product['product-name']), product)
     && !floorLooseConditionMismatch(row.title, condition, product)
-    && (condition !== 'new' || SEALED_RE.test(row.title));
+    && (condition !== 'new' || SEALED_RE.test(row.title) || /^(?:Brand New|New)$/i.test(grade));
 }
 
 function compSearchCard(row, item, condition) {
@@ -7358,7 +7404,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     grouped += rows.filter(row=>row.count>1).length;
     for (const row of rows) {
       if (body.backup ? row.isoDate >= cutoff || row.isoDate < oldest : row.isoDate < cutoff) continue;
-      if (compCandidate(row,product,condition) && !matches.has(row.id)) matches.set(row.id,row);
+      if (compCandidate(row,product,condition,listings.get(row.id)) && !matches.has(row.id)) matches.set(row.id,row);
     }
     return !!data.hasNextPage;
   };
@@ -7383,7 +7429,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   const ranked = [];
   for (const item of listings.values()) {
     const row = {id:item.itemId,title:item.title,count:1,isoDate:item.endedAt,price:Math.round(item.soldPrice*100)};
-    if (!compCandidate(row,product,condition)) continue;
+    if (!compCandidate(row,product,condition,item)) continue;
     const card = compSearchCard(row,item,condition);
     if (!eligible(card)) continue;
     if (item.bestOfferAccepted === true) {
@@ -7455,9 +7501,15 @@ async function compPrimary(cur, progress, cancelled, request) {
   try {
     delete cur.compBackupCondition;
     const onBackup = () => { cur.compBackupCondition = condition; };
-    const metered = (route,options) => compMeteredRequest(cur,request,route,options);
+    if (floorReplayEnabled) cur.replayId=uid();
+    const forProduct = product => async (route,options) => {
+      const replay=replayScope(cur,product);
+      const reply=await compMeteredRequest(cur,request,route,replay ? {...options,body:{...options.body,replay}} : options);
+      if (reply?.recorded===false) replayWarning();
+      return reply;
+    };
     const activity = () => cur.marketWindow?.activity?.();
-    const result = await compSearch(cur.product,condition,stopped,signal,metered,activity,onBackup);
+    const result = await compSearch(cur.product,condition,stopped,signal,forProduct(cur.product),activity,onBackup);
     if (stopped()) return true;
     if (!result) return false;
     state.result = result;
@@ -7465,7 +7517,7 @@ async function compPrimary(cur, progress, cancelled, request) {
     // Edition and standard scans use independent product filters, sharing server data.
     const standard = floorStandardGame(cur.product);
     if (standard) {
-      const base = await compSearch(standard,condition,stopped,signal,metered,activity,onBackup);
+      const base = await compSearch(standard,condition,stopped,signal,forProduct(standard),activity,onBackup);
       if (stopped()) return true;
       if (!base) return false;
       state.standard = {result:base};
@@ -8275,7 +8327,7 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
     try { connected = !(comp && cur.compUsage?.offline) && helper && await helper.available(); } catch (_) {}
     if (!connected && !comp) { checks.unavailable = true; return checks; }
     if (cancelled()) return checks;
-    let read = connected ? await floorPacedEbayRead(helper, null, () => cancelled() ? null : helper.check(sale.url)).catch(()=>null) : null;
+    let read = connected ? await floorPacedEbayRead(helper, null, () => cancelled() ? null : replayHelper(cur,sale,()=>helper.check(sale.url),true)).catch(()=>null) : null;
     if (comp && (read?.paused || read?.reason === 'ebay-service-error')) {
       compMeter(cur).offline = true;
       read = {...read,state:'unknown',paused:false};
@@ -8307,6 +8359,7 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
       if (!cancelled()) {
         floorRememberOriginal(sale, result);
         recordSaleEvidence(cur,sale,result,value);
+        replayEvent(replayScope(cur),'review',sale,{...result,...value},true);
         if (value.state === 'unknown' && previous) checks.inconclusive = true;
         checks.results[key] = value.state === 'unknown' && previous ? previous : value;
       }
@@ -8483,7 +8536,7 @@ function checkFloorQuickLoose(cur, active = () => true, request = api, helper = 
           originals.set(item, Promise.allSettled([
             read(() => request('floor/loose-description', { params: { item }, signal })),
             read(() => cur.quickLooseServiceError || !helper ? undefined :
-              floorPacedEbayRead(helper, signal, () => active() ? helper.checkTargeted(sale.url, signal) : undefined))
+              floorPacedEbayRead(helper, signal, () => active() ? replayHelper(cur,sale,()=>helper.checkTargeted(sale.url, signal)) : undefined))
           ]));
         }
         const [seller, original] = await originals.get(item);
@@ -8992,7 +9045,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
         try {
           if (!state.checked.has(key)) {
             // Same eBay item can appear under both the variant and standard page.
-            state.checked.set(key, sale.url ? Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, false, !!prior, sale)).catch(() => null) : Promise.resolve(null));
+            state.checked.set(key, sale.url ? Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, false, !!prior, sale,target.product)).catch(() => null) : Promise.resolve(null));
           }
           let result = await state.checked.get(key);
           // Only a live original describes the page across this scan.
@@ -9017,7 +9070,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
               await delay(1500);
               if (stopped()) return;
               if (superseded()) { delete holder.ebayChecks.results[key]; state.checked.delete(key); return; }
-              state.checked.set(key, Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, true))
+              state.checked.set(key, Promise.resolve().then(() => floorComparisonItem(cur, helper, sale.url, true,false,sale,target.product))
                 .catch(() => ({ state:'unknown', reason:'ebay-service-error' })));
               result = await state.checked.get(key);
               if (stopped()) return;
@@ -9065,6 +9118,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
             floorRememberOriginal(sale, result);
             floorStageComparisonOriginal(cur, holder, sale, result, value);
             recordSaleEvidence(target,sale,result,value);
+            replayEvent(replayScope(cur,target.product),'review',sale,{...result,...value});
           }
           if (!stopped() && value.state === 'unknown' && superseded()) { delete holder.ebayChecks.results[key]; return; }
           if (floorUnreadableOriginal(result))
@@ -14014,7 +14068,7 @@ async function floorCheckTitlePhoto(cur, state, sale, active) {
     // The helper already bounds navigation and expansion of archived
     // listings. Cutting it off before the reader finishes loses the gallery.
     const signal = state.photoController?.signal;
-    try { original = await floorPacedEbayRead(helper, signal, () => active() ? helper.checkTargeted(sale.url, signal) : null); }
+    try { original = await floorPacedEbayRead(helper, signal, () => active() ? replayHelper(cur,sale,()=>helper.checkTargeted(sale.url, signal)) : null); }
     catch (_) { /* The server can still read the original gallery. */ }
   }
   if (!active()) return;
@@ -14865,7 +14919,7 @@ function wireComp() {
             try {
               const helper = globalThis.window?.P2WEbayHelper;
               if (!helper || !await helper.available()) throw Error('Connect the Chrome helper to check this listing.');
-              const read = await floorPacedEbayRead(helper,null,()=>helper.check('https://www.ebay.com/itm/'+row.id)).catch(()=>null);
+              const read = await floorPacedEbayRead(helper,null,()=>replayHelper(owner,row,()=>helper.check('https://www.ebay.com/itm/'+row.id),true)).catch(()=>null);
               if (generation !== compGeneration || owner !== floorCur) return;
               if (!compReadFailed(read) || floorSearchOnHold) {
                 const label = read?.state === 'sold' && (read.id !== row.id || read.price !== row.price || row.count !== 1)
@@ -16311,6 +16365,8 @@ function applyRole() {
 
 async function startApp(status) {
   auth.role = status.role;
+  floorReplayEnabled=!!(status.auth && status.role && status.floorReplay);
+  if ($('#replayDownload')) $('#replayDownload').hidden=!(floorReplayEnabled && status.role==='manager');
   tokenSet = !!status.tokenSet;
   if ($('#saleArchive')) $('#saleArchive').hidden=!(status.auth && status.role && status.saleLibrary);
   $('#compSettings').hidden = !(status.auth && status.role === 'manager' && 'compSniperSet' in status);
