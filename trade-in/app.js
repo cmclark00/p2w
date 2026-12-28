@@ -13987,16 +13987,25 @@ function floorResearchUrl(p, now = new Date()) {
 }
 
 function floorResearchRow(href, title, cells) {
-  const id = /^(?:https:\/\/www\.ebay\.com)?\/itm\/(\d{9,15})(?:[?#].*)?$/i.exec(href)?.[1];
+  const id = /^(?:https:\/\/(?:www\.)?ebay\.com)?\/itm\/(?:[^/?#\\\s]+\/)?(\d{9,15})\/?(?:[?#].*)?$/i.exec(href)?.[1];
   if (!id || !title || cells.length !== 6) return null;
   const cents = text => {
+    // Pasted cells can include a format label. A range or second amount
+    // cannot establish a single sale price or a known shipping charge.
     const m = /^\$((?:\d{1,3}(?:,\d{3})+|\d+)\.\d\d)(?![\d.])/.exec(text);
-    return m ? Math.round(Number(m[1].replace(/,/g,'')) * 100) : null;
+    if (!m || /[\d$€£]|^\s*[-–—+]/.test(text.slice(m[0].length))) return null;
+    const amount = Math.round(Number(m[1].replace(/,/g,'')) * 100);
+    return Number.isSafeInteger(amount) && amount < 100000000 ? amount : null;
   };
   const price = cents(cells[0]), shipping = cents(cells[1].replace(/^(\$[\d,]+\.\d{2})\s*\d{1,3}%\s*Free shipping$/i, '$1')), count = Number(cells[2]), date = cells[5];
-  if (!price || !/^[1-9]\d*$/.test(cells[2]) || !/^[A-Z][a-z]{2} \d{1,2}, \d{4}$/.test(date)) return null;
-  if (count === 1 && cents(cells[3]) !== price) return null;
-  return {id, title, price, shipping, count, date};
+  const day = /^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) (\d{1,2}), \d{4}$/.exec(date);
+  if (!price || !/^[1-9]\d*$/.test(cells[2]) || !Number.isSafeInteger(count)
+    || !day || new Date(date+' 12:00:00 GMT').getUTCDate() !== Number(day[2])) return null;
+  const total = cents(cells[3]);
+  if (count === 1 && total !== price) return null;
+  // Allow half a cent per unit for the displayed average's rounding.
+  const inconsistent = count > 1 && total != null && Math.abs(price * count - total) > count / 2;
+  return {id, title, price, shipping, count, date, inconsistent};
 }
 
 function floorResearchPaste(html) {
@@ -14020,7 +14029,8 @@ function floorResearchResults(rows) {
   if (!rows.length) return 'No readable rows. Copy the Sold table in Chrome including the listing links and last sold dates, then paste again.';
   return '<p>Review only · Check the game, edition, condition and contents before typing a price. Grouped sales show averages.</p>' +
     rows.map(r => '<p><strong>' + (r.count > 1 ? 'Average of ' + r.count + ' sold · ' : '1 sold · ')
-      + (r.shipping == null ? money(r.price) + ' + unknown shipping' : money(r.price + r.shipping) + ' shipped')
+      + (r.inconsistent ? 'Check total in Seller Hub before using this average'
+        : r.shipping == null ? money(r.price) + ' + unknown shipping' : money(r.price + r.shipping) + ' shipped')
       + '</strong> · ' + esc(r.date) + ' · <a target="_blank" rel="noopener noreferrer" href="https://www.ebay.com/itm/' + r.id + '">'
       + esc(r.title) + ' ↗</a></p>').join('');
 }

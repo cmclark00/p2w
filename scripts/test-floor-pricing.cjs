@@ -6801,6 +6801,28 @@ test('Seller Hub separates grouped averages, escapes titles and rejects unrelate
   assert.equal(row(link,'$15.00','$6.13','1','$12.00'),null);
   assert.equal(row(link,'$15.00','–','1','$15.00').shipping,null);
 });
+test('Seller Hub fallback keeps valid item links but never quotes a range or conflicting average as shipped', () => {
+  const id='356315172427';
+  for (const name of ['Halo 3 Xbox 360','Returnal PS5','Gran Turismo 6 PS3']) {
+    const href='https://ebay.com/itm/'+name.replace(/ /g,'-')+'/'+id+'/?hash=example';
+    const read=(changes={},date='Feb 29, 2024',url=href)=>invoke('floorResearchRow',url,name,
+      Object.assign(['$39.95Fixed price','$5.00','1','$39.95','–',date],changes));
+    const show=r=>invoke('floorResearchResults',[r]);
+    assert.equal(read().id,id);
+    assert.ok(show(read()).includes('$44.95 shipped'));
+    for (const date of ['Feb 29, 2025','Nov 31, 2026','Foo 12, 2026']) assert.equal(read({},date),null);
+    for (const bad of [href.replace('ebay.com','ebay.com.example.org'),href.replace(id,'invalid'),
+      href.replace('/itm/','/itm/other/')]) assert.equal(read({},undefined,bad),null);
+    for (const range of ['$39.95 – $49.95','$39.95 to 49.95','$39.95$49.95']) {
+      assert.equal(read({0:range}),null);
+      assert.ok(show(read({1:range})).includes('unknown shipping'));
+    }
+    const grouped={0:'$19.99',1:'$0.00100% Free shipping',2:'5'};
+    assert.ok(show(read({...grouped,3:'$99.97'})).includes('Average of 5 sold · $19.99 shipped'));
+    const conflict=show(read({...grouped,3:'$400.00'}));
+    assert.ok(conflict.includes('Check total') && !conflict.includes('shipped'));
+  }
+});
 test('CSV handles BOM, CRLF, embedded commas/newlines and escaped quotes', () => {
   const r = invoke('fulcrumCsv', '\uFEFFa,b\r\n"Game, \"\"Deluxe\"\"\nEdition",00123\r\n');
   assert.equal(r.rows[0].a, 'Game, "Deluxe"\nEdition'); assert.equal(r.rows[0].b, '00123');
