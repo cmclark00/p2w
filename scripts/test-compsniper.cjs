@@ -11,6 +11,32 @@ const sale = (itemId,title,amount) => ({itemId,title,soldUnits:1,recordType:'sin
 const game = name => ({product:{id:'1234','product-name':name,'console-name':'Playstation 2','cib-price':3000},
   condition:'cib',sales:{cib:[]},amazon:{found:false},quickPricingEnabled:true});
 (async()=>{
+  // A named retail bundle is a single release. Missing cosmetics don't
+  // change the opened game's grade or establish that a disc is missing.
+  for (const pack of ['Deep Freeze','Darkfire']) {
+    const base='Fortnite '+pack+' Bundle Xbox One';
+    ctx.pack={...game('Fortnite: '+pack),product:{id:'10101','product-name':'Fortnite: '+pack,
+      'console-name':'Xbox One','cib-price':1055},researchRequested:true};
+    const good=['Open Box No Code','CIB Code Untested','Disc & Case Code Redeemed','Tested No DLC Code','Game Disc and Case'];
+    const bad=['Sealed Brand New','Code Only','Digital Delivery','Empty Case','No Disc','Case Only No Code',
+      'Disc Untested Code Used','Console 1TB','+ Controller','+ Minecraft','Lot of 3','Skin Code'];
+    const items=[...good,...bad].map((suffix,i)=>({itemId:String(100000000000+i),title:base+' '+suffix,
+      condition:i===0?'Open box':'Pre-Owned',sellerUsername:'seller'+i,itemLocation:'United States',
+      endedAt:day,soldPrice:i<good.length?'15.00':'99.00',shippingPrice:'0',shippingType:'free'}));
+    items.push({...items[0],itemId:'123456789111',title:base.replace('Xbox One','PS4')});
+    items.push({...items[0],itemId:'123456789112',title:base.replace(pack,pack==='Darkfire'?'Deep Freeze':'Darkfire')});
+    ctx.packLookup=async(route,{body})=>body.sort==='ranked'?{data:{items}}:{data:{source:'ebay_sold_history',displayCurrency:'USD',results:[]}};
+    const hits=await run('compSearch(pack.product,"cib",()=>false,null,packLookup)');
+    assert.deepEqual(Array.from(hits.sales,s=>s.id),items.slice(0,good.length).map(i=>i.itemId));
+    ctx.pack.directEbay={condition:'cib',compHistory:true,result:hits};
+    const candidate=run('floorSales(pack).find(s=>!s.odd && !s.exclusion)');
+    assert(candidate && candidate.price===1500);
+    ctx.packRow=candidate;
+    assert.equal(run('floorEbayResult(packRow,pack.product,{...packRow,state:"sold",price:1500},"cib").state'),'sold');
+    ctx.pack.sales.cib=[{date:day,price:1500,title:items[1].title,url:'https://www.ebay.com/itm/'+items[1].itemId}];
+    ctx.pack.quickSales={sales:ctx.pack.sales};
+    assert(run('floorQuickSales(pack).some(s=>!s.exclusion && !s.odd && s.price===1500)'));
+  }
   ctx.cur = game('Kingdom Hearts');
   const kh = sale('206687976733','Kingdom Hearts PS2 Black Label SquareSoft CIB','60.00');
   const wrong = sale('117502830866','Kingdom Hearts II PS2 CIB','98.00');

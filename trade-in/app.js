@@ -4393,7 +4393,25 @@ function floorExplicitLooseMedia(title, product) {
   return false;
 }
 // A rhythm-game bundle keeps its instruments, a disc does not.
+// The retail cover includes "Bundle" even though the catalog omits it.
+// Strip only that release suffix, leaving any other bundle/lot wording intact.
+function floorFortnitePack(product) {
+  const name=product?.['product-name'];
+  if (!name || !/^fortnite\b/i.test(name)) return '';
+  return /^fortnite (deep freeze|darkfire)(?: bundle)?$/.exec(norm(name))?.[1] || '';
+}
+function floorPackLabel(title,product) {
+  const pack=floorFortnitePack(product);
+  if (!pack || !title) return title;
+  const label=pack==='deep freeze' ? /\b(deep[\s-]+freeze)[\s:-]+bundle\b/i : /\b(darkfire)[\s:-]+bundle\b/i;
+  return title.replace(label,'$1')
+    .replace(/\b(?:dlc\s+)?codes?\s+(?:is\s+)?(?:untested|not tested)\b/gi,'code')
+    .replace(/\bdisc\s*&\s*case\b/gi,'disc and case')
+    .replace(/\b4k,?\s+live\s+mp\b/gi,'4K');
+}
 function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging = true) {
+  const packTitle=floorPackLabel(sale.title,product);
+  if (packTitle!==sale.title) sale={...sale,title:packTitle};
   const toy = floorToyFamily(product);
   if (checkPackaging && condition !== 'loose' && floorPs1Game(product) && FLOOR_LONG_BOX.test(product['product-name'])
     && /\b(?:no|without|missing)\s+(?:the\s+)?(?:original\s+)?long[\s-]*(?:box|case)\b|\blong[\s-]*(?:box|case)\s+(?:is\s+)?(?:missing|not included)\b/i.test(sale.title)) return true;
@@ -6039,6 +6057,7 @@ function floorEbaySystem(product) {
     .replace(/nintendo entertainment system/i, 'NES').trim();
 }
 function floorEbaySearchQuery(product) {
+  if (floorFortnitePack(product)) return 'Fortnite '+(floorFortnitePack(product)==='deep freeze'?'Deep Freeze':'Darkfire')+' '+floorEbaySystem(product);
   if (floorNetworkAdapterProduct(product)) return 'Xbox 360 Wireless Network Adapter';
   // Sellers identify this package by its pendant/box rather than the catalog's
   // Collector's label. Search broadly, then require that evidence in matching.
@@ -11117,6 +11136,15 @@ function floorBarePackaging(title,product) {
 }
 
 function floorGameMediaMismatch(title, product) {
+  if (floorFortnitePack(product)) {
+    const text=norm(title);
+    if (/\b(?:digital delivery|delivery by email|instant delivery|email delivery|emailed|sent via|no physical|account only|code only|only code|voucher only|codes only)\b/.test(text))
+      return 'Digital code or voucher, physical game unconfirmed';
+    const codeNote=/\b(?:(?:no|without|missing|used|redeemed|expired|untested|with|w) (?:(?:dlc|digital|download) )?codes?|codes? (?:(?:has been|is|already) )?(?:used|redeemed|missing|not included|expired|unknown|untested|not tested)|(?:dont|don t) know if codes? works?)\b/.test(text);
+    if (/\b(?:codes?|voucher|key)\b/.test(text) && !codeNote
+        && !/\b(?:dis[ck]|case|cib|complete|boxed|box|physical|sealed)\b/.test(text))
+      return 'Digital code or voucher, physical game unconfirmed';
+  }
   if (product && !floorIsHardware(product) && !floorToyFamily(product)
       && /\b(?:sweatshirts?|hoodies?|t[ -]?shirts?)\b/i.test(title)
       && !/\b(?:sweatshirts?|hoodies?|t[ -]?shirts?)\b/i.test(product['product-name'])
@@ -11695,6 +11723,12 @@ function floorReleaseWording(title,p) {
 }
 
 function floorListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
+  if (floorFortnitePack(product)) {
+    if (/\b(?:console|system|[0-9]+\s*(?:gb|tb)|controller)\b/i.test(title)) return 'Console or hardware bundle';
+    title=floorPackLabel(title,product);
+    if (/\bbundle$/i.test(product['product-name']))
+      product={...product,'product-name':product['product-name'].replace(/\s+bundle$/i,'')};
+  }
   const printed = floorPrintedProduct(title, product);
   if (printed !== product && floorAmazonPlatformConfirmed({title}, product)) product = printed;
   const wording = floorReleaseWording(title, product);
