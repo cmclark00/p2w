@@ -7,7 +7,7 @@
   <title>Trade-In Calculator · Play2Win</title>
   <!-- ../ paths resolve to the site's /assets online and to /assets on the shop PC's local server -->
   <link rel="icon" href="../favicon-32.png">
-  <link rel="stylesheet" href="styles.css?v=20261228-sale-import">
+  <link rel="stylesheet" href="styles.css?v=20261228-listing-tools">
 </head>
 <body>
   <header class="topbar">
@@ -307,37 +307,6 @@
         <div id="floorResults" class="results" hidden></div>
       </div>
 
-      <details id="saleArchive" class="panel" hidden>
-        <summary>Saved listings · All registers</summary>
-        <form id="saleArchiveSearch" class="token-row">
-          <input id="saleArchiveQuery" aria-label="Search saved listings" maxlength="150" placeholder="Game, platform or condition">
-          <button type="submit" class="btn">Search saved listings</button>
-        </form>
-        <p class="muted small-print">Past checks only · No new research or credits. Only eligible sales from the last 90 days can be reused.</p>
-        <a href="sale-import.html" target="_blank" rel="noopener">Recover saved sales</a>
-        <div id="saleArchiveResults" aria-live="polite"></div>
-      </details>
-
-      <details id="floorResearch" class="panel" hidden>
-        <summary>Sold listings · CompSniper and Seller Hub</summary>
-        <p>Additional review only. Full game research already checks CompSniper when connected. Each uncached search or listing check uses up to one credit.</p>
-        <p id="compHelp" class="muted"></p>
-        <div class="token-row">
-          <input id="compQuery" aria-label="CompSniper game and platform" maxlength="200">
-          <button type="button" class="btn" id="compSearch">Sold history</button>
-          <button type="button" class="btn" id="compLatest">Newest first</button>
-        </div>
-        <label>Or open a CompSniper Sold History JSON export locally
-          <input type="file" id="compImport" accept=".json">
-        </label>
-        <div id="compResults" aria-live="polite" style="max-height:42vh;overflow:auto"></div>
-        <h3>Seller Hub</h3>
-        <p><a id="floorResearchLink" target="_blank" rel="noopener noreferrer"></a> · Last 90 days · All conditions</p>
-        <label>Copy the Sold results in Chrome (Ctrl+A, Ctrl+C), then paste here. This stays in this tab and won’t change the price.
-          <textarea id="floorResearchPaste" rows="1" placeholder="Paste Seller Hub results here" autocomplete="off"></textarea>
-        </label>
-        <div id="floorResearchResults" aria-live="polite" style="max-height:32vh;overflow:auto"></div>
-      </details>
       <div id="floorPricer" class="panel floor-pricer" hidden></div>
 
       <details id="floorHistory" class="panel fulcrum-panel history-panel" hidden>
@@ -351,6 +320,40 @@
         <p id="floorHistoryStatus" class="muted small-print" role="status"></p>
         <div id="floorHistoryRows"></div>
       </details>
+
+      <div class="floor-listing-tools">
+        <details id="saleArchive" class="panel" hidden>
+          <summary>Saved listings · All registers</summary>
+          <form id="saleArchiveSearch" class="token-row">
+            <input id="saleArchiveQuery" aria-label="Search saved listings" maxlength="150" placeholder="Game, platform or condition">
+            <button type="submit" class="btn">Search saved listings</button>
+          </form>
+          <p class="muted small-print">Past checks only · No new research or credits. Only eligible sales from the last 90 days can be reused.</p>
+          <a href="sale-import.html" target="_blank" rel="noopener">Recover saved sales</a>
+          <div id="saleArchiveResults" aria-live="polite"></div>
+        </details>
+
+        <details id="floorResearch" class="panel" hidden>
+          <summary>Sold listings · CompSniper and Seller Hub</summary>
+          <p>Additional review only. Full game research already checks CompSniper when connected. Each uncached search or listing check uses up to one credit.</p>
+          <p id="compHelp" class="muted"></p>
+          <div class="token-row">
+            <input id="compQuery" aria-label="CompSniper game and platform" maxlength="200">
+            <button type="button" class="btn" id="compSearch">Sold history</button>
+            <button type="button" class="btn" id="compLatest">Newest first</button>
+          </div>
+          <label>Or open a CompSniper Sold History JSON export locally
+            <input type="file" id="compImport" accept=".json">
+          </label>
+          <div id="compResults" aria-live="polite" style="max-height:42vh;overflow:auto"></div>
+          <h3>Seller Hub</h3>
+          <p><a id="floorResearchLink" target="_blank" rel="noopener noreferrer"></a> · Last 90 days · All conditions</p>
+          <label>Copy the Sold results in Chrome (Ctrl+A, Ctrl+C), then paste here. This stays in this tab and won’t change the price.
+            <textarea id="floorResearchPaste" rows="1" placeholder="Paste Seller Hub results here" autocomplete="off"></textarea>
+          </label>
+          <div id="floorResearchResults" aria-live="polite" style="max-height:32vh;overflow:auto"></div>
+        </details>
+      </div>
 
       <details class="panel fulcrum-panel">
         <summary>Fulcrum stock and sales reference</summary>
@@ -778,6 +781,6 @@
   <script src="stock-helper-client.js?v=20261214-helper121"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20261228-sale-import"></script>
+  <script src="app.js?v=20261228-listing-tools"></script>
 </body>
 </html>

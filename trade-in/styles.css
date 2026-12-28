@@ -537,6 +537,12 @@ table.log-items th, table.log-items td { padding: 6px 8px; }
 .floor-scan { margin-bottom: 16px; }
 #floorScan { flex: 1 1 260px; font-size: 1.1rem; padding: 12px 14px; }
 .floor-pricer { border-left: 4px solid var(--gold); }
+.floor-listing-tools { display: flex; flex-wrap: wrap; column-gap: 12px; align-items: flex-start; }
+.floor-listing-tools > details { flex: 1 1 320px; min-width: 0; padding: 12px 16px; }
+.floor-listing-tools > details[open] { flex-basis: 100%; overflow-wrap: anywhere; }
+.floor-listing-tools summary { cursor: pointer; font-weight: 600; color: var(--gold); }
+.floor-listing-tools details[open] > summary { margin-bottom: 12px; }
+.floor-listing-tools input { min-width: 0; max-width: 100%; }
 .floor-stash {
   display: flex; align-items: center; justify-content: center; gap: 0.55em;
   background: #ffda47; color: #17140a; border: 2px solid currentColor;
