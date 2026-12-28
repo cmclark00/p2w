@@ -4273,9 +4273,11 @@ function floorLoosePackagingMismatch(title, condition, product = null) {
     .replace(/\b(?:artwork|cover art) (?:is )?(?:not included|missing|absent)\b/g, ' ');
   if (/\b(?:cover art|artwork) (?:and|with|plus|included|provided|only|dis[ck])\b|\b(?:includes?|including|comes with|with|w|plus|and|only) (?:the )?(?:original )?(?:cover art|artwork)\b/.test(art))
     return 'Printed cover art included — not loose';
-  if (/\b(?:dis[ck]s? only|only (?:the )?dis[ck]s?)\b/.test(text)
+  const looseCart = product && floorCartridgeGame(product)
+    && /\b(?:cart(?:ridge)?|game(?: card)?) only\b/.test(text);
+  if ((looseCart || /\b(?:dis[ck]s? only|only (?:the )?dis[ck]s?)\b/.test(text))
     && !/\b(?:art|artwork|inlay|sleeve|cover|original (?:generic |jewel )*case|case only)\b/.test(art))
-    text = text.replace(/\bgeneric (?:cd |dvd |jewel )?case\b/g, ' ');
+    text = text.replace(looseCart ? /\bgeneric case\b/g : /\bgeneric (?:cd |dvd |jewel )?case\b/g, ' ');
   // "Complete game, all 4 discs (discs only)" describes the media.
   // Keep independent packaging, missing-disc and bundle checks.
   text = text.replace(/\bcomplete (?:game )?(?:all [2-9]|both) dis[ck]s (?=dis[ck]s only\b(?! (?:have|show|need|with|light|minor|wear|scratches)\b))/g, ' ');
@@ -9947,7 +9949,7 @@ function floorOmittedGame(title,product) {
   const text=String(title || '').replace(/\bnot\s+(?:missing|without)\s+/gi,' ');
   // Require a complete absence statement. "No case or disc damage" says nothing is missing.
   if(/\b(?:(?:no|missing|without|w\s*\/\s*o)\s+(?:the\s+)?(?:manual|box|case|booklet|artwork)\s*(?:and|or|&|\/)\s*|(?:does\s+not|doesn['’]?t)\s+(?:come\s+(?:w\/|with)|include)\s*)(?:the\s+)?(?:game\s+)?(?:dis[ck]s?|cart(?:ridge)?|umd|game card|game)\b(?=\s*(?:$|[.!;:,\])]|included\b))/i.test(text))return true;
-  const missing=/\b(?:no|without|missing|w\s*\/\s*o)\s+(?:(?:the|a)\s+)?(?:physical\s+)?(?:game\s+)?(?:dis[ck]s?|cart(?:ridge)?|umd|game card|game)\b(?=\s*(?:$|[.!;:,\])]|(?:included|only)\b|(?:w\/\s*|with\s+)(?:the\s+)?(?:manual|box|case|artwork)\b|(?:or|and|&|\/)\s*(?:game|dis[ck]s?|manual|case|box|cart(?:ridge)?|umd)\s*(?:$|[.!;:,\])]|included\b)))/i;
+  const missing=/\b(?:no|without|missing|minus|w\s*\/\s*o)\s+(?:(?:the|a)\s+)?(?:physical\s+)?(?:game\s+)?(?:dis[ck]s?|cart(?:ridge)?|umd|game card|game)\b(?=\s*(?:$|[.!;:,\])]|(?:included|only)\b|(?:w\/\s*|with\s+)(?:the\s+)?(?:manual|box|case|artwork)\b|(?:or|and|&|\/)\s*(?:game|dis[ck]s?|manual|case|box|cart(?:ridge)?|umd)\s*(?:$|[.!;:,\])]|included\b)))/i;
   return floorExplicitMediaTail(title,product) || missing.test(text) && !missing.test(product['product-name']);
 }
 

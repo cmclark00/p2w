@@ -1121,6 +1121,36 @@ test('PS4 abbreviated Hits releases remain separate from originals', () => {
   assert.equal(invoke('floorListingMismatch','Bloodborne PS4 Hits CIB',
     {'product-name':'Bloodborne [PlayStation Hits]','console-name':'Playstation 4'}),null);
 });
+test('Explicitly omitted games and generic cartridge shipping cases stay separate from retail packaging', () => {
+  for (const [name,platform,tag] of [
+    ['Pokemon Ruby','Gameboy Advance','GBA'],['Mario Kart DS','Nintendo DS','Nintendo DS'],
+    ['Super Mario 64','Nintendo 64','N64'],['Super Mario Odyssey','Nintendo Switch','Switch'],
+    ['Kirby Air Ride','Gamecube','GameCube']
+  ]) {
+    const product={'product-name':name,'console-name':platform};
+    const base=name+' '+tag+' ';
+    const quick=(title,condition)=>{
+      const cur={product,condition,sales:{[condition]:[{title,price:2300}]}};
+      return invoke('floorQuickSales',{...cur,quickSales:cur})[0];
+    };
+    for (const suffix of ['Complete Minus Game','CIB minus game & manual',
+      tag==='GameCube'?'CIB minus the game disc':'CIB minus the cartridge']) {
+      const title=base+suffix;
+      assert.equal(invoke('floorSaleListingMismatch',{title},product,title,true),'Missing game media',title);
+      assert.equal(quick(title,'cib').exclusion,'Missing game media',title);
+    }
+    for (const suffix of ['Complete minus game manual','CIB minus game case','Complete minus disc sleeve'])
+      assert.equal(invoke('floorOmittedGame',base+suffix,product),false,suffix);
+    if(tag==='GameCube') continue;
+    for (const suffix of ['Game Only w/ Generic Case','Cartridge Only, Generic Case','Cart Only in Generic Case']) {
+      const title=base+suffix;
+      assert.equal(quick(title,'loose').odd,false,title);
+      assert.ok(quick(title,'cib').odd,title);
+    }
+    for (const extra of ['Generic Case & Manual','Generic Case + Cover Art','Original Case','Replacement Case'])
+      assert.ok(quick(base+'Game Only w/ '+extra,'loose').odd,extra);
+  }
+});
 test('All discs is a media description, but not all discs means a partial game', () => {
   for (const [name,platform,tag,count] of [
     ['Lost Odyssey','Xbox 360','Xbox 360',4],['Panzer Dragoon Saga','Sega Saturn','Sega Saturn',4],
