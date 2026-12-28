@@ -9541,7 +9541,7 @@ function floorTitleIdentityMismatch(title, product) {
   // Whole descriptive phrases only: never discard arbitrary title words.
   const descriptiveTitle = text => String(text || '').replace(/\bvideo[ -]?game\b/gi, 'video game').replace(/\bgently\s+used\b/gi, 'used')
     .replace(/\bplaystation one\b/gi, 'PlayStation 1')
-    .replace(/\bboth (?:play |game )?dis[ck]s\b/gi, 'disc')
+    .replace(/\b(?:both|all) (?:play |game )?dis[ck]s\b/gi, 'disc')
     // A count after a console tag describes the media. Leave numbers
     // directly next to the game name for normal sequel checking.
     .replace(/\b(ps[1-5]|playstation\s+[1-5]|xbox 360|gamecube|dreamcast|sega cd)\s+[2-9][ -]dis[ck]s\s+only\b/gi, '$1 disc only')
@@ -9794,6 +9794,13 @@ function floorPartialDiscSet(title, product) {
   title = String(title).replace(/\b(?:no (?:usps )?tracking|untracked|free shipping)\b/gi,' ');
   const numbered = /\bdis[ck]\s*#?\s*(?:[1-9]|one|two|three|four|five|six)\b/gi;
   if (String(product?.['product-name'] || '').match(numbered)) return false;
+  // Keep explicit negations ahead of normalization of "all discs".
+  const group = /\b(not\s+)?all\s+(?:\(?[2-9]\)?\s+)?(?:(?:play|game)\s+)?dis[ck]s\b/gi;
+  for (const match of title.matchAll(group)) {
+    const after = title.slice(match.index + match[0].length).trimStart();
+    if (match[1] ? /^(?:(?:are\s+)?(?:included|present)\b|$|[.!;:),-])/i.test(after)
+      : /^(?:are\s+)?(?:not\s+(?:included|present)\b|missing\b(?=\s*(?:$|[.!;:),-]|from\b)))/i.test(after)) return true;
+  }
   const count = String(title).match(/\b([1-9])\s+of\s+([1-9])\s+dis[ck]s\b/i);
   if (count && +count[1] < +count[2]) return true;
   const discs = [...String(title).matchAll(numbered)];

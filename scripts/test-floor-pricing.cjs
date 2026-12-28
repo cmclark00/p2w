@@ -1121,6 +1121,33 @@ test('PS4 abbreviated Hits releases remain separate from originals', () => {
   assert.equal(invoke('floorListingMismatch','Bloodborne PS4 Hits CIB',
     {'product-name':'Bloodborne [PlayStation Hits]','console-name':'Playstation 4'}),null);
 });
+test('All discs is a media description, but not all discs means a partial game', () => {
+  for (const [name,platform,tag,count] of [
+    ['Lost Odyssey','Xbox 360','Xbox 360',4],['Panzer Dragoon Saga','Sega Saturn','Sega Saturn',4],
+    ['Final Fantasy VII','Playstation','PS1',3],['Metal Gear Solid','Playstation','PS1',2]
+  ]) {
+    const product={'product-name':name,'console-name':platform};
+    const base=name+' '+tag+' ';
+    for (const [suffix,condition,other] of [
+      ['All Discs Included CIB','cib','loose'],['All Discs 1-'+count+' Disc Only','loose','cib'],
+      ['All Discs Only','loose','cib']
+    ]) {
+      const title=base+suffix;
+      assert.equal(invoke('floorSaleListingMismatch',{title},product),null,title);
+      assert.equal(invoke('floorOdd',{title},condition,null,product),false,title);
+      assert.ok(invoke('floorOdd',{title},other,null,product),title);
+    }
+    for (const suffix of ['Not all discs included','Not all '+count+' discs included','All game disks are not present']) {
+      const title=base+suffix;
+      for (const reviewed of [false,true])
+        assert.equal(invoke('floorSaleListingMismatch',{title},product,title,reviewed),'Incomplete game disc set',title);
+    }
+    for (const suffix of ['All Discs missing sleeves','Not all discs tested','All Discs missing manual'])
+      assert.equal(invoke('floorPartialDiscSet',base+suffix,product),false,suffix);
+    for (const suffix of ['All Discs + Another Game','All Discs Japan Import'])
+      assert.ok(invoke('floorSaleListingMismatch',{title:base+suffix},product),suffix);
+  }
+});
 test('Numbered replacement discs never price a complete set, even on a positive title review', () => {
   for (const [name,platform,tag] of [
     ['Lost Odyssey','Xbox 360','Xbox 360'],['Final Fantasy VII','Playstation','PS1'],
