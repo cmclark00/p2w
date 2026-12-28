@@ -891,8 +891,11 @@ aside for Mark to check. It appears when the selected condition's PriceCharting
 market value is over $100, even if the shelf price is lower.
 
 **CompSniper** supplies eBay sales first for full game research when a manager
-connects a live key in **Settings → CompSniper**. The browser helper remains
-available when no usable match returns. Use **Search with browser helper**
+connects a live key in **Settings → CompSniper**. The browser helper checks
+original eBay listings for sales that can affect pricing. A matching cached
+original can satisfy that check. Sold History alone cannot verify a price.
+For domestic games the original or matched sold listing must establish a
+North American location. Use **Search with browser helper**
 for another comparison. Quick pricing, hardware and figures keep their existing
 rules. Only a single-unit Sold History amount can set a price through CompSniper.
 The item page supplies condition, seller, description and up to ten photos.

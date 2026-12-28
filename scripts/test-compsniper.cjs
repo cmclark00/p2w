@@ -53,8 +53,26 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   assert.match(run('floorSearchReviewWarnings(cur)[0].label'),/3-year/);
   assert.equal(run('cur.directEbay.result.sales.length'),1);
   assert.equal(run('floorSales(cur)[0].price'),6685);
-  assert.equal(run('compOriginal(floorSales(cur)[0]).photos.length'),10);
+  ctx.proof={id:kh.itemId,title:kh.title,state:'sold',price:6000,conditionText:'Used',source:'browser-helper',
+    sellerCountry:'United States',locationSource:'ebay-located-in'};
+  assert.equal(run('floorReviewPhotos(floorSales(cur)[0],proof).length'),10);
+  assert.equal(run('floorReviewPhotos(floorSales(cur)[0],{...proof,id:"999999999999"}).length'),0);
+  const verdict=fields=>run('floorEbayResult(floorSales(cur)[0],cur.product,{...proof,'+fields+'},"cib")');
+  assert.equal(verdict('state:"ended"').state,'ended');
+  assert.equal(verdict('price:6999').state,'price');
+  assert.equal(verdict('sellerCountry:"Japan"').state,'location');
+  assert.equal(verdict('sellerCountry:""').skipped,true);
+  assert.equal(verdict('state:"unknown"').state,'unknown');
   await run('runFloorTargetedEbay(cur)');
+  assert.equal(run('cur.targetedEbay.unavailable'),true);
+  assert.equal(run('floorSales(cur)[0].odd'),true);
+  assert.notEqual(run('floorSales(cur)[0].verification.state'),'sold');
+  let reads=0;
+  ctx.helper={targetedAvailable:async()=>true,checkTargeted:async url=>{
+    assert.ok(url.endsWith(kh.itemId));reads++;return ctx.proof;
+  }};
+  await run('runFloorTargetedEbay(cur,()=>{},()=>false,helper)');
+  assert.equal(reads,1);
   assert.equal(run('floorSales(cur)[0].verification.state'),'sold');
   assert.equal(run('floorSales(cur)[0].verification.price'),6000);
   ctx.tek=game('Tekken 4');
@@ -73,6 +91,18 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   ctx.post=post;
   const check=fields=>run('(()=>{const c=compCard(compRows(page)[0],detail,"cib");compPostage(c,{...post,'+fields+'});return c})()');
   assert.equal(check('').shipping,0);
+  ctx.tek.directEbay={condition:'cib',result:{state:'ready',compHistory:true,sales:[check('itemLocation:"Canada"')]}};
+  ctx.manual={available:async()=>true,check:async url=>{
+    assert.ok(url.endsWith(tek.itemId));reads++;
+    return {...ctx.proof,id:tek.itemId,title:tek.title,state:'ended',price:5247};
+  }};
+  await run('verifyFloorEbaySale(tek,0,()=>{},()=>false,manual)');
+  assert.equal(reads,2);
+  assert.equal(run('floorSales(tek)[0].verification.state'),'ended');
+  delete ctx.tek.directEbay;
+  delete ctx.tek.ebayChecks;
+  assert.equal(check('itemLocation:"Canada"').sellerCountry,'Canada');
+  assert.equal(check('sellerUsername:"other",itemLocation:"Canada"').sellerCountry,undefined);
   assert.equal(check('sellerUsername:"other"').shipping,null);
   assert.equal(check('shippingType:"unknown"').shipping,null);
   assert.equal(check('endedAt:"2001-01-01"').shipping,null);

@@ -45,7 +45,7 @@ function comp_fetch(string $request, string $key): array {
     foreach (array_slice($data['items'], 0, 240) as $item) {
       if (($item['listingType'] ?? '') !== 'sold' || ($item['soldCurrency'] ?? '') !== 'USD') continue;
       $items[] = array_intersect_key($item, array_flip(['itemId','title','endedAt','sellerUsername',
-        'soldPrice','condition','shippingType','shippingPrice','shippingCurrency']));
+        'soldPrice','condition','itemLocation','shippingType','shippingPrice','shippingCurrency']));
     }
     return ['items'=>$items];
   }
@@ -55,7 +55,7 @@ function comp_fetch(string $request, string $key): array {
 }
 
 function comp_cache_name(string $request): string {
-  return 'comp-v2-' . hash('sha256', $request) . '.json';
+  return 'comp-v2-' . hash('sha256', (strpos($request, 'scrape?') === 0 ? 'origin-' : '') . $request) . '.json';
 }
 
 function comp_cached(string $request): ?array {
