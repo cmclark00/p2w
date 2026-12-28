@@ -1129,7 +1129,8 @@ test('Numbered replacement discs never price a complete set, even on a positive 
     const product={'product-name':name,'console-name':platform};
     const base=name+' '+tag+' ';
     for (const suffix of ['Disc 1 Only','Disc #2 only','Missing Disc 3','2 of 4 discs','Disc 1 Replacement',
-      'Replacement Disc 1','No Disc 2','CIB Disc 4 missing','only disc 1','disc 2 not included','Only Disk Two','Game Disc 1 of 4 Only']) {
+      'Replacement Disc 1','No Disc 2','CIB Disc 4 missing','only disc 1','disc 2 not included','Only Disk Two','Game Disc 1 of 4 Only',
+      'Disc 1 & 2 missing','Disc 1 and Disc 2 missing','Disks 2, 3 are not included','Discs 1 and 2 of 3','Discs 1, 2 & 3 of 4 only']) {
       const title=base+suffix, sale={title,price:1900};
       assert.equal(invoke('floorSaleListingMismatch',sale,product,title,true),'Incomplete game disc set',title);
       assert.equal(invoke('floorListingMismatch',title,product),'Incomplete game disc set',title);
@@ -1138,7 +1139,9 @@ test('Numbered replacement discs never price a complete set, even on a positive 
     }
     for (const suffix of ['Disc 1 & 2 only','Discs 1-4 only','Disc 1 and Disc 2 only','2 Disc Set','All 4 Discs',
       '4 of 4 discs','disc only','No Disc Scratches','missing manual 4 discs','missing disc 2 sleeve',
-      'Disc 2 has scratches','Disc 1 only has light scratches','Disc 1 missing manual']) {
+      'Disc 2 has scratches','Disc 1 only has light scratches','Disc 1 missing manual',
+      'Discs 1, 2 & 3 of 3','Disc 1 & 2 missing sleeves','Discs 1 and 2 of 3 have scratches','Discs 1/2/3 complete',
+      'Discs 1 & 2 missing box','Discs 1 and 2 of 4 only have scratches','Discs 1 & 2 missing original paper sleeves']) {
       assert.equal(invoke('floorPartialDiscSet',base+suffix,product),false,suffix);
     }
     assert.equal(invoke('floorListingMismatch',base+'Complete CIB',product),null);

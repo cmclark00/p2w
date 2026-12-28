@@ -9800,7 +9800,15 @@ function floorPartialDiscSet(title, product) {
   // Explicit fractions refer to a single item, unless the listing
   // describes the whole set or the condition of one disc within it.
   if (/\b(?:no|without|missing)\s+(?:the\s+)?dis[ck]s\s*#?\s*[1-9]\b(?!\s+(?:art|sleeves?|cases?|labels?)\b)/i.test(title)) return true;
-  if (/\bdis[ck]s?\s*[1-9]\s*(?:&|and|,)\s*[1-9]\s+of\s+[3-9]\s+only\b/i.test(title)) return true;
+  // "Disc 1 and disc 2" can be a complete set. An explicit short count or
+  // missing list overrides that reading, but damage to a sleeve does not.
+  const list = /\bdis[ck]s?\s*#?\s*[1-9](?:\s*(?:&|and|,|\/|\+)\s*(?:dis[ck]\s*)?#?\s*[1-9])+\b/gi;
+  for (const group of title.matchAll(list)) {
+    const tail = title.slice(group.index + group[0].length).trimStart();
+    if (/^(?:(?:is|are)\s+)?(?:not included\b|missing\b(?=\s*(?:$|[.,!;:)\]-]|from\b)))/i.test(tail)) return true;
+    const total = /^of\s+([3-9])\b(?:\s+only)?\s*(?:$|[.!;:)\]])/i.exec(tail);
+    if (total && new Set(group[0].match(/[1-9]/g)).size < Number(total[1])) return true;
+  }
   if (discs.length === 1 && !/\b(?:all|both|complete|cib|set|dis[ck]s)\b/i.test(title)) {
     const suffix = title.slice(discs[0].index + discs[0][0].length);
     // A repeated marker like "Disc 2 disk only" isn't a two-disc set.
