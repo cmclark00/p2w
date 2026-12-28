@@ -1022,6 +1022,27 @@ test('Quick pricing retains its own region but conflicting labels override it', 
     assert.equal(invoke('floorListingMismatch',title+' ESRB E',us),null);
   }
 });
+test('A complete game can list included cover art without admitting bare packaging or prints', () => {
+  for (const [name,platform,tag] of [
+    ['Resident Evil 2','Playstation','PS1'],['Spyro the Dragon','Playstation','PS1'],
+    ['Tekken 4','Playstation 2','PS2'],['Ratchet & Clank Going Commando','Playstation 2','PS2']
+  ]) {
+    const product={'product-name':name,'console-name':platform};
+    const games=['Complete + Cover Artwork','CIB + Original Cover Art','Game Disc + Case + Cover Art + Manual',
+      'CIB + Cover Art + Original Manual','CIB with Poster'];
+    const excluded=['Original Box Art','Box Art & Manual','Case + Box Art','Case + Cover Art + Manual',
+      'Complete Case + Cover Art + Manual','CIB + Box Art Print','CIB + Cover Art Poster',
+      'CIB + Custom Cover Art','CIB + Cover Art + Another Game','CIB + Cover Art Only','CIB + Cover Art + Bonus Disc'];
+    for (const suffix of [...games,...excluded]) {
+      const title=name+' '+tag+' '+suffix, sale={title,price:2000};
+      const cur={product,condition:'cib',sales:{cib:[sale]}};
+      const reject=excluded.includes(suffix);
+      assert.equal(invoke('floorQuickSales',{...cur,quickSales:cur})[0].odd,reject,title);
+      for (const reviewed of [false,true])
+        assert.equal(!!invoke('floorSaleListingMismatch',sale,product,title,reviewed),reject,title);
+    }
+  }
+});
 test('Bare cover art, inserts and download vouchers cannot become game prices', () => {
   for (const [name,platform,tag] of [
     ['Fire Emblem Path of Radiance','Gamecube','Gamecube'],['Horizon Zero Dawn [Complete Edition]','Playstation 4','PS4'],

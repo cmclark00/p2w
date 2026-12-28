@@ -8897,6 +8897,10 @@ const FLOOR_EXTRA_ITEMS = ['figurines?|figures?|statues?', 'sound[ -]?tracks?|mu
 const FLOOR_PACK_IN = String.raw`(?:(?:original|included|pack[ -]?in|factory|fold[ -]?out)\s+)*(?:(?:registration|reg\.?|warranty)\s+cards?|registration|reg|instructions?(?:\s+(?:manuals?|booklets?))?|manuals?|(?:instruction|warranty)\s+booklets?|(?:paper|advertising|safety|warranty)\s+inserts?|inserts?|posters?|maps?|foam(?:\s+(?:inserts?|blocks?))?)\b`;
 const FLOOR_GAME_CONTENTS = String.raw`(?:(?:original|included|factory)\s+)*(?:(?:jewel\s+|game\s+)?cases?|box(?:es)?|packaging|(?:game\s+)?(?:discs?|disks?|cartridges?|carts?))\b`;
 function floorBundleTitle(title, gameContents = false) {
+  // Original cover art can be part of a retail copy. Keep bare case
+  // inventories, prints and any other game or extra behind a separate "+".
+  if (gameContents && /\b(?:cib|complete(?: in box)?(?=\s*\+\s*(?:original\s+)?cover)|(?:game|dis[ck]s?|cartridge)\s*\+\s*(?:original )?case)\b/i.test(title))
+    title = title.replace(/\+\s*(?:original\s+)?cover\s+art(?:work)?(?=\s*(?:[.!]*$|\+\s*(?:original\s+)?manual[.! ]*$))/i, ' ');
   // In a complete game listing, a trailing "+ Mint Disc" grades the included disc.
   // Leave other separators intact so a second game or bonus disc still counts.
   if (gameContents && /\b(?:cib|complete)\b/i.test(title))
@@ -10424,6 +10428,8 @@ function floorBarePackaging(title,product) {
   let rest=(' '+norm(title)+' ').replace(' '+name+' ',' ');
   for(const re of FLOOR_PLATFORMS)if(re.test(floorGamePlatform(product)))rest=rest.replace(new RegExp(re.source,'g'),' ');
   rest=rest.replace(/\b(?:sony|sega|nintendo|microsoft|original|oem|authentic|and|instruction)\b/g,' ').trim().replace(/\s+/g,' ');
+  if(/\bbox art\b/.test(rest) && /^(?:(?:box art|case|manual|booklet|only|insert|inlay)(?: |$))+$/.test(rest))
+    return 'Cover art listed, game unconfirmed';
   if(/\b(?:case|box)\b/.test(rest)&&/\b(?:artwork|cover art|inlay|insert)\b/.test(rest)
       && /^(?:(?:case|box|artwork|cover art|inlay|insert|manual|booklet|only)(?: |$))+$/.test(rest)
       && !/(?<!\be10)[+&]\s*(?:original\s+)?$/i.test(title.split(/\b(?:case|box|manual|booklet|inlay|insert|artwork|cover art)\b/i,1)[0]))
@@ -10435,7 +10441,7 @@ function floorGameMediaMismatch(title, product) {
   // Merchandise can repeat the entire title, console and even the word "game".
   // A regular folded poster in a complete copy is still a valid pack-in.
   if (product && !floorIsHardware(product) && !floorToyFamily(product)
-    && /\b(?:art[ -]+print[ -]+posters?|wall[ -]+art[ -]+prints?|(?:game|wall|art)[ -]+posters?\s+[\d.]+\s*["”]?\s*[x×]\s*\d+)/i.test(title)
+    && /\b(?:(?:box|cover)[ -]+art[ -]+(?:prints?|posters?)\b|art[ -]+print[ -]+posters?|wall[ -]+art[ -]+prints?|(?:game|wall|art)[ -]+posters?\s+[\d.]+\s*["”]?\s*[x×]\s*\d+)/i.test(title)
     && !/\b(?:art print|wall art|poster)\b/i.test(product['product-name']))
     return 'Art print or poster — game not confirmed';
  if(product&&!/\b(?:big|long|outer|large)[ -]?box\s+only\b/i.test(title)&&/\b(?:box|manual|case|cover art)\s+only\b/i.test(title)
