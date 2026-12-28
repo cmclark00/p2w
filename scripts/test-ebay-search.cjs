@@ -1276,6 +1276,19 @@ async function checkScarfaceShortSearch() {
     await scan(next);
     assert.deepEqual(calls,[1,1]);
     assert.equal(next.directEbay.result.state,'ready');
+    // Resume before the cancelled helper read has settled. The next render
+    // should retry once, while another render must not start a third tab.
+    calls.length=0;
+    const fast={...game,directEbay:null};
+    const inFlight=scan(fast);
+    await flush();
+    invoke(ctx,'setFloorSearchHold',true,fast);
+    invoke(ctx,'setFloorSearchHold',false,fast);
+    await inFlight;
+    await scan(fast);
+    await scan(fast);
+    assert.deepEqual(calls,[1,1],name);
+    assert.equal(fast.directEbay.result.state,'ready');
     delete ctx.AbortController;
   }
   const erroredSearch=searchCur(), outageCalls=[];

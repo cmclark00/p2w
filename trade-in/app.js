@@ -6526,6 +6526,11 @@ function floorPlanChangedOriginal(cur, state, row, prior) {
 // A local pause has the same recovery rules as an outage, but no page was opened.
 // Per calculator tab. Leave original-item checks and the other sources running.
 let floorSearchOnHold = false, floorSearchStop;
+const floorResumeAfterHold = new WeakSet();
+function floorHasHeldPage(search) {
+  return search.shortSearch?.staffHold || [search.result,search.standard?.result]
+    .some(r => r?.issues?.some(i => i.code === 'staff-hold'));
+}
 function setFloorSearchHold(hold, cur = floorCur) {
   floorSearchOnHold = hold;
   if (hold) floorSearchStop?.abort();
@@ -6540,10 +6545,9 @@ function setFloorSearchHold(hold, cur = floorCur) {
   if (!hold && cur) {
     for (const c of [cur, cur.cibComparison]) {
       const s = c?.directEbay;
-      if (!s || s.loading || c.typed != null) continue;
-      if (floorSearchOutage(s) || s.shortSearch?.staffHold ||
-          [s.result,s.standard?.result].some(r => r?.issues?.some(i => i.code === 'staff-hold')))
-        prepareFloorSearchRetry(c);
+      if (!s || c.typed != null) continue;
+      if (s.loading) floorResumeAfterHold.add(s);
+      else if (floorSearchOutage(s) || floorHasHeldPage(s)) prepareFloorSearchRetry(c);
     }
   }
 }
@@ -6944,6 +6948,12 @@ function floorComparisonItem(cur, helper, url, retry, fresh = false, sale = null
 async function runFloorEbaySearch(cur, progress = () => {}, cancelled = () => false,
   helper = typeof window !== 'undefined' ? window.P2WEbayHelper : null, cacheRequest = auth.enabled ? api : null, aiRequest = api) {
   if (cur.marketWindow?.expired || floorQuickPricing(cur) || floorSwitchGsBasis(cur) || floorSwitchMsrpBasis(cur)) return; // Quick/fixed prices do not need sold-search tabs.
+  // Resume can precede the cancelled tab's reply. Consume that request once
+  // on the next render, only if this exact scan actually lost a page to Pause.
+  const heldScan = cur.directEbay;
+  if (heldScan && !heldScan.loading && !floorSearchOnHold && floorResumeAfterHold.delete(heldScan)
+      && floorHasHeldPage(heldScan) && !cancelled() && cur.typed == null && cur.pick == null && cur.priceDraft == null)
+    prepareFloorSearchRetry(cur);
   const previous = cur.directEbay;
   const resume = (result, evidence) => !floorPhotoBudgetHit(evidence) && result?.state === 'ready' && !floorSearchServiceError(result)
     && (result.stoppedBelow ? floorRankedMinimum(evidence) < result.stoppedBelow : result.stoppedAtMatch)
