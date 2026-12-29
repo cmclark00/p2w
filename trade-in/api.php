@@ -49,9 +49,10 @@ const MIN_PASSWORD_LENGTH = 8;
 const MAX_LOGIN_FAILS = 20;         // per IP (the whole shop shares one IP, so not too few) ...
 const LOGIN_WINDOW_SECONDS = 900;   // ... per 15 minutes
 const PC_MIN_GAP_SECONDS = 1.1;     // PriceCharting allows 1 call/second
-const PC_CACHE_SECONDS = 1800;      // re-scanning a game within 30 min costs no API call
+const PC_CACHE_SECONDS = 43200;     // successful catalog lookups, 12 hours
+const SALES_EMPTY_SECONDS = 1800;  // confirmed empty tables, 30 minutes
 const SALES_BACKUP_SECONDS = 7*86400;
-const SALES_CACHE_SECONDS = 21600;  // a game's recent-sales list is re-read at most every 6 hours
+const SALES_CACHE_SECONDS = 86400; // recent sales, 24 hours
 const MAX_FLOOR_SESSIONS = 300;     // oldest saved floor-pricing sessions drop off past this
 const HISTORY_KEEP = 50;            // saved versions of settings / hardware prices kept for "Change history"
 const LOG_MAX = 100;                // trade-log results without a date range ...
@@ -335,7 +336,13 @@ function pricecharting(string $endpoint, string $param, string $value): void {
   $cacheDir = data_path('cache');
   if (!is_dir($cacheDir)) @mkdir($cacheDir, 0700);
   $cacheFile = $cacheDir . '/' . sha1($endpoint . '|' . $param . '|' . strtolower($value)) . '.json';
-  $fresh = function () use ($cacheFile) { return is_file($cacheFile) && time() - filemtime($cacheFile) < PC_CACHE_SECONDS; };
+  $fresh = function () use ($cacheFile) {
+    clearstatcache(true,$cacheFile);
+    $age = time() - (int)@filemtime($cacheFile);
+    if ($age < 0 || $age >= PC_CACHE_SECONDS) return false;
+    header('X-P2W-PC: hit');
+    return true;
+  };
   if ($fresh()) respond_raw(200, (string)file_get_contents($cacheFile));
 
   // One call at a time, at least PC_MIN_GAP_SECONDS apart, across every staff device.
@@ -349,6 +356,12 @@ function pricecharting(string $endpoint, string $param, string $value): void {
   if ($wait > 0) usleep((int)($wait * 1e6));
   $url = 'https://www.pricecharting.com/api/' . $endpoint . '?t=' . rawurlencode($token) . '&' . $param . '=' . rawurlencode($value);
   [$status, $body, $error] = http_get($url);
+  header('X-P2W-PC: fetch');
+  // Publish before releasing the throttle so a waiting register sees this result.
+  if ($status === 200 && (json_decode($body,true)['status']??null)==='success') {
+    $tmp=$cacheFile.'.tmp';
+    if (@file_put_contents($tmp,$body)===strlen($body)) @rename($tmp,$cacheFile);
+  }
   ftruncate($lock, 0);
   rewind($lock);
   fwrite($lock, (string)microtime(true));
@@ -365,7 +378,6 @@ function pricecharting(string $endpoint, string $param, string $value): void {
   if ($status === 0) fail(502, 'Could not reach PriceCharting: ' . $error);
   $trimmed = ltrim($body);
   if ($trimmed === '' || $trimmed[0] !== '{') fail(502, "PriceCharting returned HTTP $status.");
-  if ($status === 200 && preg_match('/"status"\s*:\s*"success"/', $body)) @file_put_contents($cacheFile, $body, LOCK_EX);
   respond_raw($status ?: 502, $body);
 }
 
@@ -472,14 +484,15 @@ function pc_sales_snapshot(string $file, int $now, bool $backup=false): ?array {
     }
     $count+=count($data['sales'][$grade]);
   }
-  if (!$count) return null;
+  if (!$count && ($backup || empty($data['confirmedEmpty']) || $now-$saved>=SALES_EMPTY_SECONDS)) return null;
   if ($backup) $data['snapshotAt']=$saved;
   return $data;
 }
 
 // Serialize the cache recheck, page request and publication. The public page
 // can be challenged independently of the authenticated price guide API.
-function pc_sales_read(string $id, string $root, callable $get): array {
+function pc_sales_read(string $id, string $root, callable $get, ?string &$source=null): array {
+  $source='hit';
   if (!preg_match('/^\d{1,10}$/', $id)) fail(400, 'Pass a PriceCharting product id.');
   $cacheDir = $root.'/cache';
   if (!is_dir($cacheDir)) @mkdir($cacheDir, 0700);
@@ -494,6 +507,7 @@ function pc_sales_read(string $id, string $root, callable $get): array {
     if (($state['until'] ?? 0)<=time()) {
       $wait=PC_MIN_GAP_SECONDS-(microtime(true)-(float)stream_get_contents($lock));
       if ($wait>0) usleep((int)($wait*1e6));
+      $source='fetch';
       [$status,$html]=$get('https://www.pricecharting.com/game/'.$id,true);
       ftruncate($lock,0);
       rewind($lock);
@@ -508,17 +522,18 @@ function pc_sales_read(string $id, string $root, callable $get): array {
         if ($status===200) {
           $data=pc_sales_parse($id,$html);
           if (empty($data['salesPageUnconfirmed'])) {
-            if ($data['sales']['loose'] || $data['sales']['cib'] || $data['sales']['new']) {
+            if ($data['sales']['loose'] || $data['sales']['cib'] || $data['sales']['new'] || !empty($data['confirmedEmpty'])) {
               $json=json_encode($data,JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_SLASHES);
               $tmp=$cacheFile.'.tmp';
               if (@file_put_contents($tmp,$json)===strlen($json)) @rename($tmp,$cacheFile);
-            } elseif (is_file($cacheFile) && preg_match('#<div class="completed-auctions-(used|cib|new)"[^>]*>.*?</table>#s',$html)) @unlink($cacheFile);
+            }
             return $data;
           }
         }
         $state=null;
       }
     }
+    if ($source!=='fetch') $source='paused';
     $message=$state ? 'PriceCharting blocked sales pages'.($state['status']===200?'':' (HTTP '.$state['status'].')').'. Next page check after '.gmdate('H:i',$state['until']).' UTC.'
       : 'PriceCharting sales page unavailable'.($status && $status!==200?' (HTTP '.$status.')': '').'.';
     $saved=pc_sales_snapshot($cacheFile,time(),true);
@@ -528,7 +543,11 @@ function pc_sales_read(string $id, string $root, callable $get): array {
 }
 
 function pc_sales(string $id): void {
-  try { respond(200,pc_sales_read($id,data_dir(),'http_get')); }
+  try {
+    try { $response=pc_sales_read($id,data_dir(),'http_get',$source); }
+    finally { header('X-P2W-PC: '.($source ?? 'unknown')); }
+    respond(200,$response);
+  }
   catch (RuntimeException $e) { fail(502,$e->getMessage()); }
 }
 
@@ -536,10 +555,13 @@ function pc_sales_parse(string $id,string $html): array {
   $out = ['status' => 'success', 'sales' => [], 'barcodes' => pc_catalog_barcodes($html), 'asin' => pc_catalog_asin($html), 'gamestopUrl' => pc_gamestop_url($html)];
   $out['discContents'] = pc_disc_contents($html, $id);
   $hasSalesTable = false;
+  $emptyTables = 0;
   foreach (['loose' => 'used', 'cib' => 'cib', 'new' => 'new'] as $cond => $cls) {
     $list = [];
     if (preg_match('#<div class="completed-auctions-' . $cls . '"[^>]*>(.*?)</table>#s', $html, $m)) {
       $hasSalesTable = true;
+      // A changed row layout or a challenge is not evidence of zero sales.
+      if (preg_match('#<table\b#i',$m[1]) && !preg_match('#<td\b|<tr\b[^>]*\bid\s*=|/itm/|js-price#i',$m[1])) $emptyTables++;
       preg_match_all('#<tr id="[^"]*">(.*?)</tr>#s', $m[1], $rows);
       foreach ($rows[1] as $row) {
         if (!preg_match('#class="js-price"\s*>\s*\$([\d,]+\.\d{2})#', $row, $pm)) continue;
@@ -563,6 +585,7 @@ function pc_sales_parse(string $id,string $html): array {
   // A successful HTTP status can still contain an error page. Recognized
   // empty tables are a valid result, even for games with no barcodes.
   if (!$hasSalesTable && !$out['barcodes'] && !$out['gamestopUrl']) $out['salesPageUnconfirmed'] = true;
+  if ($emptyTables===3) $out['confirmedEmpty']=true;
   return $out;
 }
 
@@ -1174,6 +1197,8 @@ switch ("$method $route") {
       'floorAiSet' => $role !== null && floor_ai_enabled(config()),
       'floorAiKeySaved' => $role === 'manager' && !empty(config()['floorAiKey']),
       'saleLibrary' => $role !== null,
+      'pairedSearch' => $role !== null && function_exists('curl_multi_init') && function_exists('curl_init'),
+      'originalProxy' => $role !== null && is_file(data_path('ebay-cache-upstream.json')),
       'floorReplay' => $role !== null,
       'compSniperSet' => $role !== null && !empty(config()['compSniperKey']),
       'amazonSandbox' => $role !== null && !empty(config()['amazon']['sandbox']),
@@ -1392,9 +1417,43 @@ switch ("$method $route") {
     }
     respond_raw(200, '[' . implode(',', $found) . ']');
 
+  case 'GET pc/sales-saved':
+    require_role('staff');
+    $ids=explode(',',(string)($_GET['ids']??''));
+    if (count($ids)>16) fail(400,'Too many related editions.');
+    $saved=[];
+    foreach (array_unique($ids) as $id) {
+      if (!preg_match('/^[1-9]\d{0,9}$/D',$id)) fail(400,'Invalid edition.');
+      $hit=pc_sales_snapshot(data_path('cache/sales-v4-'.$id.'.json'),time());
+      if ($hit) $saved[$id]=$hit;
+    }
+    respond(200,['pages'=>(object)$saved]);
+
   case 'GET pc/sales':
     require_role('staff');
     pc_sales((string)($_GET['id'] ?? ''));
+
+  case 'POST ebay/search-pair':
+  case 'GET ebay/search-wait':
+  case 'POST ebay/search-release':
+  case 'POST ebay/item-pause':
+    require_role('staff');
+    require_once __DIR__ . '/ebay-sales-cache.php';
+    require_once __DIR__ . '/ebay-cache-upstream.php';
+    if ($route==='ebay/search-wait') respond(200,ebay_scan_lease($_GET,'wait')??[]);
+    if ($route==='ebay/search-release') {
+      $in=json_decode(ebay_sales_cache_body(),true);
+      ebay_scan_lease($_GET,'release',is_string($in['owner']??null)?$in['owner']:'');
+      respond(200,['ok'=>true]);
+    }
+    if ($route==='ebay/item-pause') {
+      $in=json_decode(ebay_sales_cache_body(),true);
+      if (!is_array($in) || !$in || !ebay_read_pause($_GET,$in)) fail(400,'Invalid unreadable listing.');
+      respond(200,['ok'=>true]);
+    }
+    if (!function_exists('curl_multi_init') || !function_exists('curl_init')) fail(503,'Combined search unavailable.');
+    [$status,$response]=ebay_search_pair($_GET);
+    respond($status,$response);
 
   case 'GET ebay/sales-cache':
   case 'POST ebay/sales-cache':

@@ -39,7 +39,8 @@ async function finishEbay(job, result, timedOut = false) {
   if (job.tabId != null) globalThis.recordEbayRead?.('item', job.startedAt,
     !job.waiters.length ? 'cancelled' : timedOut ? (job.readerReady ? 'reader-timeout' : 'tab-timeout') : value.reason === 'ebay-service-error' ? 'error' :
     value.state === 'unknown' ? 'unreadable' : 'read', job.target.id, result?.ref, result?.httpStatus);
-  for (const { respond } of job.waiters) respond(value);
+  for (const [i,w] of job.waiters.entries())
+    w.respond({...value, helperRead:i ? 'joined' : job.tabId != null ? 'opened' : 'failed'});
   if (job.tabId != null) try { await chrome.tabs.remove(job.tabId); } catch (_) { /* already closed */ }
   pumpEbay();
 }
@@ -121,7 +122,7 @@ chrome.runtime.onMessage.addListener((message, sender, respond) => {
     let ttl = 86400;
     if (cached?.state === 'unknown') ttl = message.mode === 'manual' ? 0 : 60;
     if (cached?.state === 'multi-sold') ttl = message.mode === 'manual' ? 0 : 300;
-    if (cached && ttl && Date.now() / 1000 - cached.checkedAt < ttl) { respond(cached); return false; }
+    if (cached && ttl && Date.now() / 1000 - cached.checkedAt < ttl) { respond({...cached,helperRead:'cached'}); return false; }
     if (ebayJobs.size >= 8) { respond(ebayUnknown()); return false; }
     const job = { target, waiters: [{ owner: sender.tab.id, nonce: message.nonce, respond }], done: false };
     // Eight requests at two per wave can exceed the client

@@ -34,7 +34,8 @@ async function finishEbaySearch(job, result, timedOut = false) {
   if (job.tabId != null) globalThis.recordEbayRead?.('search', job.startedAt,
     !job.waiters.length ? 'cancelled' : timedOut ? (job.readerReady ? 'reader-timeout' : 'tab-timeout') : value.serviceError ? 'error' :
     !valid ? 'unreadable' : value.partial ? 'partial' : 'read', job.key, result?.ref, result?.httpStatus);
-  for (const w of job.waiters) w.respond(value);
+  for (const [i,w] of job.waiters.entries())
+    w.respond({...value, helperRead:i ? 'joined' : job.tabId != null ? 'opened' : 'failed'});
   if (job.tabId != null) try { await chrome.tabs.remove(job.tabId); } catch (_) {}
   pumpEbaySearch();
 }
@@ -73,7 +74,7 @@ chrome.runtime.onMessage.addListener((m, sender, respond) => {
     const existing = ebaySearchJobs.get(key);
     if (existing) { existing.waiters.push({ owner: sender.tab.id, nonce: m.nonce, respond }); return true; }
     const cached = ebaySearchCache.get(key);
-    if (m.refresh !== true && cached && Date.now() / 1000 - cached.checkedAt < (cached.state === 'ready' ? 300 : 20)) { respond(cached); return false; }
+    if (m.refresh !== true && cached && Date.now() / 1000 - cached.checkedAt < (cached.state === 'ready' ? 300 : 20)) { respond({...cached,helperRead:'cached'}); return false; }
     if (ebaySearchJobs.size >= 3) { respond(ebaySearchUnknown('The helper is busy with other eBay searches.')); return false; }
     const job = { query, page, order, worldwide, key, waiters: [{ owner: sender.tab.id, nonce: m.nonce, respond }] };
     // Includes time in queue so callers never abandon a still-running job silently.

@@ -1,11 +1,14 @@
-Play2Win Market Helper 1.1.28
+Play2Win Market Helper 1.1.29
 
 Update each staff computer/profile manually:
 1. Download the helper ZIP from Floor Pricing and extract it over the helper's
    permanent folder (the folder containing manifest.json).
 2. Open chrome://extensions and click Reload on Play2Win Market Helper.
    Allow eBay search-page access if Chrome asks. Keep only one helper enabled.
-3. Refresh the pricing tool. The header should say Connected - v1.1.28.
+3. Refresh the pricing tool. The header should say Connected - v1.1.29.
+
+Version 1.1.29 reports which eBay reads opened a tab and which reused a
+previous or simultaneous request. See Search diagnostics on the game card.
 For first installation, enable Developer mode and choose Load unpacked instead.
 Manual guide: https://play2wingames.com/trade-in/helper-setup.html
 Connection checks: https://play2wingames.com/trade-in/helper.html

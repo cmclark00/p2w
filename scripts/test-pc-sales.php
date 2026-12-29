@@ -46,6 +46,18 @@ try {
   file_put_contents($pause,'{"until":1}');
   $reply=$good;
   expect_sales(empty(pc_sales_read('11',$root,$get)['salesWarning']) && !file_exists($pause) && $calls===5);
+  touch($file,time()-23*3600);
+  expect_sales(pc_sales_read('11',$root,$get,$source)['sales']['cib'][0]['price']===1499 && $source==='hit');
+  $empty=implode('',array_map(fn($g)=>'<div class="completed-auctions-'.$g.'"><table><tbody></tbody></table></div>', ['used','cib','new']));
+  $reply=[200,$empty];
+  touch($file,time()-86401);
+  expect_sales(pc_sales_read('11',$root,$get,$source)['confirmedEmpty'] && $source==='fetch');
+  expect_sales(pc_sales_read('11',$root,$get,$source)['confirmedEmpty'] && $source==='hit' && $calls===6);
+  expect_sales(!pc_sales_snapshot($file,time(),true));
+  touch($file,time()-1801);
+  expect_sales(!pc_sales_snapshot($file,time()));
+  expect_sales(empty(pc_sales_parse('11',str_replace('<tbody>','<tbody><tr><td>Unexpected row</td></tr>',$empty))['confirmedEmpty']));
+  expect_sales(empty(pc_sales_parse('11','<title>Blocked</title>')['confirmedEmpty']));
   echo "PASS sales cache, shared pause, age limits, challenge handling and recovery\n";
 } finally {
   foreach (glob($root.'/cache/*') as $f) unlink($f);
