@@ -50,6 +50,7 @@ const MAX_LOGIN_FAILS = 20;         // per IP (the whole shop shares one IP, so 
 const LOGIN_WINDOW_SECONDS = 900;   // ... per 15 minutes
 const PC_MIN_GAP_SECONDS = 1.1;     // PriceCharting allows 1 call/second
 const PC_CACHE_SECONDS = 1800;      // re-scanning a game within 30 min costs no API call
+const SALES_BACKUP_SECONDS = 7*86400;
 const SALES_CACHE_SECONDS = 21600;  // a game's recent-sales list is re-read at most every 6 hours
 const MAX_FLOOR_SESSIONS = 300;     // oldest saved floor-pricing sessions drop off past this
 const HISTORY_KEEP = 50;            // saved versions of settings / hardware prices kept for "Change history"
@@ -356,7 +357,8 @@ function pricecharting(string $endpoint, string $param, string $value): void {
 
   if (mt_rand(1, 50) === 1) { // occasionally sweep old cache files
     foreach ((array)glob($cacheDir . '/*.json') as $f) {
-      if (time() - (int)@filemtime($f) > PC_CACHE_SECONDS) @unlink($f);
+      $ttl = preg_match('/^sales-v4-\d+\.json$/D',basename($f)) ? SALES_BACKUP_SECONDS : PC_CACHE_SECONDS;
+      if (time() - (int)@filemtime($f) > $ttl) @unlink($f);
     }
   }
 
@@ -450,27 +452,87 @@ function pc_disc_contents(string $html, string $id): ?array {
 // Floor pricing: the recent sold listings on a game's public PriceCharting page (the API has no
 // sales data). One page read covers Loose, CIB, and New; it's cached for SALES_CACHE_SECONDS.
 // If PriceCharting changes their page, this returns no sales and staff use the page link instead.
-function pc_sales(string $id): void {
+function pc_sales_snapshot(string $file, int $now, bool $backup=false): ?array {
+  clearstatcache(true,$file);
+  $saved=@filemtime($file);
+  if (!$saved || $saved>$now || $now-$saved>=($backup ? SALES_BACKUP_SECONDS : SALES_CACHE_SECONDS)) return null;
+  $data=json_decode((string)@file_get_contents($file),true);
+  if (($data['status'] ?? '')!=='success' || !empty($data['salesPageUnconfirmed'])) return null;
+  $cutoff=gmdate('Y-m-d',$now-90*86400);
+  $count=0;
+  foreach (['loose','cib','new'] as $grade) {
+    if (!is_array($data['sales'][$grade] ?? null)) return null;
+    if ($backup) {
+      $data['sales'][$grade]=array_values(array_filter($data['sales'][$grade],static function($row) use($cutoff,$saved) {
+        $day=$row['date'] ?? '';
+        return is_string($day) && preg_match('/^\d{4}-\d\d-\d\d$/D',$day)
+          && $day>=$cutoff && $day<=gmdate('Y-m-d',$saved) && gmdate('Y-m-d',(int)strtotime($day.' UTC'))===$day
+          && is_int($row['price'] ?? null) && $row['price']>0 && is_string($row['title'] ?? null) && trim($row['title'])!=='';
+      }));
+    }
+    $count+=count($data['sales'][$grade]);
+  }
+  if (!$count) return null;
+  if ($backup) $data['snapshotAt']=$saved;
+  return $data;
+}
+
+// Serialize the cache recheck, page request and publication. The public page
+// can be challenged independently of the authenticated price guide API.
+function pc_sales_read(string $id, string $root, callable $get): array {
   if (!preg_match('/^\d{1,10}$/', $id)) fail(400, 'Pass a PriceCharting product id.');
-  $cacheDir = data_path('cache');
+  $cacheDir = $root.'/cache';
   if (!is_dir($cacheDir)) @mkdir($cacheDir, 0700);
   $cacheFile = $cacheDir . '/sales-v4-' . $id . '.json';
-  if (is_file($cacheFile) && time() - filemtime($cacheFile) < SALES_CACHE_SECONDS) respond_raw(200, (string)file_get_contents($cacheFile));
+  if ($hit=pc_sales_snapshot($cacheFile,time())) return $hit;
+  $lock=fopen($root.'/pc-throttle.lock','c+');
+  if (!$lock || !flock($lock,LOCK_EX)) throw new RuntimeException('PriceCharting sales are temporarily unavailable.');
+  try {
+    if ($hit=pc_sales_snapshot($cacheFile,time())) return $hit;
+    $pause=$root.'/pc-sales-pause.json';
+    $state=json_decode((string)@file_get_contents($pause),true);
+    if (($state['until'] ?? 0)<=time()) {
+      $wait=PC_MIN_GAP_SECONDS-(microtime(true)-(float)stream_get_contents($lock));
+      if ($wait>0) usleep((int)($wait*1e6));
+      [$status,$html]=$get('https://www.pricecharting.com/game/'.$id,true);
+      ftruncate($lock,0);
+      rewind($lock);
+      fwrite($lock,(string)microtime(true));
+      $challenge=in_array($status,[403,429],true) || preg_match('~<title[^>]*>\s*Just a moment|/cdn-cgi/challenge-platform/.*?challenge-error-text~is',$html);
+      if ($challenge) {
+        $delay=min(1800,max(120,2*(int)($state['delay'] ?? 0)));
+        $state=['until'=>time()+$delay,'delay'=>$delay,'status'=>$status];
+        @file_put_contents($pause,json_encode($state),LOCK_EX);
+      } else {
+        if ($state) @unlink($pause);
+        if ($status===200) {
+          $data=pc_sales_parse($id,$html);
+          if (empty($data['salesPageUnconfirmed'])) {
+            if ($data['sales']['loose'] || $data['sales']['cib'] || $data['sales']['new']) {
+              $json=json_encode($data,JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_SLASHES);
+              $tmp=$cacheFile.'.tmp';
+              if (@file_put_contents($tmp,$json)===strlen($json)) @rename($tmp,$cacheFile);
+            } elseif (is_file($cacheFile) && preg_match('#<div class="completed-auctions-(used|cib|new)"[^>]*>.*?</table>#s',$html)) @unlink($cacheFile);
+            return $data;
+          }
+        }
+        $state=null;
+      }
+    }
+    $message=$state ? 'PriceCharting blocked sales pages'.($state['status']===200?'':' (HTTP '.$state['status'].')').'. Next page check after '.gmdate('H:i',$state['until']).' UTC.'
+      : 'PriceCharting sales page unavailable'.($status && $status!==200?' (HTTP '.$status.')': '').'.';
+    $saved=pc_sales_snapshot($cacheFile,time(),true);
+    if ($saved) return $saved+['salesWarning'=>$message.' Using sales saved '.gmdate('M j, Y H:i',$saved['snapshotAt']).' UTC. Review before labeling.'];
+    throw new RuntimeException($message);
+  } finally { flock($lock,LOCK_UN); fclose($lock); }
+}
 
-  // Same one-at-a-time gap as the API calls, so a busy pricing session can't hammer their site.
-  $lock = fopen(data_path('pc-throttle.lock'), 'c+');
-  flock($lock, LOCK_EX);
-  $wait = PC_MIN_GAP_SECONDS - (microtime(true) - (float)stream_get_contents($lock));
-  if ($wait > 0) usleep((int)($wait * 1e6));
-  [$status, $html, $error] = http_get('https://www.pricecharting.com/game/' . $id, true);
-  ftruncate($lock, 0);
-  rewind($lock);
-  fwrite($lock, (string)microtime(true));
-  flock($lock, LOCK_UN);
-  fclose($lock);
-  if ($status === 0) fail(502, 'Could not reach PriceCharting: ' . $error);
-  if ($status !== 200) fail(502, "PriceCharting returned HTTP $status.");
+function pc_sales(string $id): void {
+  try { respond(200,pc_sales_read($id,data_dir(),'http_get')); }
+  catch (RuntimeException $e) { fail(502,$e->getMessage()); }
+}
 
+function pc_sales_parse(string $id,string $html): array {
   $out = ['status' => 'success', 'sales' => [], 'barcodes' => pc_catalog_barcodes($html), 'asin' => pc_catalog_asin($html), 'gamestopUrl' => pc_gamestop_url($html)];
   $out['discContents'] = pc_disc_contents($html, $id);
   $hasSalesTable = false;
@@ -501,9 +563,7 @@ function pc_sales(string $id): void {
   // A successful HTTP status can still contain an error page. Recognized
   // empty tables are a valid result, even for games with no barcodes.
   if (!$hasSalesTable && !$out['barcodes'] && !$out['gamestopUrl']) $out['salesPageUnconfirmed'] = true;
-  $json = json_encode($out, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
-  if ($out['sales']['loose'] || $out['sales']['cib'] || $out['sales']['new']) @file_put_contents($cacheFile, $json, LOCK_EX);
-  respond_raw(200, $json);
+  return $out;
 }
 
 // Saved floor-pricing sessions, all in one file: { id: { id, name, staff, created, updated, items: [...] } }.

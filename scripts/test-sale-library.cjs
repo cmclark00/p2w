@@ -52,6 +52,14 @@ const register=()=>{
   assert.equal(rows[0].price,5499);
   assert.equal(b.run('floorBasis(cur).sale?.price'),5499);
   assert.equal(b.run('floorEbayCandidates(cur,1).length'),0);
+  b.run("var quick={...cur,product:{...cur.product,'cib-price':899},quickSales:{error:'HTTP 403'}}");
+  assert.ok(b.run("floorQuickPricing(quick)"));
+  assert.equal(b.run("floorQuickSales(quick)[0]?.savedProof?.state"),'sold');
+  assert.equal(b.run("floorQuickSales({...quick,condition:'loose'}).length"),0);
+  assert.equal(b.run("floorQuickSales({...quick,quickSales:{sales:{cib:[]}}}).length"),0);
+  assert.match(b.run("floorQuickSalesHtml(quick,floorQuickBasis(quick))"),/retry-pc/);
+  assert.ok(b.run("floorQuickBasis(quick).quickFallback")); // high outlier
+  assert.equal(b.run("floorQuickBasis({...quick,saleBook:{...quick.saleBook,rows:[{...quick.saleBook.rows[0],price:1499}]}}).basis"),1499);
   b.ctx.s=rows[0];
   const html=b.run('saleViewerHtml(cur.saleBook.rows[0])');
   assert.match(html,/54\.99/);

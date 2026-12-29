@@ -533,7 +533,7 @@ async function pcReadRequest(route, params) {
         || !['loose','cib','new'].some(c => Array.isArray(data.sales[c])))) {
         throw new Error('PriceCharting sold tables could not be confirmed.');
       }
-      entry.expires = Date.now() + 5 * 60 * 1000;
+      entry.expires = Date.now() + (data?.salesWarning ? 15000 : 5 * 60 * 1000);
       return data;
     }).catch(err => {
       if (pcReadCache.get(key) === entry) pcReadCache.delete(key);
@@ -5868,7 +5868,10 @@ async function fetchFloorGameSales(product, request) {
   await Promise.all(Array.from({ length: Math.min(3, pages.length) }, async () => {
     while (next < pages.length) {
       const i = next++, page = pages[i];
-      try { pageData[i] = await request('pc/sales', { id: page.id }); }
+      try {
+        pageData[i] = await request('pc/sales', { id: page.id });
+        if (pageData[i].salesWarning) errors.push(page['product-name']+' · '+pageData[i].salesWarning);
+      }
       catch (err) { errors.push(`${page['product-name']}: ${err.message}`); }
     }
   }));
@@ -5939,7 +5942,10 @@ async function fetchFloorProductSales(product, request = pcReadRequest) {
   await Promise.all(Array.from({ length: Math.min(3, pages.length) }, async () => {
     while (next < pages.length) {
       const i = next++, page = pages[i];
-      try { pageData[i] = await request('pc/sales', { id: page.id }); }
+      try {
+        pageData[i] = await request('pc/sales', { id: page.id });
+        if (pageData[i].salesWarning) errors.push(page['product-name']+' · '+pageData[i].salesWarning);
+      }
       catch (err) { errors.push(`${page['product-name']}: ${err.message}`); }
     }
   }));
@@ -6380,10 +6386,10 @@ function recordSaleEvidence(cur,sale,result,v) {
   void api('floor/sale-library',{method:'POST',params:scope,body:row,signal:AbortSignal.timeout(8000)})
     .catch(()=>{book.writeFailed=true;});
 }
-function saleBookMerge(cur,rows) {
+function saleBookMerge(cur,rows,quickBackup=false) {
   const book=saleBookFor(cur);
   if (!book?.rows.length || cur.compUsage?.fresh || cur.forceRankedEbaySearch || cur.directEbay?.refreshPages
-      || book.loading || floorQuickPricing(cur)) return rows;
+      || book.loading || (!quickBackup && floorQuickPricing(cur))) return rows;
   const {today,cutoff}=floorSaleAgeWindow(), byId=new Map(rows.map((s,i)=>[floorSaleKey(s),i]));
   const output=rows.slice();
   for (const r of book.rows) {
@@ -8449,7 +8455,7 @@ async function fetchFloorQuickSales(product) {
       throw new Error('PriceCharting sales response incomplete.');
     }
     product.discContents = data.discContents || null;
-    return { sales: Object.fromEntries(Object.entries(data.sales).map(([condition, rows]) => [condition,
+    return { warning:data.salesWarning, sales: Object.fromEntries(Object.entries(data.sales).map(([condition, rows]) => [condition,
       rows.map(s => ({ ...s, sourceCondition: condition, sourcePcId: String(product.id),
         sourcePcName: product['product-name'], sourcePcConsole: product['console-name'] }))])) };
   } catch (err) { return { error: err.message }; }
@@ -8522,7 +8528,7 @@ function floorQuickLooseCandidates(cur, checkLeader) {
   if (cur.condition !== 'loose' || !floorQuickPricing(cur) || cur.typed != null) return [];
   const rows = floorQuickSales(cur);
   const best = rows.find(s => !s.odd && !s.outlier);
-  return rows.filter(s => ((s.looseCandidate && (!best || s.price > best.price))
+  return rows.filter(s => !s.savedProof && ((s.looseCandidate && (!best || s.price > best.price))
     || (checkLeader && s === best && /^\d{9,15}$/.test(floorSaleKey(s))))
     && !cur.quickLooseEvidence?.has(floorQuickLooseKey(s)));
 }
@@ -8637,6 +8643,13 @@ function floorQuickSales(cur, previewMatches = false) {
     title: s.title, url: s.url, date: s.date, price: Number(s.price), i,
     sourcePcConsole: s.sourcePcId && String(s.sourcePcId) === String(cur.product?.id) ? s.sourcePcConsole : '',
   })).filter(s => Number.isFinite(s.price) && s.price > 0);
+  // Only a missing sales page can use this backup. Do not merge conflicting
+  // page amounts or let old reference-only receipts become current evidence.
+  if (!sales.length && (cur.quickSales?.error || cur.quickSales?.warning)) {
+    for (const saved of saleBookMerge(cur,[],true)) {
+      if (saved.savedProof) sales.push({...saved,i:sales.length,verification:saved.savedProof});
+    }
+  }
   const market = Number(cur.product?.[PC_FIELDS.market[cur.condition]]);
   const limit = market > 0 ? market * FLOOR_SALE_PC_LIMIT_RATIO + FLOOR_PRICE_CUTOFF_BUFFER : Infinity;
   for (const sale of sales) {
@@ -8692,14 +8705,20 @@ function floorQuickSales(cur, previewMatches = false) {
 function floorQuickBasis(cur, projectedSales) {
   const checks = ['Quick pricing: highest matching PriceCharting sale after title, condition and price-outlier checks. Ambiguous loose listings are checked for packaging evidence. Transaction prices are from PriceCharting. Amazon and direct eBay searches are skipped. Use Research this item for full checks.'];
   if (cur.typed != null) return { basis: cur.typed, from: 'typed', quick: true, checks };
-  if (!cur.quickSales || cur.quickSales.loading) return { basis: null, quick: true, waiting: true, checks };
+  if (!cur.quickSales || cur.quickSales.loading || ((cur.quickSales.error || cur.quickSales.warning) && saleBookFor(cur)?.loading))
+    return { basis: null, quick: true, waiting: true, checks };
+  if (cur.quickSales.warning) checks.push(cur.quickSales.warning);
   if (cur.condition === 'loose' && cur.quickLoosePending) return { basis: null, quick: true, waiting: true, checkingLoose: true, checks };
   if (cur.condition === 'loose' && cur.quickLooseServiceError) checks.push('eBay returned an error page. Further original item checks stopped. No sale inferred from the error.');
   if (cur.condition === 'loose' && cur.quickLooseTimedOut) checks.push('Loose listing check timed out. Unconfirmed packaging remains excluded.');
   const sales = projectedSales ?? floorQuickSales(cur);
   const sale = sales.find(s => !s.odd && !s.outlier);
   const excluded = sales.filter(s => s.odd || s.outlier).length;
-  if (excluded) checks.push(`${excluded} PriceCharting sale${excluded === 1 ? '' : 's'} excluded from quick pricing; reasons are shown in the sales list.`);
+  if (excluded) checks.push(`${excluded} ${sales.some(s=>s.savedProof) ? 'saved eBay' : 'PriceCharting'} sale${excluded === 1 ? '' : 's'} excluded from quick pricing; reasons are shown in the sales list.`);
+  if (sale?.savedProof) {
+    checks[0]='PriceCharting sales unavailable. Using a previously verified matching eBay sale including known shipping. Review before labeling.';
+    return { basis:sale.price, from:'sale', sale, quick:true, checks };
+  }
   if (sale) return { basis: sale.price, from: 'pcsale', sale, quick: true, checks };
   checks.push(cur.quickSales.error ? `PriceCharting sales check failed: ${cur.quickSales.error}. Using the condition average as fallback; research before labeling.`
     : 'No matching PriceCharting sale passed the quick checks. Using the condition average as fallback.');
@@ -14531,9 +14550,12 @@ function floorSalesHtml(cur, sales, b) {
 function floorQuickSalesHtml(cur, b) {
   if (!cur.quickSales || cur.quickSales.loading) return '<p class="muted">Loading PriceCharting sales…</p>';
   const sales = floorQuickSales(cur);
-  if (!sales.length) return `<p class="muted">${cur.quickSales.error ? esc(cur.quickSales.error) : 'No PriceCharting sales with usable prices for this condition.'}</p>`;
-  return `${floorSaleTable(cur.showAll ? sales : sales.slice(0, 8), b, false)}
-    ${sales.length > 8 ? `<button type="button" class="link" data-floor-act="all">${cur.showAll ? 'Show fewer PriceCharting sales' : `Show all ${sales.length} PriceCharting sales`}</button>` : ''}`;
+  const source = sales.some(s=>s.savedProof) ? 'saved eBay' : 'PriceCharting';
+  const issue = cur.quickSales.error || cur.quickSales.warning;
+  const notice = issue ? `<p class="muted">${esc(issue)} ${cur.product?.id ? `<a href="${pcUrl(cur.product.id)}" target="_blank" rel="noopener noreferrer">Open PriceCharting</a> · <button type="button" class="link" data-floor-act="retry-pc">Retry sales (no CompSniper credits)</button>` : ''}</p>` : '';
+  if (!sales.length) return notice || '<p class="muted">No PriceCharting sales with usable prices for this condition.</p>';
+  return `${notice}${floorSaleTable(cur.showAll ? sales : sales.slice(0, 8), b, false)}
+    ${sales.length > 8 ? `<button type="button" class="link" data-floor-act="all">${cur.showAll ? `Show fewer ${source} sales` : `Show all ${sales.length} ${source} sales`}</button>` : ''}`;
 }
 function floorLimitedHistoryHtml(cur, sales, b) {
   if (!cur.sales || cur.salesLoading) return '';
@@ -15008,6 +15030,8 @@ function renderFloorPricer() {
   if (compEnabled) compMeter(cur); // Share before creating the CIB comparison.
   const condition = cur.condition;
   const quick = floorQuickPricing(cur);
+  if (quick && (cur.quickSales?.error || cur.quickSales?.warning) && !floorCatalogConditionRows(cur.quickSales.sales,condition,cur.product).length)
+    loadSaleBook(cur,()=>{ if (floorCur===cur && cur.condition===condition) queueFloorPricerRender(cur,condition); });
   if (quick && !cur.quickLoosePending) {
     const check = checkFloorQuickLoose(cur, () => floorCur === cur && cur.condition === 'loose', api, globalThis.window?.P2WEbayHelper);
     if (check) void check.then(() => { if (floorCur === cur) renderFloorPricer(); });
@@ -15083,7 +15107,7 @@ function renderFloorPricer() {
   const excluded = quick ? 0 : sales.filter(s => s.mismatch && !s.unrelatedSuggestion).length;
   const amazonExcluded = quick ? 0 : cur.amazon?.rejected?.length || 0;
   const outliers = sales.filter((s) => s.outlier).length;
-  const incomplete = !quick && !!(cur.marketWindow?.expired || floorAmazonIdentityUnavailable(cur.amazon) || cur.fullError || cur.salesError || cur.amazon?.error || cur.amazon?.incomplete || cur.amazon?.standard?.error || cur.amazon?.standard?.incomplete);
+  const incomplete = quick ? !!(cur.quickSales?.warning || cur.quickSales?.error) : !!(cur.marketWindow?.expired || floorAmazonIdentityUnavailable(cur.amazon) || cur.fullError || cur.salesError || cur.amazon?.error || cur.amazon?.incomplete || cur.amazon?.standard?.error || cur.amazon?.standard?.incomplete);
   recordFloorDecision(cur, b, result, sales, incomplete);
   el.innerHTML = `
     <div class="floor-pinned-header">
@@ -15166,8 +15190,8 @@ function renderFloorPricer() {
     </div>
     <div class="floor-body">
       <div class="floor-sales-wrap">
-        ${quick ? `<div class="eyebrow">${esc(GAME_CONDITIONS[cur.condition])} PriceCharting sales · quick pricing</div>
-        <p class="muted small-print">${b.quickFallback ? 'PriceCharting average fallback. ' : b.sale ? `Highest matching PriceCharting sale: ${money(b.sale.price)}. ` : ''}${cur.condition === 'loose' ? 'Loose condition requires explicit listing evidence. Sale prices come from PriceCharting.' : cur.aiReviews?.[floorAiScope(cur, true)]?.photos ? 'Title photo check shown below. Prices from PriceCharting.' : 'Local checks only · sales not verified.'} Use <strong>Research this item</strong> for full checks.</p>
+        ${quick ? `<div class="eyebrow">${esc(GAME_CONDITIONS[cur.condition])} ${floorQuickSales(cur).some(s=>s.savedProof) ? 'Saved eBay' : 'PriceCharting'} sales · quick pricing</div>
+        <p class="muted small-print">${b.sale?.savedProof ? 'Previously verified eBay sale including shipping. Review before labeling.' : `${b.quickFallback ? 'PriceCharting average fallback. ' : b.sale ? `Highest matching PriceCharting sale: ${money(b.sale.price)}. ` : ''}${cur.condition === 'loose' ? 'Loose condition requires explicit listing evidence. Sale prices come from PriceCharting.' : cur.aiReviews?.[floorAiScope(cur, true)]?.photos ? 'Title photo check shown below. Prices from PriceCharting.' : 'Local checks only · sales not verified.'}`} Use <strong>Research this item</strong> for full checks, which may use CompSniper credits.</p>
         ${floorQuickSalesHtml(cur, b)}` : `
         <div class="eyebrow">Recent ${esc(GAME_CONDITIONS[cur.condition])} eBay sales · PriceCharting + direct search</div>
         ${saleLibraryBar(cur)}
@@ -15404,6 +15428,12 @@ function onFloorPricerClick(e) {
     return;
   }
   const act = e.target.closest('[data-floor-act]')?.dataset.floorAct;
+  if (act === 'retry-pc' && floorQuickPricing(floorCur) && !floorCur.quickSales?.loading) {
+    floorCur.quickSales = null;
+    ensureFloorQuickSales(floorCur);
+    renderFloorPricer();
+    return;
+  }
   if (act === 'research') {
     cancelFloorTitlePhotos(floorCur);
     floorCur.quickLooseController?.abort();

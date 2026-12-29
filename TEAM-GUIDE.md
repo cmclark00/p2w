@@ -899,6 +899,8 @@ use saved links and can expire. Missing evidence stays marked unavailable. Use R
 
 Full research also saves ranked search pages and helper responses for offline testing. Managers can select Download research archive under Saved listings. This uses no additional marketplace credits. The private archive rotates at 128 MiB or about 90 days, whichever comes first. Photo links may expire.
 
+If PriceCharting blocks sales pages, quick pricing can use a saved page up to seven days old with sales from the last 90 days, or previously verified eBay sales for the same game and condition. Review these prices before labeling. Retry sales costs no CompSniper credits. Full research may use credits.
+
 Full game research saves up to 120 recent checks per catalog game and
 condition across registers. A matching verified single sale can be reused
 for 90 days from the sale date. The current pricing rules still apply.
