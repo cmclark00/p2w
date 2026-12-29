@@ -509,6 +509,8 @@ async function api(route, { method = 'GET', body, params, signal, keepalive = fa
     const source=res.headers?.get?.('X-P2W-PC');
     if (source==='fetch') stats.pcFetch++;
     else if (source==='hit') stats.pcHit++;
+    else if (source==='archive-miss') stats.pcMissing=(stats.pcMissing||0)+1;
+    else if (source==='guide') { stats.pcGuide=(stats.pcGuide||0)+1; stats.pcHit++; }
     else if (source==='paused') stats.pcPaused++;
     else stats.pcUnknown++;
   }
@@ -527,6 +529,7 @@ async function api(route, { method = 'GET', body, params, signal, keepalive = fa
 
 // Share overlapping catalog reads and short-lived results, without sharing mutable
 // product objects. This also reuses the search that staff just selected a game from.
+let pcArchiveOnly=false;
 const pcReadCache = new Map();
 async function pcReadRequest(route, params, stats) {
   if (!['pc/product', 'pc/products', 'pc/sales'].includes(route)) return api(route, { params });
@@ -548,7 +551,7 @@ async function pcReadRequest(route, params, stats) {
     });
     pcReadCache.set(key, entry);
     if (pcReadCache.size > 500) pcReadCache.delete(pcReadCache.keys().next().value);
-  } else if (stats) stats.pcLocal++;
+  } else if (stats && !(await entry.promise)?.archiveMissing) stats.pcLocal++;
   return JSON.parse(JSON.stringify(await entry.promise));
 }
 
@@ -2662,6 +2665,49 @@ function renderTokenStatus(extra = '') {
   $('#demoBanner [data-goto]').hidden = !isManager();
 }
 
+let guideTimer, guideSyncing=false;
+function renderDailyGuide(state) {
+  const panel=$('#pcGuidePanel');
+  if (!panel) return;
+  panel.hidden=!isManager() || !state;
+  if (panel.hidden) return;
+  $('#pcGuideRemove').hidden=!state.configured;
+  const last=state.updated ? state.rows.toLocaleString()+' products synced '+new Date(state.updated*1000).toLocaleString()+'. ' : '';
+  $('#pcGuideStatus').textContent=!state.configured ? 'API only. No daily catalog connected.'
+    : last+(state.failed ? 'Refresh failed. Check the CSV link. API fallback is available.'
+      : state.updated ? 'Daily sync enabled.' : 'Waiting for the first catalog download.');
+}
+async function syncDailyGuide(state) {
+  clearTimeout(guideTimer);
+  renderDailyGuide(state);
+  if (!state?.configured || !tokenSet || !auth.role || guideSyncing) return;
+  if (state.next*1000<=Date.now() && !document.hidden) {
+    guideSyncing=true;
+    try {
+      if (isManager() && $('#pcGuideStatus')) $('#pcGuideStatus').textContent='Updating the catalog. You can keep searching.';
+      const result=await api('pc/guide-sync',{method:'POST',body:{}});
+      if (result.updated!==state.updated) pcReadCache.clear();
+      state=result;
+      renderDailyGuide(state);
+    } catch {
+      if (isManager() && $('#pcGuideStatus')) $('#pcGuideStatus').textContent='Sync pending. The API is still available.';
+    } finally { guideSyncing=false; }
+  }
+  if (state.configured && auth.role) guideTimer=setTimeout(()=>syncDailyGuide(state),Math.min(3600000,Math.max(300000,state.next*1000-Date.now())));
+}
+async function saveDailyGuide(remove=false) {
+  const input=$('#pcGuideLink'), link=remove?'':input.value.trim();
+  if (!remove && !link) { input.focus(); return; }
+  if (remove && !confirm('Remove the saved catalog and its private download link? The calculator will use the API.')) return;
+  if (guideSyncing) return;
+  input.value='';
+  try {
+    const state=await api('pc/guide',{method:'PUT',body:{link}});
+    pcReadCache.clear();
+    await syncDailyGuide(state);
+  } catch (err) { $('#pcGuideStatus').textContent=err.message; }
+}
+
 async function saveToken() {
   const input = $('#tokenInput');
   const token = input.value.trim();
@@ -2674,6 +2720,7 @@ async function saveToken() {
     const r = await api('token', { method: 'PUT', body: { token } });
     pcReadCache.clear();
     tokenSet = !!r.tokenSet;
+    if (pcArchiveOnly) void api('status').then(s=>syncDailyGuide(s.dailyGuide)).catch(()=>{});
     input.value = '';
     const lengthNote = token && token.length !== 40 ? ` Note: it's ${token.length} characters; PriceCharting tokens are usually 40.` : '';
     renderTokenStatus(tokenSet ? `Token saved ✓ Click “Test connection” to check it.${lengthNote}` : 'Token removed.');
@@ -2686,7 +2733,7 @@ async function testToken() {
   if (!tokenSet) { renderTokenStatus('Save a token first.'); return; }
   renderTokenStatus('Testing…');
   try {
-    const results = await PC.search('super mario');
+    const {products:results=[]} = await api('pc/products', {params:{q:'super mario',test:'1'}});
     renderTokenStatus(`Connected ✓ PriceCharting returned ${results.length} results for “super mario”.`);
   } catch (err) {
     renderTokenStatus(`Connection failed: ${err.message}`);
@@ -4877,7 +4924,7 @@ function floorStatsHtml(cur,b) {
   const avoided=pcHits+s.originals+s.shared+s.helperHits+(cur.compUsage?.cached||0);
   return '<details class="floor-details" data-scan-stats'+(cur.statsOpen?' open':'')+'><summary>Search diagnostics · '+elapsed+'s'+(busy?' so far':'')+'</summary>'
     +'<p>PriceCharting · '+s.pcFetch+' live requests · '+pcHits+' reused ('+s.pcLocal+' in tab, '+s.pcHit+' on server)'
-    +(s.pcPaused?' · '+s.pcPaused+' paused':'')+(s.pcUnknown?' · '+s.pcUnknown+' unconfirmed':'')+'</p>'
+    +(s.pcGuide?' · '+s.pcGuide+' from daily catalog':'')+(s.pcPaused?' · '+s.pcPaused+' paused':'')+(s.pcUnknown?' · '+s.pcUnknown+' unconfirmed':'')+'</p>'
     +'<p>eBay helper · '+s.pages+' search requests · '+s.items+' listing requests'
     +(s.reported?' · '+s.openedPages+' search tabs opened · '+s.openedItems+' listing tabs opened · '+s.helperHits+' reused':'')
     +(s.reported<s.pages+s.items?' · '+(s.pages+s.items-s.reported)+' without tab counts (pending or older helper)':'')+'</p>'
@@ -5870,6 +5917,23 @@ function floorCanDeferEditions(cur,primary) {
   const rows=floorSales({product:p,condition:'cib',sales:{cib:primary.sales.cib},ebayChecks:cur.ebayChecks});
   return floorRecentMatchingCount(rows.filter(s=>/^\d{9,15}$/.test(floorSaleKey(s)) && s.price>0))>=5;
 }
+// Fetch all related saved editions in one request, even when there is no primary snapshot.
+async function floorSavedEditions(pages,request,stats) {
+  const saved=new Map();
+  if (!pcArchiveOnly || pages.length<2) return saved;
+  const extra=pages.slice(1);
+  const batch=await request('pc/sales-saved',{ids:extra.map(p=>p.id).join(',')});
+  if (!batch?.pages) throw Error('Saved sales are unavailable.');
+  for (const page of extra) {
+    const data=batch.pages[page.id];
+    if (data?.sales && stats) stats.pcHit++;
+    saved.set(page,data || {archiveMissing:true});
+  }
+  return saved;
+}
+function floorSalesWarnings(errors) {
+  return [...new Set(errors.map(e=>e.replace(/^.*?(?=PriceCharting blocked sales pages|Using PriceCharting sales saved )/,'')))].join('; ') || null;
+}
 async function fetchFloorGameSales(product, request, scan=null) {
   const conditions = ['loose', 'cib', 'new'];
   const emptySales = () => Object.fromEntries(conditions.map(c => [c, []]));
@@ -5921,8 +5985,10 @@ async function fetchFloorGameSales(product, request, scan=null) {
     pages.push(...unique.slice(0, 16));
   } catch (err) { errors.push(`Related-entry search unavailable: ${err.message}`); }
   let deferredEditions=0;
-  const warm=new Map();
-  if (scan && auth.enabled && !errors.length && !standard && pages.length>1 && !scan.allEditions) {
+  let warm=new Map();
+  try { warm=await floorSavedEditions(pages,request,scan?.stats); }
+  catch { errors.push('Saved edition lookup interrupted.'); pages=[product]; }
+  if (!pcArchiveOnly && scan && auth.enabled && !errors.length && !standard && pages.length>1 && !scan.allEditions) {
     const extra=pages.slice(1).filter(p=>norm(p['console-name'])!==norm(product['console-name']) || floorBudgetReprint(p));
     if (extra.length) {
       try {
@@ -5968,7 +6034,7 @@ async function fetchFloorGameSales(product, request, scan=null) {
   };
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i], data = pageData[i];
-    if (!data) continue;
+    if (!data || data.archiveMissing) continue;
     const own = String(page.id) === String(product.id), baseOwn = standard && String(page.id) === String(standard.id);
     if (own) {
       gamestopUrl = floorStockLink(product, data.gamestopUrl);
@@ -5984,9 +6050,11 @@ async function fetchFloorGameSales(product, request, scan=null) {
       if (standard) include(baseSales[condition], baseSeen, row, baseOwn, standard, page, condition);
     }
   }
+  if (pageData[0]?.archiveMissing) gamestopUrl=floorStockLink(product,null);
   const recovered = conditions.reduce((n, c) => n + sales[c].filter(s => s.recovered).length, 0);
   const salesNotes = [`Checked ${sources.length} related game entries; recovered ${recovered} matching sales. Editions must match the title; a matching catalog region fills omitted region wording, never explicit conflicts; duplicate sales count once`];
-  const salesError = errors.length ? errors.join('; ') : null;
+  if (pcArchiveOnly && !sources.length) salesNotes.push('No saved PriceCharting sales. The guide supplies reference prices only.');
+  const salesError = floorSalesWarnings(errors);
   if (salesError) salesNotes.push(`Sold-evidence check incomplete: ${salesError}`);
   const standardGame = standard ? { product: standard, sales: baseSales, salesError, gamestopUrl: standardUrl,
     gamestopStock: await fetchFloorGameStopStock(standard, standardUrl, request) } : null;
@@ -6002,7 +6070,7 @@ async function fetchFloorProductSales(product, request = pcReadRequest, scan=nul
   const salesNotes = [], errors = [], sources = [], seen = new Set();
   let gamestopUrl = null;
   const sky = floorToyFamily(product) === 'skylanders';
-  let pages = [product];
+  let pages = [product], warm=new Map();
   if (sky) {
     try {
       const character = floorSkyCharacter(product);
@@ -6014,6 +6082,7 @@ async function fetchFloorProductSales(product, request = pcReadRequest, scan=nul
         .sort((a, b) => floorSkyVariants(a['product-name']).length - floorSkyVariants(b['product-name']).length);
       if (related.length > 16) errors.push('More than sixteen related entries found; additional pages need manual review');
       pages.push(...related.slice(0, 16));
+      warm=await floorSavedEditions(pages,request,scan?.stats);
     } catch (err) { errors.push(`Related-entry search unavailable: ${err.message}`); }
   }
   const pageData = new Array(pages.length);
@@ -6022,7 +6091,7 @@ async function fetchFloorProductSales(product, request = pcReadRequest, scan=nul
     while (next < pages.length) {
       const i = next++, page = pages[i];
       try {
-        pageData[i] = await request('pc/sales', { id: page.id });
+        pageData[i] = warm.get(page) || await request('pc/sales', { id: page.id });
         if (pageData[i].salesWarning) errors.push(page['product-name']+' · '+pageData[i].salesWarning);
       }
       catch (err) { errors.push(`${page['product-name']}: ${err.message}`); }
@@ -6032,7 +6101,7 @@ async function fetchFloorProductSales(product, request = pcReadRequest, scan=nul
   // and source-condition handling remain stable.
   for (let i = 0; i < pages.length; i++) {
     const page = pages[i], data = pageData[i];
-    if (!data) continue;
+    if (!data || data.archiveMissing) continue;
     try {
       // Related Skylander entries can contribute sales, never another variant's store link.
       if (String(page.id) === String(product.id)) gamestopUrl = floorStockLink(product, data?.gamestopUrl);
@@ -6056,7 +6125,8 @@ async function fetchFloorProductSales(product, request = pcReadRequest, scan=nul
     const recovered = conditions.reduce((n, c) => n + sales[c].filter((s) => s.recovered).length, 0);
     salesNotes.push(`Checked ${sources.length} Skylanders catalog entries; recovered ${recovered} title-verified sales from related entries. Opened/CIB figures count as loose; sealed kept separate; duplicate listings counted once`);
   }
-  const salesError = errors.length ? errors.join('; ') : null;
+  if (pcArchiveOnly && !sources.length) salesNotes.push('No saved PriceCharting sales. The guide supplies reference prices only.');
+  const salesError = floorSalesWarnings(errors);
   if (salesError) salesNotes.push(`Sold-evidence check incomplete: ${salesError}`);
   return { sales, salesNotes, salesSources: sources, salesError, gamestopUrl };
 }
@@ -8599,7 +8669,7 @@ async function fetchFloorQuickSales(product,stats) {
       throw new Error('PriceCharting sales response incomplete.');
     }
     product.discContents = data.discContents || null;
-    return { warning:data.salesWarning, sales: Object.fromEntries(Object.entries(data.sales).map(([condition, rows]) => [condition,
+    return { archiveMissing:!!data.archiveMissing, warning:data.archiveMissing ? 'No saved PriceCharting sales. Review before labeling.' : data.salesWarning, sales: Object.fromEntries(Object.entries(data.sales).map(([condition, rows]) => [condition,
       rows.map(s => ({ ...s, sourceCondition: condition, sourcePcId: String(product.id),
         sourcePcName: product['product-name'], sourcePcConsole: product['console-name'] }))])) };
   } catch (err) { return { error: err.message }; }
@@ -14693,11 +14763,11 @@ function floorSalesHtml(cur, sales, b) {
     ${referenceGroup('suggestions', 'Unrelated eBay results', 'Titles missing the selected game name. These often come from eBay’s broader suggestions and cannot set the automatic price.')}`;
 }
 function floorQuickSalesHtml(cur, b) {
-  if (!cur.quickSales || cur.quickSales.loading) return '<p class="muted">Loading PriceCharting sales…</p>';
+  if (!cur.quickSales || cur.quickSales.loading) return '<p class="muted">Checking saved sales…</p>';
   const sales = floorQuickSales(cur);
   const source = sales.some(s=>s.savedProof) ? 'saved eBay' : 'PriceCharting';
-  const issue = cur.quickSales.error || cur.quickSales.warning;
-  const notice = issue ? `<p class="muted">${esc(issue)} ${cur.product?.id ? `<a href="${pcUrl(cur.product.id)}" target="_blank" rel="noopener noreferrer">Open PriceCharting</a> · <button type="button" class="link" data-floor-act="retry-pc">Retry sales (no CompSniper credits)</button>` : ''}</p>` : '';
+  const issue = cur.quickSales.archiveMissing && sales.some(s=>s.savedProof) ? null : cur.quickSales.error || cur.quickSales.warning;
+  const notice = issue ? `<p class="muted">${esc(issue)} ${cur.product?.id ? `<a href="${pcUrl(cur.product.id)}" target="_blank" rel="noopener noreferrer">Open PriceCharting</a>${cur.quickSales.archiveMissing ? '' : ' · <button type="button" class="link" data-floor-act="retry-pc">Check saved sales again</button>'}` : ''}</p>` : '';
   if (!sales.length) return notice || '<p class="muted">No PriceCharting sales with usable prices for this condition.</p>';
   return `${notice}${floorSaleTable(cur.showAll ? sales : sales.slice(0, 8), b, false)}
     ${sales.length > 8 ? `<button type="button" class="link" data-floor-act="all">${cur.showAll ? `Show fewer ${source} sales` : `Show all ${sales.length} ${source} sales`}</button>` : ''}`;
@@ -15249,7 +15319,7 @@ function renderFloorPricer() {
   let salesHtml;
   const saleToCheck = sales.find(s => s.i === cur.pick && !s.odd) || (b.from === 'standard' ? floorAutoSale(sales).sale : b.sale);
   const checkSelected = saleToCheck?.url ? `<button type="button" class="link" data-floor-act="ebay" data-ebay-sale="${saleToCheck.i}">Check selected sale</button> · ` : '';
-  if (!cur.sales && !cur.salesError) salesHtml = '<p class="muted"><span class="spinner"></span>Reading recent sales from PriceCharting…</p>';
+  if (!cur.sales && !cur.salesError) salesHtml = '<p class="muted"><span class="spinner"></span>Checking saved sales…</p>';
   else if (cur.salesError && !sales.length) salesHtml = `<p class="muted">${esc(cur.salesError)}${links.pc ? ` <a href="${esc(links.pc)}" target="_blank" rel="noopener noreferrer">Open the PriceCharting page</a> to see its sales.` : ''}</p>`;
   else if (!sales.length) salesHtml = `<p class="muted">No recent ${esc(GAME_CONDITIONS[cur.condition])} sales in the checked sources.</p>`;
   else salesHtml = floorSalesHtml(cur, sales, b);
@@ -15351,7 +15421,7 @@ function renderFloorPricer() {
         ${quick ? `<div class="eyebrow">${esc(GAME_CONDITIONS[cur.condition])} ${floorQuickSales(cur).some(s=>s.savedProof) ? 'Saved eBay' : 'PriceCharting'} sales · quick pricing</div>
         <p class="muted small-print">${b.sale?.savedProof ? 'Previously verified eBay sale including shipping. Review before labeling.' : `${b.quickFallback ? 'PriceCharting average fallback. ' : b.sale ? `Highest matching PriceCharting sale: ${money(b.sale.price)}. ` : ''}${cur.condition === 'loose' ? 'Loose condition requires explicit listing evidence. Sale prices come from PriceCharting.' : cur.aiReviews?.[floorAiScope(cur, true)]?.photos ? 'Title photo check shown below. Prices from PriceCharting.' : 'Local checks only · sales not verified.'}`} Use <strong>Research this item</strong> for full checks, which may use CompSniper credits.</p>
         ${floorQuickSalesHtml(cur, b)}` : `
-        <div class="eyebrow">Recent ${esc(GAME_CONDITIONS[cur.condition])} eBay sales · PriceCharting + direct search</div>
+        <div class="eyebrow">Recent ${esc(GAME_CONDITIONS[cur.condition])} eBay sales · ${cur.directEbay?.compHistory ? 'CompSniper + saved sales' : 'Direct search + saved sales'}</div>
         ${saleLibraryBar(cur)}
         ${floorDirectSearchHtml(cur)}
           <p class="small-print muted">${cur.targetedEbay?.running ? 'Checking up to two sales at once…' : cur.ebayChecks?.loading ? 'Checking one sale…' : cur.targetedEbay?.serviceError ? (cur.targetedEbay.paused ? 'Sale checks paused after earlier eBay errors.' : 'eBay returned an error page.') + ' <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button>' : cur.targetedEbay?.unavailable ? `${checkSelected}Individual sale verification unavailable. <button type="button" class="link" data-floor-act="ebay-resume">Retry sale checks</button> · Check the helper connection; search results alone are not verified sales.` : `${checkSelected}Automatic checks skip lower sales that cannot affect pricing. Select a sale for a manual check.`}${floorManualCheckNote(cur.ebayChecks)}</p>
@@ -16265,6 +16335,8 @@ function wireEvents() {
   $('#amzTest').addEventListener('click', testAmazonKeys);
   $('#amzClear').addEventListener('click', clearAmazonKeys);
   $('#tokenTest').addEventListener('click', testToken);
+  $('#pcGuideSave')?.addEventListener('click',()=>saveDailyGuide());
+  $('#pcGuideRemove')?.addEventListener('click',()=>saveDailyGuide(true));
   $('#passwordSave').addEventListener('click', changePasswords);
   $('#authForm').addEventListener('submit', submitAuth);
   $('#logoutBtn').addEventListener('click', logout);
@@ -16588,11 +16660,13 @@ function applyRole() {
 
 async function startApp(status) {
   auth.role = status.role;
+  pcArchiveOnly=!!status.pcArchiveOnly;
   floorReplayEnabled=!!(status.auth && status.role && status.floorReplay);
   floorPairedCache=!!(status.auth && status.role && status.pairedSearch);
   floorItemCacheAvailable=floorOriginalProxy=!!(status.auth && status.role && status.originalProxy);
   if ($('#replayDownload')) $('#replayDownload').hidden=!(floorReplayEnabled && status.role==='manager');
   tokenSet = !!status.tokenSet;
+  if (status.dailyGuide) void syncDailyGuide(status.dailyGuide);
   if ($('#saleArchive')) $('#saleArchive').hidden=!(status.auth && status.role && status.saleLibrary);
   $('#compSettings').hidden = !(status.auth && status.role === 'manager' && 'compSniperSet' in status);
   compSettings(!!status.compSniperSet);

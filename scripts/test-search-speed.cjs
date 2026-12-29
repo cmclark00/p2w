@@ -36,6 +36,24 @@ const today=new Date().toISOString().slice(0,10);
       reads++;return bundle;
     };
     const fetch=()=>call('fetchFloorGameSales',product,request,cur);
+    run('pcArchiveOnly=true');
+    warm=true;
+    const archived=await fetch();
+    assert.equal(archived.sales.cib.length,5,'unrelated bundles excluded');
+    assert.equal(reads,0);
+    const missing=await call('fetchFloorGameSales',product,async(route,params)=>{
+      if(route==='pc/sales'){
+        assert.equal(params.id,product.id);
+        return {archiveMissing:true,sales:{loose:[],cib:[],new:[]}};
+      }
+      return request(route,params);
+    },cur);
+    assert.equal(missing.sales.cib.length,0);
+    assert.equal(missing.salesError,null);
+    assert.equal(missing.salesSources.length,1);
+    assert.equal(call('floorSalesWarnings',['A: PriceCharting blocked sales pages (HTTP 403).','B: PriceCharting blocked sales pages (HTTP 403).']),'PriceCharting blocked sales pages (HTTP 403).');
+    run('pcArchiveOnly=false');
+    warm=false;
     assert.equal((await fetch()).deferredEditions,1,game);
     assert.equal(reads,0);
     warm=true;

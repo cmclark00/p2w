@@ -23,7 +23,7 @@
  *   POST trades / GET trades (q, from, to) completed-trade log, any logged-in user
  *   PUT  trades                  manager: correct a logged trade (kept: who/when/why + what it was before)
  *   GET  history (of=settings|hardware)  manager: saved versions, newest first
- *   GET  pc/sales (id)           recent sold listings from a game's PriceCharting page (floor pricing)
+ *   GET  pc/sales (id)           saved PriceCharting sales only (floor pricing)
  *   GET/POST ebay/sales-cache    shared sold-search data by product, query and condition (floor pricing)
  *   GET/POST ebay/item-cache     shared single-sale originals by listing, date and price
  *   GET  floor/ai-usage          manager: uncached OpenAI request count for the current UTC day
@@ -51,7 +51,7 @@ const LOGIN_WINDOW_SECONDS = 900;   // ... per 15 minutes
 const PC_MIN_GAP_SECONDS = 1.1;     // PriceCharting allows 1 call/second
 const PC_CACHE_SECONDS = 43200;     // successful catalog lookups, 12 hours
 const SALES_EMPTY_SECONDS = 1800;  // confirmed empty tables, 30 minutes
-const SALES_BACKUP_SECONDS = 7*86400;
+const SALES_BACKUP_SECONDS = 30*86400;
 const SALES_CACHE_SECONDS = 86400; // recent sales, 24 hours
 const MAX_FLOOR_SESSIONS = 300;     // oldest saved floor-pricing sessions drop off past this
 const HISTORY_KEEP = 50;            // saved versions of settings / hardware prices kept for "Change history"
@@ -329,10 +329,19 @@ function http_send(string $method, string $url, array $headers = [], ?string $bo
   return [$status, $out === false ? '' : (string)$out, $out === false ? 'request failed' : '', $responseHeaders];
 }
 
+require_once __DIR__.'/pc-guide.php';
+
 function pricecharting(string $endpoint, string $param, string $value): void {
   $token = (string)(config()['token'] ?? '');
   if ($token === '') fail(400, 'No PriceCharting API token is set. A manager can add it on the Settings tab.');
 
+  if (($_GET['test']??'')!=='1' && is_file(data_path('pc-guide-link.json'))) {
+    $match=pc_guide_lookup(data_path('pc-guide.sqlite'),$endpoint,$param,$value);
+    if ($match) {
+      header('X-P2W-PC: guide');
+      respond(200,$match);
+    }
+  }
   $cacheDir = data_path('cache');
   if (!is_dir($cacheDir)) @mkdir($cacheDir, 0700);
   $cacheFile = $cacheDir . '/' . sha1($endpoint . '|' . $param . '|' . strtolower($value)) . '.json';
@@ -461,9 +470,8 @@ function pc_disc_contents(string $html, string $id): ?array {
   return null;
 }
 
-// Floor pricing: the recent sold listings on a game's public PriceCharting page (the API has no
-// sales data). One page read covers Loose, CIB, and New; it's cached for SALES_CACHE_SECONDS.
-// If PriceCharting changes their page, this returns no sales and staff use the page link instead.
+// Floor pricing: use existing snapshots only. Current prices come from the licensed guide.
+// Live sold evidence comes from CompSniper and the eBay helper.
 function pc_sales_snapshot(string $file, int $now, bool $backup=false): ?array {
   clearstatcache(true,$file);
   $saved=@filemtime($file);
@@ -489,66 +497,22 @@ function pc_sales_snapshot(string $file, int $now, bool $backup=false): ?array {
   return $data;
 }
 
-// Serialize the cache recheck, page request and publication. The public page
-// can be challenged independently of the authenticated price guide API.
-function pc_sales_read(string $id, string $root, callable $get, ?string &$source=null): array {
-  $source='hit';
-  if (!preg_match('/^\d{1,10}$/', $id)) fail(400, 'Pass a PriceCharting product id.');
-  $cacheDir = $root.'/cache';
-  if (!is_dir($cacheDir)) @mkdir($cacheDir, 0700);
-  $cacheFile = $cacheDir . '/sales-v4-' . $id . '.json';
-  if ($hit=pc_sales_snapshot($cacheFile,time())) return $hit;
-  $lock=fopen($root.'/pc-throttle.lock','c+');
-  if (!$lock || !flock($lock,LOCK_EX)) throw new RuntimeException('PriceCharting sales are temporarily unavailable.');
-  try {
-    if ($hit=pc_sales_snapshot($cacheFile,time())) return $hit;
-    $pause=$root.'/pc-sales-pause.json';
-    $state=json_decode((string)@file_get_contents($pause),true);
-    if (($state['until'] ?? 0)<=time()) {
-      $wait=PC_MIN_GAP_SECONDS-(microtime(true)-(float)stream_get_contents($lock));
-      if ($wait>0) usleep((int)($wait*1e6));
-      $source='fetch';
-      [$status,$html]=$get('https://www.pricecharting.com/game/'.$id,true);
-      ftruncate($lock,0);
-      rewind($lock);
-      fwrite($lock,(string)microtime(true));
-      $challenge=in_array($status,[403,429],true) || preg_match('~<title[^>]*>\s*Just a moment|/cdn-cgi/challenge-platform/.*?challenge-error-text~is',$html);
-      if ($challenge) {
-        $delay=min(1800,max(120,2*(int)($state['delay'] ?? 0)));
-        $state=['until'=>time()+$delay,'delay'=>$delay,'status'=>$status];
-        @file_put_contents($pause,json_encode($state),LOCK_EX);
-      } else {
-        if ($state) @unlink($pause);
-        if ($status===200) {
-          $data=pc_sales_parse($id,$html);
-          if (empty($data['salesPageUnconfirmed'])) {
-            if ($data['sales']['loose'] || $data['sales']['cib'] || $data['sales']['new'] || !empty($data['confirmedEmpty'])) {
-              $json=json_encode($data,JSON_INVALID_UTF8_SUBSTITUTE|JSON_UNESCAPED_SLASHES);
-              $tmp=$cacheFile.'.tmp';
-              if (@file_put_contents($tmp,$json)===strlen($json)) @rename($tmp,$cacheFile);
-            }
-            return $data;
-          }
-        }
-        $state=null;
-      }
-    }
-    if ($source!=='fetch') $source='paused';
-    $message=$state ? 'PriceCharting blocked sales pages'.($state['status']===200?'':' (HTTP '.$state['status'].')').'. Next page check after '.gmdate('H:i',$state['until']).' UTC.'
-      : 'PriceCharting sales page unavailable'.($status && $status!==200?' (HTTP '.$status.')': '').'.';
-    $saved=pc_sales_snapshot($cacheFile,time(),true);
-    if ($saved) return $saved+['salesWarning'=>$message.' Using sales saved '.gmdate('M j, Y H:i',$saved['snapshotAt']).' UTC. Review before labeling.'];
-    throw new RuntimeException($message);
-  } finally { flock($lock,LOCK_UN); fclose($lock); }
+function pc_saved_sales(string $id, string $root, int $now): ?array {
+  if (!preg_match('/^[0-9]{1,10}$/D',$id)) return null;
+  $path=$root.'/cache/sales-v4-'.$id.'.json';
+  if ($fresh=pc_sales_snapshot($path,$now)) return $fresh;
+  $saved=pc_sales_snapshot($path,$now,true);
+  if (!$saved) return null;
+  $saved['salesWarning']='Using PriceCharting sales saved '.gmdate('M j, Y',$saved['snapshotAt']).'. Review before labeling.';
+  return $saved;
 }
 
 function pc_sales(string $id): void {
-  try {
-    try { $response=pc_sales_read($id,data_dir(),'http_get',$source); }
-    finally { header('X-P2W-PC: '.($source ?? 'unknown')); }
-    respond(200,$response);
-  }
-  catch (RuntimeException $e) { fail(502,$e->getMessage()); }
+  if (!preg_match('/^[0-9]{1,10}$/D',$id)) fail(400,'Pass a PriceCharting product id.');
+  $saved=pc_saved_sales($id,data_dir(),time());
+  header('X-P2W-PC: '.($saved ? 'hit' : 'archive-miss'));
+  respond(200,$saved ?? ['status'=>'success','archiveMissing'=>true,
+    'sales'=>['loose'=>[],'cib'=>[],'new'=>[]]]);
 }
 
 function pc_sales_parse(string $id,string $html): array {
@@ -1192,6 +1156,8 @@ switch ("$method $route") {
       'auth' => true,
       'setupNeeded' => config() === null,
       'role' => $role,
+      'pcArchiveOnly' => $role !== null,
+      'dailyGuide' => $role !== null ? pc_guide_status() : null,
       'tokenSet' => $role !== null && (string)(config()['token'] ?? '') !== '',
       'amazonSet' => $role !== null && amazon_keys() !== null,
       'floorAiSet' => $role !== null && floor_ai_enabled(config()),
@@ -1280,6 +1246,8 @@ switch ("$method $route") {
     $token = trim((string)(json_body()['token'] ?? ''));
     if ($token !== '' && !ctype_alnum($token)) fail(400, "That doesn't look like a PriceCharting token (letters and numbers only).");
     $cfg = config();
+    $guideLock=pc_guide_lock();
+    if ($token==='' || $token!==($cfg['token']??'')) pc_guide_clear();
     $cfg['token'] = $token;
     save_config($cfg);
     clear_cache();
@@ -1306,6 +1274,17 @@ switch ("$method $route") {
     save_config($cfg);
     set_login_cookie('manager', $cfg); // ...except this one
     respond(200, ['ok' => true]);
+
+  case 'PUT pc/guide':
+    require_role('manager');
+    $link=json_body()['link']??null;
+    if (!is_string($link)) fail(400,'Enter the CSV link.');
+    pc_guide_configure(trim($link));
+    respond(200,pc_guide_status());
+
+  case 'POST pc/guide-sync':
+    require_role('staff');
+    respond(200,pc_guide_sync());
 
   case 'GET pc/product':
     require_role('staff');
@@ -1424,7 +1403,7 @@ switch ("$method $route") {
     $saved=[];
     foreach (array_unique($ids) as $id) {
       if (!preg_match('/^[1-9]\d{0,9}$/D',$id)) fail(400,'Invalid edition.');
-      $hit=pc_sales_snapshot(data_path('cache/sales-v4-'.$id.'.json'),time());
+      $hit=pc_saved_sales($id,data_dir(),time());
       if ($hit) $saved[$id]=$hit;
     }
     respond(200,['pages'=>(object)$saved]);

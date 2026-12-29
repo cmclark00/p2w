@@ -486,13 +486,23 @@
 
       <div class="panel">
         <h2>PriceCharting API token</h2>
-        <p class="muted">Find it on PriceCharting under <em>Subscription → API/Download</em>. It stays on this computer; the browser never sees it.</p>
+        <p class="muted">Find it on PriceCharting under <em>Subscription → API/Download</em>. The site keeps the token on the server.</p>
         <div class="token-row">
           <input id="tokenInput" type="password" autocomplete="off" placeholder="Paste your 40-character token">
           <button id="tokenSave" type="button" class="btn primary">Save token</button>
           <button id="tokenTest" type="button" class="btn">Test connection</button>
         </div>
         <p id="tokenStatus" class="status"></p>
+        <div id="pcGuidePanel" hidden>
+          <h3>Daily game catalog</h3>
+          <p class="muted">Copy the video game CSV download link from <a href="https://www.pricecharting.com/subscriptions" target="_blank" rel="noopener noreferrer">PriceCharting → API/Download</a>. Keep this link private. While the calculator is in use, the server refreshes the catalog once a day. Other lookups use the price guide API.</p>
+          <div class="token-row">
+            <input id="pcGuideLink" type="password" autocomplete="off" aria-label="Private video game CSV download link" placeholder="Paste the private CSV link">
+            <button id="pcGuideSave" type="button" class="btn primary">Save and sync</button>
+            <button id="pcGuideRemove" type="button" class="btn" hidden>Disconnect catalog</button>
+          </div>
+          <p id="pcGuideStatus" class="status" role="status"></p>
+        </div>
       </div>
 
       <div class="panel">
@@ -783,6 +793,6 @@
   <script src="stock-helper-client.js?v=20261214-helper121"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20261229-search-cache"></script>
+  <script src="app.js?v=20261229-guide-only"></script>
 </body>
 </html>

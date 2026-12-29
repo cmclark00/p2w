@@ -1,10 +1,8 @@
 <?php
 // Offline tests of product links extracted from PriceCharting comparison rows.
 declare(strict_types=1);
-$source = file_get_contents(__DIR__ . '/../trade-in/api.php');
-$start = strpos($source, 'function pc_gamestop_url(');
-$end = strpos($source, '// Floor pricing:', $start);
-eval(substr($source, $start, $end - $start));
+// Check the snapshot and daily catalog that supply retailer evidence before the link parser.
+require_once __DIR__.'/test-pc-sales.php';
 function check(bool $ok, string $why): void { if (!$ok) throw new RuntimeException($why); }
 $asinRow='<tr><td>ASIN (Amazon):</td><td><a href="#">B0F2NZ8LKV</a></td></tr>';
 check(pc_catalog_asin('<div id="full_details"><table>'.$asinRow.'</table></div>')==='B0F2NZ8LKV','Read the selected Amazon ID');
