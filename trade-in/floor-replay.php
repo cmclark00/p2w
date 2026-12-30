@@ -13,14 +13,26 @@ function replay_fields(array $in,array $names): array {
     return $out;
 }
 function replay_scope(array $in): array {
-    $scope=replay_fields($in,['scan','product','game','platform','grade','manualMissing','pc','gs','amazon','version']);
+    $scope=replay_fields($in,['scan','product','standardOf','game','platform','grade','manualMissing','pc','gs','amazon','version']);
+    $parent=(string)($scope['standardOf'] ?? '');
+    $product=(string)($scope['product'] ?? '');
+    // Until catalog discovery finishes the standard comparison has a
+    // temporary ID. It must point to the selected edition in this scan.
     if (!preg_match('/^[a-zA-Z0-9-]{12,64}$/D',(string)($scope['scan'] ?? ''))
-        || !preg_match('/^\d{1,15}$/D',(string)($scope['product'] ?? ''))
+        || (isset($scope['standardOf']) && !preg_match('/^\d{1,15}$/D',$parent))
+        || (!preg_match('/^\d{1,15}$/D',$product) && !($parent!=='' && $product==='standard:'.$parent))
         || !in_array($scope['grade'] ?? null,['new','cib','loose'],true)) throw new InvalidArgumentException();
     return $scope;
 }
 function replay_check(array $in): array {
     $kind=$in['kind'] ?? '';
+    if ($kind==='reuse') {
+        $scope=replay_scope($in['scope'] ?? []);
+        $request=replay_fields($in['request'] ?? [],['keyword','sort','page','backup']);
+        if (!isset($scope['standardOf']) || !is_string($request['keyword'] ?? null)
+            || !in_array($request['sort'] ?? null,['ranked','lastSoldDescending','quantityAscending'],true)) throw new InvalidArgumentException();
+        return ['kind'=>'reuse','scope'=>$scope,'request'=>$request];
+    }
     if (!in_array($kind,['helper','review'],true)) throw new InvalidArgumentException();
     $card=replay_fields($in['card'] ?? [],['id','date','title','price','shipping','conditionText','compSeller','sellerCountry','checkHighPair']);
     if (!preg_match('/^\d{9,15}$/D',(string)($card['id'] ?? ''))) throw new InvalidArgumentException();

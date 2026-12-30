@@ -7295,6 +7295,7 @@ let floorReplayEnabled=false;
 function replayScope(cur,product=cur?.product) {
   if (!floorReplayEnabled || !auth.role || !cur || !product?.id) return null;
   return {scan:cur.replayId ||= uid(),product:String(product.id),game:product['product-name'],
+    ...(String(product.id)!==String(cur.product.id) ? {standardOf:String(cur.product.id)} : {}),
     platform:product['console-name'],grade:cur.condition,manualMissing:!!cur.manualMissing,
     pc:Number(product[PC_FIELDS.market[cur.condition]])||null,gs:floorGs(product),
     amazon:floorAmazonLowest(cur),version:FLOOR_HISTORY_VERSION};
@@ -7753,9 +7754,20 @@ async function compPrimary(cur, progress, cancelled, request) {
     delete cur.compBackupCondition;
     const onBackup = () => { cur.compBackupCondition = condition; };
     if (floorReplayEnabled) cur.replayId=uid();
+    // Within one selection, share successful raw pages only. Both editions
+    // still run their own matching, ranking and verification. No cross-scan
+    // reuse here, even when the manager requests a fresh sample.
+    const pages=new Map();
     const forProduct = product => async (route,options) => {
       const replay=replayScope(cur,product);
+      const key=JSON.stringify(options.body);
+      if (product!==cur.product && pages.has(key)) {
+        if (replay && pages.get(key).recorded!==false) void api('floor/replay',{method:'POST',keepalive:true,
+          body:{kind:'reuse',scope:replay,request:options.body}}).catch(replayWarning);
+        return {...pages.get(key),cached:true};
+      }
       const reply=await compMeteredRequest(cur,request,route,replay ? {...options,body:{...options.body,replay}} : options);
+      if (product===cur.product && (Array.isArray(reply?.data?.items) || Array.isArray(reply?.data?.results))) pages.set(key,reply);
       if (reply?.recorded===false) replayWarning();
       return reply;
     };

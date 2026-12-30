@@ -944,7 +944,9 @@ the reply was interrupted. Selecting a game again starts a fresh count.
 Managers can select **Test without cache** before starting a lookup to
 measure fresh CompSniper costs in that tab. It bypasses the shop's CompSniper
 cache and asks Chrome for fresh original checks. Each request can use a
-credit. Turn it off or reload after testing.
+credit. When an edition and its standard game request the same search page
+during one lookup, they share that page and check their listings separately.
+Turn off the test or reload after testing.
 
 Searches send a game query and date range. Detail checks send the listing ID.
 Allow one credit per uncached page or successful listing check. The shop

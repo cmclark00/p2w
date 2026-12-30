@@ -54,5 +54,34 @@ ctx.items[7].bestOfferAccepted=true;
   assert(run("compCandidate(r,game,'new')"));
   assert(!run("compCandidate({...r,title:r.title+' used'},game,'new')"));
   assert(!run("compCandidate({...r,grade:null},game,'new',{itemId:'987654321123',condition:'Brand New',title:r.title,endedAt:r.isoDate})"));
-  console.log('PASS structured New grade, delivered ranking, used/offer protections, correlated helper error and review');
+  // Both versions search the same page, then use different release filters.
+  const version='Fallout 76 [Tricentennial Edition]';
+  ctx.variant={product:{id:'53742','product-name':version,'console-name':'Xbox One','cib-price':1247},
+    condition:'cib',researchRequested:true,sales:{cib:[]}};
+  ctx.items=Array.from({length:12},(_,i)=>({...row(i,'Fallout 76 '+(i%2?'Tricentennial Edition ':'')+'Xbox One Complete CIB','19.99','0','Pre-Owned'),
+    itemId:String(123456789000+i)}));
+  for(const fresh of [false,true]) {
+    requests.length=events.length=0;
+    ctx.variant.compUsage={fresh,used:0,pending:0,cached:0,unknown:0,details:0};
+    assert.ok(await run('compPrimary(variant,()=>{},()=>false,async(...args)=>({...await api(...args),cached:false}))'));
+    assert.equal(requests.length,1);
+    assert.equal(ctx.variant.compUsage.used,1);
+    assert.equal(!!requests[0].fresh,fresh);
+    assert.equal(events.length,1);
+    assert.equal(events[0].kind,'reuse');
+    assert.equal(events[0].scope.standardOf,'53742');
+    assert.equal(events[0].scope.scan,requests[0].replay.scan);
+    assert.equal(events[0].request.keyword,requests[0].keyword);
+    const result=ctx.variant.directEbay;
+    assert.equal(result.result.sales.length,6);
+    assert.equal(result.standard.result.sales.length,6);
+    assert.ok(result.result.sales.every(c=>c.title.includes('Tricentennial')));
+    assert.ok(result.standard.result.sales.every(c=>!c.title.includes('Tricentennial')));
+    assert.equal(run("replayScope(variant,{id:'53741','product-name':'Fallout 76','console-name':'Xbox One'}).standardOf"),'53742');
+  }
+  requests.length=events.length=0;
+  assert.ok(await run('compPrimary(variant,()=>{},()=>false,async(...args)=>({...await api(...args),recorded:false}))'));
+  assert.equal(requests.length,1,'An archive failure cannot trigger a duplicate paid search');
+  assert.equal(events.length,0);
+  console.log('PASS structured New grade, delivered ranking, offer protections, helper review and shared edition replay');
 })().catch(e=>{console.error(e);process.exitCode=1});

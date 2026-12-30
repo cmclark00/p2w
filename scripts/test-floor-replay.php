@@ -10,6 +10,14 @@ mkdir($dir);
 try {
     $scope=['scan'=>'example-scan-123','product'=>'1234','game'=>'Tekken 4','platform'=>'Playstation 2','grade'=>'cib','staff'=>'never'];
     $in=['keyword'=>'Tekken 4 PS2','sort'=>'ranked','replay'=>$scope,'token'=>'never'];
+    $standard=['product'=>'standard:53742','standardOf'=>'53742','game'=>'Fallout 76','platform'=>'Xbox One']+$scope;
+    $reuse=replay_check(['kind'=>'reuse','scope'=>$standard,'request'=>['keyword'=>'Fallout 76 Xbox One','sort'=>'ranked','secret'=>'never']]);
+    expect_replay($reuse['scope']['standardOf']==='53742' && !isset($reuse['request']['secret']));
+    expect_replay(replay_scope(['product'=>'53741']+$standard)['product']==='53741');
+    foreach([['product'=>'standard:53743']+$standard,['product'=>'standard:53742']+$scope,['standardOf'=>'invalid']+$standard] as $invalid) {
+        try { replay_scope($invalid); throw new RuntimeException('Invalid scope accepted'); }
+        catch (InvalidArgumentException $e) {}
+    }
     $raw=['items'=>array_map(fn($n)=>['itemId'=>(string)(123456789000+$n),'title'=>'Title '.$n,'listingType'=>'sold'],range(0,239))];
     $cached=['expires'=>time()+100,'data'=>['items'=>[]],'ranked'=>$raw];
     $ranked=null;
