@@ -43,12 +43,17 @@ function sale_clean(array $in, int $now): array {
     foreach (array_slice(is_array($in['photos'] ?? null) ? $in['photos'] : [],0,10) as $url)
         if (is_string($url) && preg_match('~^https://i\.ebayimg\.com/images/g/[a-zA-Z0-9_\x7e-]{1,160}/s-l\d{2,4}\.(?:jpe?g|png|webp)$~iD',$url))
             $row['photos'][] = $url;
+    // Ranked search groups Good and Very Good as Pre-Owned. Only reuse that
+    // refinement when the helper original also passed photo and text checks.
+    $reviewedUsed = $row['conditionText']==='Pre-Owned' && $row['source']==='browser-helper'
+        && in_array($row['originalGrade'],['Good','Very Good'],true)
+        && $row['photoMatched'] && $row['descriptionRead'];
     // Store staff-side decisions, never an arbitrary client-supplied "verified"
     // flag. Only an exact single original with explicit postage can be reused.
     $row['verified'] = $state==='sold' && $row['direct'] && $row['status']==='sold'
         && !$row['inferred'] && !$row['confirmedUnsold'] && !$row['shippingConflict'] && $ship!==null
         && $row['originalTitle']===$row['title'] && $row['originalPrice']===$amount
-        && $row['conditionText']!=='' && ($row['conditionText']===$row['originalGrade']
+        && $row['conditionText']!=='' && ($row['conditionText']===$row['originalGrade'] || $reviewedUsed
             || ($row['conditionText']==='New (Other)' && $row['originalGrade']==='Like New'))
         && $row['sellerCountry']!=='' && in_array($row['source'],['browser-helper','compsniper'],true)
         && (!$row['photoMatched'] || count($row['photos'])>0)

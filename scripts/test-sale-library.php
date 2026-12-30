@@ -34,6 +34,17 @@ try {
         check_book($read()[0]['verified']);
     }
     check_book(!sale_clean(['confirmedUnsold'=>true]+$r,$now)['verified']);
+    // Search shows the umbrella grade. The reviewed original gives the detail.
+    foreach ([['Cobra Kai','Xbox One','Very Good'],['Diddy Kong Racing DS','Nintendo DS','Good']] as [$game,$system,$grade]) {
+        $reviewed=['game'=>$game,'platform'=>$system,'title'=>$game,'originalTitle'=>$game,
+            'photoMatched'=>true,'descriptionRead'=>true,'originalGrade'=>$grade]+$r;
+        check_book(sale_clean($reviewed,$now)['verified']);
+        foreach ([['photoMatched'=>false],['photos'=>[]],['descriptionRead'=>false],['source'=>'compsniper'],
+            ['originalGrade'=>'Brand New'],['originalGrade'=>'Good - Refurbished'],['conditionText'=>'Like New'],
+            ['shipping'=>null],['shippingConflict'=>true],['inferred'=>true],['units'=>2],['state'=>'offer'],
+            ['originalPrice'=>5498],['originalTitle'=>'Other game']] as $change)
+            check_book(!sale_clean($change+$reviewed,$now)['verified']);
+    }
     $save(['price'=>4999,'originalPrice'=>4999]+$r);
     check_book(!$read()[0]['verified'] && $read()[0]['previous']['price']===5499);
     foreach ([['state'=>'ended'],['state'=>'multi-sold'],['state'=>'mismatch'],['inferred'=>true],['shipping'=>null],
