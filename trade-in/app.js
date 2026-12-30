@@ -15940,18 +15940,18 @@ function onFloorPricerClick(e) {
   }
   const cond = e.target.closest('[data-floor-cond]')?.dataset.floorCond;
   if (cond) {
-    const amazonChanged = cond !== floorCur.condition;
-    if (amazonChanged) {
-      cancelFloorTitlePhotos(floorCur);
-      floorCur.quickLooseController?.abort();
-      floorCur.marketWindow?.ebayController?.abort();
-      floorCur.marketWindow = null;
-      // The card is reused for a different grade. Retire its old retry
-      // budget without clearing the shared search or listing backoff.
-      floorRecoveryTimers.delete(floorCur);
-    }
-    if (amazonChanged && floorCur.condition === 'new') floorCur.cibComparison = null;
-    if (amazonChanged && floorCur.condition === 'cib') {
+    // Re-selecting the active grade must not discard original checks or
+    // start another verification while the first is still running.
+    if (cond === floorCur.condition) return;
+    cancelFloorTitlePhotos(floorCur);
+    floorCur.quickLooseController?.abort();
+    floorCur.marketWindow?.ebayController?.abort();
+    floorCur.marketWindow = null;
+    // The card is reused for a different grade. Retire its old retry
+    // budget without clearing the shared search or listing backoff.
+    floorRecoveryTimers.delete(floorCur);
+    if (floorCur.condition === 'new') floorCur.cibComparison = null;
+    if (floorCur.condition === 'cib') {
       // Preserve completed checks, not an employee's manual price or deduction.
       const completed = checks => checks ? { loading: false,
         results: Object.fromEntries(Object.entries(checks.results || {}).filter(([, value]) => value.state !== 'pending')) } : null;
@@ -15962,7 +15962,7 @@ function onFloorPricerClick(e) {
     }
     Object.assign(floorCur, { condition: cond, pick: null, typed: null, priceDraft: null, showAll: false, openSaleGroups: {} });
     if (cond !== 'cib') floorCur.manualMissing = false;
-    if (amazonChanged && floorCur.amazon) { floorCur.amazon = null; if (!floorCur.quickPricingEnabled) loadFloorAmazon(); }
+    if (floorCur.amazon) { floorCur.amazon = null; if (!floorCur.quickPricingEnabled) loadFloorAmazon(); }
     floorCur.ebayChecks = null; floorCur.ebayRun = null; floorCur.targetedEbay = null;
     if (floorCur.standardGame) floorCur.standardGame.ebayChecks = null;
     if (floorCur.quickPricingEnabled) startFloorResearch();

@@ -43,8 +43,15 @@ function engine(request) {
     assert.equal(e.run('floorCur.directEbay.condition'),'loose','Stale timer leaves selected grade alone');
     e.run('fire(1)');
     assert.equal(e.run('renders.join()'),done?'cib,loose':'loose');
-    e.run("selectTestGrade('loose');floorCur.directEbay=fail()");
+    e.run(`const proof={results:{a:{state:'sold'},b:{state:'offer'}}},active={running:true};
+      Object.assign(floorCur,{ebayChecks:proof,targetedEbay:active,typed:2700,standardGame:{ebayChecks:proof}});
+      selectTestGrade('loose')`);
+    assert.equal(e.run('floorCur.ebayChecks===proof && floorCur.standardGame.ebayChecks===proof'),true);
+    assert.equal(e.run('floorCur.targetedEbay===active && floorCur.typed===2700'),true);
+    e.run("floorCur.typed=null;floorCur.directEbay=fail()");
     assert.equal(e.run('schedule()'),false,'Repeated click on same grade cannot restart recovery');
+    e.run("selectTestGrade('cib')");
+    assert.equal(e.run('floorCur.ebayChecks===null && floorCur.targetedEbay===null && floorCur.standardGame.ebayChecks===null'),true);
   }
   {
     const market = engine(() => { throw Error('No network expected'); });
