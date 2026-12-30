@@ -12155,6 +12155,17 @@ function floorGameCredits(title, product) {
   // year, region, edition and all packaging and condition claims intact.
   title = title.replace(/\b(ps[1-5])\s+(?:(?:action\s+[ETM]|T-Teen\s+Action)(?=\s+(?:(?:19|20)\d{2}\s+)?NTSC\b)|Insomniac Games(?=\s+Black Label\b))/gi,
     (block,system,i) => afterName(title.slice(0,i)) ? system : block);
+  // Platform marketing on Xbox One packaging. Keep the console name and
+  // any store, edition, bonus, condition or second-game text.
+  if (floorGamePlatform(product)==='xbox one' && !/\bexclusive\b/.test(name)) {
+    title=title.replace(/\b(?:M\s+)?Console Exclusive\b(?=\s*[-:(]?\s*(?:(?:Microsoft\s+)?Xbox One|Brand New|New|Sealed|Complete|CIB)\b)/gi,
+      (label,i)=>afterName(title.slice(0,i)) ? ' ' : label);
+    title=title.replace(/\bXbox One Exclusive(?: Game)?\b/gi,(label,i)=>{
+      const rest=norm(title.slice(i+label.length));
+      return (rest+' ').startsWith(name+' ') || afterName(title.slice(0,i)) && /^(?:brand new|new|sealed|complete|cib)\b/.test(rest)
+        ? 'Xbox One' : label;
+    });
+  }
   title = title.replace(FLOOR_FEATURE_COPY, (phrase, i) =>
     afterName(title.slice(0,i)) && !norm(product['product-name']).includes(norm(phrase)) ? ' ' : phrase);
   return title.replace(FLOOR_PUBLISHER_CREDIT, (publisher, i) => {

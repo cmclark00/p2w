@@ -109,6 +109,21 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   // Seller credits and condition notes can be part of a single game.
   // A separate title or accessory must still fail before verification.
   for(const [name,platform,grade,good,bad] of [
+    ['State of Decay 2','Xbox One','cib',
+      'State of Decay 2 - Console Exclusive (Microsoft Xbox One XB1, 2018) Complete CiB',
+      'State of Decay 2 Ultimate Edition - Console Exclusive (Microsoft Xbox One XB1, 2018) Complete CiB'],
+    ['State of Decay 2','Xbox One','new',
+      'State of Decay 2 - Microsoft Xbox One Exclusive Game Brand New Sealed',
+      'State of Decay 2: Ultimate Edition for Xbox One Console Exclusive XB1 New Sealed'],
+    ['State of Decay 2','Xbox One','new',
+      'XBOX One State of Decay 2 M Console Exclusive NEW Sealed 2018 Microsoft Canada',
+      'Xbox One State of Decay 2 M Console Exclusive NEW Sealed + State of Decay'],
+    ['Forza Horizon 3','Xbox One','new',
+      'Xbox One Exclusive Forza Horizon 3 Factory Sealed',
+      'Xbox One Exclusive Forza Horizon 3 + Forza Horizon 4 Factory Sealed'],
+    ['Halo 5 Guardians','Xbox One','new',
+      'Halo 5 Guardians Xbox One Console Exclusive - New Sealed',
+      'Halo 5 Guardians Xbox One GameStop Exclusive Edition New Sealed'],
     ['Metal Gear Solid','Playstation','cib',
       'Konami Metal Gear Solid Sony PlayStation 1 PS1 Action M 1998 NTSC-US 2-Disc',
       'Konami Metal Gear Solid VR Missions Sony PlayStation 1 PS1 Action M 1999 NTSC-US'],
