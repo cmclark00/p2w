@@ -7718,6 +7718,15 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     const title = queryFor(lead);
     if (title && title.length<=200 && title!==keyword)
       await optional({keyword:title,sort:'lastSoldDescending'});
+  } else if (!ranked.length && condition==='cib' && more && !failed && pages===2) {
+    // A hardware-heavy ranked page can have no usable games. Keep the
+    // existing case-focused follow-up if broad history still has more.
+    // Only reuse the search words, never the console's price or grade.
+    const system = norm(floorEbaySystem(product)), name = norm(floorVariantName(product));
+    const caseQuery = [...listings.values()].find(item=>item.bestOfferAccepted===true
+      && norm(item.title)===system+' with '+name+' and case');
+    if (caseQuery && queryFor(caseQuery).length<=200)
+      await optional({keyword:queryFor(caseQuery),sort:'lastSoldDescending'});
   }
   const history = recent();
   const combined = [...history, ...clear.filter(c=>!matches.has(c.id))].sort(rank);
@@ -13023,6 +13032,10 @@ function floorIncludedConsole(title, product) {
     const left = norm(title.slice(0,join.index));
     const right = norm(title.slice(join.index+join[0].length));
     if (!left || !right || /\b(?:compatible|works?|plays?|use|used|usable|playable|connects?|pair|pairs|use only|designed for use|for use|not included)\s*$/.test(left)) continue;
+    // A bare system sold "with <game>" is hardware. A platform after a
+    // game name or "with case" does not establish a console sale.
+    if (/^(?:nintendo switch(?: lite| oled)?|nintendo 64|n64|ps[1-5]|(?:sony )?playstation [1-5]|(?:microsoft )?xbox (?:one|360|series [xs]))$/.test(left)
+      && (right === name || right.startsWith(name+' '))) return true;
     // Sellers can put the game first, then describe the numbered system
     // as the main item. Require an actual hardware model and included game.
     if (hasPhrase(left,name) && /\b(?:dmg 01|(?:cgb|agb|ags|ntr|usg|ctr|red) 001|ags 101) (?:console|(?:handheld )?system)$/.test(left)

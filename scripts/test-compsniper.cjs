@@ -11,6 +11,28 @@ const sale = (itemId,title,amount) => ({itemId,title,soldUnits:1,recordType:'sin
 const game = name => ({product:{id:'1234','product-name':name,'console-name':'Playstation 2','cib-price':3000},
   condition:'cib',sales:{cib:[]},amazon:{found:false},quickPricingEnabled:true});
 (async()=>{
+  // Saved Switch results: a system title can lead us to useful history,
+  // but is not itself a comparable game sale, even with a resolved offer.
+  ctx.switchGame={'product-name':'Mario Kart 8 Deluxe','console-name':'Nintendo Switch'};
+  const hardware='Nintendo switch with mario kart 8 deluxe and case';
+  const unit={itemId:'860164015331',title:hardware,endedAt:day,condition:'Pre-Owned',
+    soldPrice:'180.00',bestOfferAccepted:true,acceptedOfferPriceStatus:'found',acceptedOfferPriceCurrency:'USD',
+    acceptedOfferPrice:'170.00',shippingPrice:'0',shippingType:'free',itemLocation:'United States',sellerUsername:'test'};
+  const cases=Array.from({length:6},(_,i)=>sale(String(200000000000+i),'Mario Kart 8 Deluxe Nintendo Switch Game with Case','30.00'));
+  const useful=sale('200000000009','Mario Kart 8 Deluxe Nintendo Switch 2017 Video Game w/ Original Case','46.00');
+  for(const more of [true,false]){
+    let reads=0;
+    ctx.caseSearch=async(route,{body})=>{
+      reads++;
+      if(body.sort==='ranked')return {data:{items:[unit]}};
+      return {data:{source:'ebay_sold_history',displayCurrency:'USD',hasNextPage:more,
+        results:body.keyword===hardware?[useful,sale(unit.itemId,hardware,'170.00')]:cases}};
+    };
+    const r=await run("compSearch(switchGame,'cib',()=>false,null,caseSearch)");
+    assert.equal(reads,more?3:2);
+    assert.equal(r.sales[0].price,more?4600:3000);
+    assert.ok(!r.sales.some(x=>x.id===unit.itemId));
+  }
   for (const [name,tag] of [
     ['Metal Gear Solid 2 Sons of Liberty','Complete CIB GH - Tested'],
     ['Kingdom Hearts','GH + Reg Card Complete'],

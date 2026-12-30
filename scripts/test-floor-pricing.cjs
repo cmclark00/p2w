@@ -1866,6 +1866,9 @@ test('Ranked console sets cannot lead a standalone game search even without the 
   for(const [name,platform,bad,good] of [
     ['Mario Kart 8 Deluxe','Nintendo Switch','Nintendo Switch Mario Kart Deluxe 8 Blue and Red Joy-Con Controllers','Mario Kart 8 Deluxe Nintendo Switch 2017 Video Game w/ Original Case'],
     ['Mario Kart 8 Deluxe','Nintendo Switch','Nintendo Switch Original good condition with Mario Kart 8 Deluxe','Nintendo Switch Mario Kart 8 Deluxe good condition with case'],
+    ['Mario Kart 8 Deluxe','Nintendo Switch','Nintendo switch with mario kart 8 deluxe and case','Nintendo Switch Mario Kart 8 Deluxe with case'],
+    ['Tekken 4','Playstation 2','PS2 w/ Tekken 4 and controller','Tekken 4 PS2 w/ manual and case'],
+    ['Super Mario Odyssey','Nintendo Switch','Nintendo Switch with Super Mario Odyssey','Super Mario Odyssey for Nintendo Switch with original case'],
     ['Super Mario Odyssey','Nintendo Switch','Nintendo Switch Super Mario Odyssey Red Joy-Con Controllers','Super Mario Odyssey Nintendo Switch compatible with Red Joy-Con Controllers'],
     ['Donkey Kong 64','Nintendo 64','Nintendo 64 Donkey Kong Full Set - Jungle Green CIB Plus Expansion Pak','Donkey Kong 64 Nintendo 64 CIB with Expansion Pak'],
     ['Tekken 4','Playstation 2','PS2 Excellent condition with Tekken 4','PS2 Tekken 4 excellent condition with manual CIB']
