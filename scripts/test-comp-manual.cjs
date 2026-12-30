@@ -8,7 +8,7 @@ const ctx=vm.createContext({console,document,window:{},Date,URL,URLSearchParams,
 const run=src=>vm.runInContext(src,ctx);
 run(fs.readFileSync('trade-in/app.js','utf8').replace(/\binit\(\);\s*$/,''));
 const cash=amount=>({currency:'USD',amount});
-async function check({name='Tekken 4',cache=false,helper=null,change={},group=false,pause=false,cancel=false}={}){
+async function check({name='Tekken 4',cache=false,helper=null,change={},group=false,pause=false,cancel=false,queued=false}={}){
   const product={'product-name':name,'console-name':'Playstation 2'};
   const title=name+' PS2 Complete CIB',itemId='128058739352',date='2026-12-19';
   const row={title,itemId,lastSoldDate:date,averageSoldPrice:cash('54.99'),averageShipping:cash('0.00'),
@@ -32,6 +32,16 @@ async function check({name='Tekken 4',cache=false,helper=null,change={},group=fa
   run('floorCur=owner;auth.enabled=true;auth.role="staff";compEnabled=true;floorSearchOnHold=pause;api=request;wireComp()');
   await nodes['#compSearch'].onclick();
   const [button,details]=nodes['#compResults'].children.at(-1).children;
+  if (queued) {
+    let release;
+    ctx.gate={wait:new Promise(resolve=>{release=resolve})};
+    run('floorEbayPauses.set(window.P2WEbayHelper,gate)');
+    setImmediate(()=>{
+      run(queued==='pause'?'floorSearchOnHold=true':'++compGeneration');
+      ctx.gate.wait=null;
+      release();
+    });
+  }
   await button.onclick();
   assert.equal(ctx.owner.compUsage.used,paid);
   return {paid,tabs,html:details.innerHTML||details.textContent||''};
@@ -53,6 +63,10 @@ async function check({name='Tekken 4',cache=false,helper=null,change={},group=fa
   }
   assert.equal((await check({helper:'unknown',cancel:true})).paid,0);
   assert.equal((await check({pause:true})).paid,0);
+  for (const queued of ['pause','switch']) {
+    const result=await check({helper:'unknown',queued});
+    assert.equal(result.tabs+result.paid,0,queued);
+  }
   for(const change of [{status:'active'},{status:'ended'},{quantitySold:0},{quantitySold:3},{price:'99.00'},
     {soldDate:'2025-12-19'},{currency:'CAD'},{title:'Kingdom Hearts II'}]){
     const r=await check({name:'Kingdom Hearts',helper:'unknown',change});

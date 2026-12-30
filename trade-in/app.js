@@ -7648,11 +7648,14 @@ async function compAfterHelper(cur, target, sale, result, stopped, signal, autom
     if (!proof) {
       const d=reply?.data;
       // Show conflicting source evidence without returning a positive verdict.
-      const extra=d && d.itemId===sale.id && d.title===sale.title ? {
+      const same=d && d.itemId===sale.id && d.title===sale.title
+        && (!d.soldDate || compDetailDayMatches(sale.date,d.soldDate));
+      const extra=same ? {
         detailStatus:d.status,detailUnits:d.quantitySold,detailPrice:d.currency==='USD' ? compAmountCents(d.price) : null,
         savedPhotos:Array.isArray(d.images) ? d.images : [],savedDescription:[d.sellerNotes,d.description].filter(Boolean).join('\n').slice(0,12000)
       } : {};
-      return {source:'compsniper',id:sale.id,state:'unknown',reason:'detail-unconfirmed',...extra};
+      const conflict=compOriginalConflict(sale,{id:sale.id,title:sale.title,price:sale.itemPrice??sale.price},d);
+      return {source:'compsniper',id:sale.id,state:'unknown',reason:conflict?'detail-conflict':'detail-unconfirmed',...extra};
     }
     if (result?.sellerCountry) Object.assign(proof,{sellerCountry:result.sellerCountry,locationSource:result.locationSource});
     return proof;
@@ -8613,6 +8616,8 @@ function floorSaleCouldRaisePrice(cur, target, sale) {
   return !confirmed.length && rows.some(s => s.price < sale.price && price([s]) < withSale);
 }
 async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => false, signal = null) {
+  if (result?.reason==='detail-conflict')
+    return {state:'unknown',skipped:true,aiNote:'CompSniper details conflict with this sale. Check the original listing.'};
   if (result?.reason==='cache-conflict')
     return {state:'unknown',aiNote:'Saved eBay and CompSniper details disagree. Check the original listing.'};
   const condition = floorCondition(target.product, target.condition);
@@ -8729,7 +8734,10 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
     try { connected = !(comp && cur.compUsage?.offline) && helper && await helper.available(); } catch (_) {}
     if (!connected && !comp) { checks.unavailable = true; return checks; }
     if (cancelled()) return checks;
-    let read = connected ? await floorPacedEbayRead(helper, null, () => cancelled() ? null : replayHelper(cur,sale,()=>helper.check(sale.url),true)).catch(()=>null) : null;
+    let read = connected ? await floorPacedEbayRead(helper, null, () => cancelled() || floorSearchOnHold
+      ? null : replayHelper(cur,sale,()=>helper.check(sale.url),true)).catch(()=>null) : null;
+    if (cancelled()) return checks;
+    if (floorSearchOnHold) { checks.staffHold=true; return checks; }
     if (comp && (read?.paused || read?.reason === 'ebay-service-error')) {
       compMeter(cur).offline = true;
       read = {...read,state:'unknown',paused:false};
@@ -8762,8 +8770,12 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
         floorRememberOriginal(sale, result);
         recordSaleEvidence(cur,sale,result,value);
         replayEvent(replayScope(cur),'review',sale,{...result,...value},true);
-        if (value.state === 'unknown' && previous) checks.inconclusive = true;
-        checks.results[key] = value.state === 'unknown' && previous ? previous : value;
+        // A failed read may preserve a prior verdict. A dated contradiction
+        // must retire a single-sale proof, even before the library reloads.
+        const contradicted=result.reason==='detail-conflict' && (!previous || previous.state==='sold');
+        if (contradicted) checks.conflict=true;
+        else if (value.state==='unknown' && previous) checks.inconclusive=true;
+        checks.results[key]=checks.inconclusive ? previous : value;
       }
     }
   } catch (_) { checks.unavailable = true; }
@@ -8774,6 +8786,8 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
   return checks;
 }
 function floorManualCheckNote(checks) {
+  if (checks?.staffHold) return ' Sale checks paused. Resume and retry this listing.';
+  if (checks?.conflict) return ' Listing details conflict with the sale. Review the original before pricing.';
   if (checks?.serviceError) return checks.paused ? ' Check paused. No listing opened.' : ' eBay returned an error page. No new verification.';
   if (checks?.unavailable) return ' Check unavailable. Check the helper status above and retry the listing.';
   return checks?.inconclusive ? ' Recheck inconclusive. The previous result is still shown.' : '';
@@ -15378,8 +15392,10 @@ async function compManualListing(owner,row,helper,stopped) {
   if (stopped()) return '';
   if (floorSearchOnHold) throw Error('Listing checks are paused.');
   if (connected) {
-    const read=await floorPacedEbayRead(helper,null,()=>replayHelper(owner,row,()=>helper.check(url),true)).catch(()=>null);
+    const read=await floorPacedEbayRead(helper,null,()=>stopped() || floorSearchOnHold
+      ? null : replayHelper(owner,row,()=>helper.check(url),true)).catch(()=>null);
     if (stopped()) return '';
+    if (floorSearchOnHold) throw Error('Listing checks are paused.');
     const mismatch=read?.id && read.id!==row.id || read?.price!=null && read.price!==row.price || read?.title && read.title!==row.title;
     if (!compReadFailed(read) || floorSearchOnHold || mismatch) {
       const label=read?.state==='sold' && (read.id!==row.id || read.price!==row.price || row.count!==1 || read.title!==row.title)

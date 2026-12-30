@@ -453,6 +453,31 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   await run('verifyFloorEbaySale(tek,0,()=>{},()=>false,manual)');
   assert.equal(reads,2);
   assert.equal(run('floorSales(tek)[0].verification.state'),'ended');
+  // A manual retry can be unreadable without contradicting the last check.
+  // A same-transaction price, quantity or status conflict is different.
+  for (const [name,platform,tag] of [['Tekken 4','Playstation 2','PS2'],['Tekken 3','Playstation','PS1']]) {
+    const title=name+' '+tag+' Black Label Complete CIB',id=tek.itemId;
+    const card={...check('itemLocation:"Canada"'),title,shipping:0};
+    ctx.retryGame={...game(name),product:{...game(name).product,'console-name':platform},
+      directEbay:{condition:'cib',compHistory:true,result:{state:'ready',compHistory:true,sales:[card]}}};
+    const detail={...ctx.raw,itemId:id,title,seller:'B',price:'47.22',quantitySold:1,soldDate:day};
+    ctx.retryLookup=async()=>({cached:true,data:ctx.retryData});
+    const retry=async changes=>{
+      ctx.retryData={...detail,...changes};
+      await run('api=retryLookup;verifyFloorEbaySale(retryGame,0,()=>{},()=>false,null)');
+      return run('floorSales(retryGame)[0]');
+    };
+    for (const change of [{quantitySold:0},{quantitySold:3},{status:'active'},{status:'ended'},{price:'39.99'}]) {
+      assert.equal((await retry({})).verification.state,'sold');
+      const other=await retry({...change,soldDate:'2020-01-01'});
+      assert.equal(other.verification.state,'sold');
+      assert.equal(ctx.retryGame.ebayChecks.inconclusive,true);
+      const disputed=await retry(change);
+      assert.equal(disputed.verification.state,'unknown');
+      assert.ok(disputed.odd);
+      assert.match(run('floorManualCheckNote(retryGame.ebayChecks)'),/conflict/i);
+    }
+  }
   delete ctx.tek.directEbay;
   delete ctx.tek.ebayChecks;
   assert.equal(check('itemLocation:"Canada"').sellerCountry,'Canada');
