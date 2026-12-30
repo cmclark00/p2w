@@ -109,6 +109,18 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   // Seller credits and condition notes can be part of a single game.
   // A separate title or accessory must still fail before verification.
   for(const [name,platform,grade,good,bad] of [
+    ['Metal Gear Solid','Playstation','cib',
+      'Konami Metal Gear Solid Sony PlayStation 1 PS1 Action M 1998 NTSC-US 2-Disc',
+      'Konami Metal Gear Solid VR Missions Sony PlayStation 1 PS1 Action M 1999 NTSC-US'],
+    ['Castlevania Symphony of the Night','Playstation','cib',
+      'Konami Castlevania: Symphony of the Night PS1 T-Teen Action NTSC-U/C',
+      'Konami Castlevania: Symphony of the Night PS1 T-Teen Action NTSC-U/C Manual Only'],
+    ['Ratchet Deadlocked','Playstation 2','new',
+      '2005 Ratchet Deadlocked Sony Playstation 2 PS2 Insomniac Games Black Label Factory Sealed',
+      'Ratchet Deadlocked PS2 Insomniac Games Black Label Factory Sealed + Up Your Arsenal'],
+    ['Spyro the Dragon','Playstation','cib',
+      'Spyro the Dragon PS1 Insomniac Games Black Label Complete',
+      'Spyro the Dragon PS1 Insomniac Games Collection Black Label Complete'],
     ['Kingdom Hearts','Playstation 2','cib',
       'CIB Squaresoft Kingdom Hearts PlayStation 2 PS2 2002 EXCELLENT DISC W/ REG CARD',
       'CIB Squaresoft Kingdom Hearts II PlayStation 2 PS2 2005'],
@@ -130,6 +142,13 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
       assert.equal(run("compCandidate(testRow,testGame,'"+grade+"')"),title===good,title);
     }
   }
+  // The bare NEW suffix on this history export is not proof of a seal.
+  ctx.deadlocked=game('Ratchet Deadlocked').product;
+  ctx.studio={title:'2005 Ratchet Deadlocked Sony Playstation 2 PS2 Insomniac Games Black Label NEW',
+    count:1,id:'123456789123',isoDate:day,price:5999,shipping:601};
+  assert.equal(run("compCandidate(studio,deadlocked,'cib')"),false);
+  assert.equal(run("compCandidate(studio,deadlocked,'new')"),false);
+  assert.equal(run("compCandidate(studio,deadlocked,'new',{itemId:studio.id,title:studio.title,endedAt:studio.isoDate,condition:'Brand New'})"),true);
   // A named retail bundle is a single release. Missing cosmetics don't
   // change the opened game's grade or establish that a disc is missing.
   for (const pack of ['Deep Freeze','Darkfire']) {

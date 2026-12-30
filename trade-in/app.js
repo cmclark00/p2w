@@ -12151,6 +12151,10 @@ function floorGameCredits(title, product) {
     title = title.replace(/^\s*square\s+/i, '');
   const containsName = text => (' ' + norm(text) + ' ').includes(' ' + name + ' ');
   const afterName = before => containsName(before) && !/(?:[+&/|]|\b(?:and|plus|with))\s*[(\[]?\s*$/i.test(before);
+  // Seller metadata between the platform and region or label. Keep the
+  // year, region, edition and all packaging and condition claims intact.
+  title = title.replace(/\b(ps[1-5])\s+(?:(?:action\s+[ETM]|T-Teen\s+Action)(?=\s+(?:(?:19|20)\d{2}\s+)?NTSC\b)|Insomniac Games(?=\s+Black Label\b))/gi,
+    (block,system,i) => afterName(title.slice(0,i)) ? system : block);
   title = title.replace(FLOOR_FEATURE_COPY, (phrase, i) =>
     afterName(title.slice(0,i)) && !norm(product['product-name']).includes(norm(phrase)) ? ' ' : phrase);
   return title.replace(FLOOR_PUBLISHER_CREDIT, (publisher, i) => {
