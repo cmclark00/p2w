@@ -28,6 +28,18 @@ run(fs.readFileSync('trade-in/app.js','utf8').replace(/\binit\(\);\s*$/, ''));
  assert.equal(calls[1].options.body.price,row.price);
  calls.pop();
  assert.equal(row.price,2000);assert.equal(row.pc,1499);
+ // Preserve the calculator's $100+ review badge in the shared decision.
+ for (const [game,platform,price,expected] of [
+   ['Castlevania Symphony of the Night','Playstation',30000,true],
+   ['Tekken 4','Playstation 2',10000,true],['Cobra Kai','Xbox One',9999,false]
+ ]) {
+   Object.assign(ctx,{game,platform,price});
+   const decision=run(`floorHistoryDecision({...card,product:{...card.product,'product-name':game,'console-name':platform}},
+     answer.b,{...answer.r,price},[],false)`);
+   assert.equal(decision.review,expected,game);
+   ctx.savedDecision={...decision,at:new Date().toISOString()};
+   assert.equal(run("floorHistoryHtml([savedDecision]).includes('Needs review')"),expected,game);
+ }
  assert.equal(row.staff,'Chris');assert.equal(row.sale.item,'123456789011');
  assert.equal(row.higher.length,1);assert.match(row.higher[0].why,/platform/i);
  assert.ok(!JSON.stringify(row).includes('tracking'));
