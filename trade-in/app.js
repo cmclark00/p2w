@@ -12941,6 +12941,20 @@ function floorNonRetailCopy(text) {
 // Look for included hardware in either order, not a bare platform label.
 // Never let a title-only approval remove this conflict.
 function floorIncludedConsole(title, product) {
+  // Some hardware offers never say "console". Require the actual equipment
+  // or a system condition before "with <game>", not just a platform name.
+  if (/joy[ -]?cons?\b|jungle green|\bcondition\b/i.test(title)) {
+    const text = norm(title), name = norm(floorVariantName(product));
+    if (name && !/\b(?:console|system|joy ?cons?|controller|handheld)\b/.test(name)) {
+      if (/\bswitch\b/.test(text)
+        && /\b(?:neon )?(?:blue|red|green|pink|yellow|purple|orange|white|gray|grey)(?: (?:and )?(?:neon )?(?:blue|red|green|pink|yellow|purple|orange|white|gray|grey))? joy ?cons? controllers?$/.test(text)
+        && !/\b(?:requires?|compatible|without|no|for use|works with|not included)\b/.test(text)) return true;
+      if (/\b(?:nintendo 64|n64)\b/.test(text) && /\bjungle green\b/.test(text)
+        && /\bfull set\b/.test(text) && /\bexpansion pa[ck]k?\b/.test(text)) return true;
+      if (/^(?:original )?(?:nintendo switch(?: lite| oled)?|nintendo 64|n64|ps[1-5]|playstation [1-5]|xbox (?:one|360|series [xs])) (?:original )?(?:(?:very )?good|great|excellent|working|used|mint) condition (?:with|w|includes) /.test(text)
+        && hasPhrase(text.split(/ (?:with|w|includes) /)[1],name)) return true;
+    }
+  }
   if (!/\b(?:console|handheld|(?:dmg|cgb|agb|ags|ntr|usg|ctr|red)[ -]?0\d{1,2}|with|includes?|including)\b|\bw\/|[+]/i.test(title)) return false;
   const name = norm(floorVariantName(product));
   if (!name || /\b(?:console|handheld|system)\b/.test(name)) return false;

@@ -1862,6 +1862,21 @@ test('Games do not inherit handheld or console sale prices in either listing ord
     assert.equal(invoke('floorSales',{product,condition:'cib',sales:{cib:[{title,price:3500}]}})[0].odd,false,title);
   }
 });
+test('Ranked console sets cannot lead a standalone game search even without the word console', () => {
+  for(const [name,platform,bad,good] of [
+    ['Mario Kart 8 Deluxe','Nintendo Switch','Nintendo Switch Mario Kart Deluxe 8 Blue and Red Joy-Con Controllers','Mario Kart 8 Deluxe Nintendo Switch 2017 Video Game w/ Original Case'],
+    ['Mario Kart 8 Deluxe','Nintendo Switch','Nintendo Switch Original good condition with Mario Kart 8 Deluxe','Nintendo Switch Mario Kart 8 Deluxe good condition with case'],
+    ['Super Mario Odyssey','Nintendo Switch','Nintendo Switch Super Mario Odyssey Red Joy-Con Controllers','Super Mario Odyssey Nintendo Switch compatible with Red Joy-Con Controllers'],
+    ['Donkey Kong 64','Nintendo 64','Nintendo 64 Donkey Kong Full Set - Jungle Green CIB Plus Expansion Pak','Donkey Kong 64 Nintendo 64 CIB with Expansion Pak'],
+    ['Tekken 4','Playstation 2','PS2 Excellent condition with Tekken 4','PS2 Tekken 4 excellent condition with manual CIB']
+  ]) {
+    const product={'product-name':name,'console-name':platform,'cib-price':3000};
+    for(const title of [bad,good]) {
+      assert.equal(invoke('floorIncludedConsole',title,product),title===bad,title);
+      if(title===bad) assert.match(invoke('floorSaleListingMismatch',{title,directEbay:true},product),/bundle|hardware/i,title);
+    }
+  }
+});
 test('Plain handheld platform before the game does not make its case or manual a console bundle', () => {
   for (const [name,platform,title,hardware] of [
     ['Pokemon X','Nintendo 3DS','Nintendo 3DS Pokemon X CIB with manual','Nintendo 3DS XL with Pokemon X'],
