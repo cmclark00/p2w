@@ -14496,7 +14496,9 @@ function floorResult(cur, display = null) {
   if (cib.b.waiting || cib.b.ebayChecking) {
     return { ...result, b: { ...b, waiting: true, cibWaiting: true }, r: null };
   }
-  const review = !!(cib.b.need || cib.b.ebayReview || cib.b.aiUnavailable || floorCibEbayFailure(cur) || !cib.b.quick && [cibCur.amazon, cibCur.amazon?.standard].some(a => a?.error || a?.incomplete));
+  const quickFloorReview = cib.b.quick && cib.r?.price > result.r?.price
+    && (cib.b.quickFallback || cib.b.sale?.savedProof || cibCur.quickSales?.warning || cibCur.quickSales?.error);
+  const review = !!(quickFloorReview || cib.b.need || cib.b.ebayReview || cib.b.aiUnavailable || floorCibEbayFailure(cur) || !cib.b.quick && [cibCur.amazon, cibCur.amazon?.standard].some(a => a?.error || a?.incomplete));
   if (review) {
     b.cibReview = true;
     b.checks.push('CIB comparison needs review.', ...cib.b.checks.filter(Boolean).map(note => `CIB: ${note}`));
@@ -15570,8 +15572,16 @@ function renderFloorPricer() {
   if (compEnabled) compMeter(cur); // Share before creating the CIB comparison.
   const condition = cur.condition;
   const quick = floorQuickPricing(cur);
-  if (quick && (cur.quickSales?.error || cur.quickSales?.warning) && !floorCatalogConditionRows(cur.quickSales.sales,condition,cur.product).length)
-    loadSaleBook(cur,()=>{ if (floorCur===cur && cur.condition===condition) queueFloorPricerRender(cur,condition); });
+  if (quick && (cur.quickSales?.error || cur.quickSales?.warning)) {
+    const redraw=()=>{ if (floorCur===cur && cur.condition===condition) queueFloorPricerRender(cur,condition); };
+    if (!floorCatalogConditionRows(cur.quickSales.sales,condition,cur.product).length) loadSaleBook(cur,redraw);
+    // New still needs the independent CIB minimum when the sales page fails.
+    if (floorNeedsCibFloor(cur) && !floorCatalogConditionRows(cur.quickSales.sales,'cib',cur.product).length) {
+      const cib=floorCibCur(cur);
+      loadSaleBook(cib,redraw);
+      (cur.cibComparison ||= {}).saleBook=cib.saleBook;
+    }
+  }
   if (quick && !cur.quickLoosePending) {
     const check = checkFloorQuickLoose(cur, () => floorCur === cur && cur.condition === 'loose', api, globalThis.window?.P2WEbayHelper);
     if (check) void check.then(() => { if (floorCur === cur) renderFloorPricer(); });

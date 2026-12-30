@@ -592,6 +592,27 @@ function engine(request) {
   assert.equal(quickFailure.run('floorBasis().quickFallback'),true);
   assert.equal(quickFailure.run('floorBasis().waiting'),undefined,'Failed quick lookup cannot get stuck loading');
   console.log('PASS quick lookup failures and late responses preserve fallback and full research');
+  for (const [name,system,tag] of [['Tekken 4','Playstation 2','PS2'],['Cobra Kai','Xbox One','Xbox One']]) {
+    const e=engine(()=>{throw Error('No external lookups');});
+    e.ctx.game={...product,'product-name':name,'console-name':system,'cib-price':1399,'new-price':1199};
+    e.ctx.receipt={id:'123456789011',date:new Date().toISOString().slice(0,10),price:2499,shipping:0,
+      game:name,platform:system,title:name+' '+tag+' Complete CIB',sellerCountry:'United States',
+      verified:true,state:'sold',conditionText:'Pre-Owned',originalGrade:'Pre-Owned',source:'browser-helper'};
+    e.run(`amazonSet=false;auth.enabled=true;auth.role='staff';const books=[];
+      api=async(route,{params})=>{books.push([route,params.grade]);return {rows:params.grade==='cib'?[receipt]:[]}};
+      floorCur={product:game,condition:'new',quickPricingEnabled:true,quickSales:{error:'HTTP 403'}};
+      renderFloorPricer();renderFloorPricer();`);
+    await tick();await tick();
+    assert.equal(e.run("books.map(b=>b.join('/')).sort().join()"),'floor/sale-library/cib,floor/sale-library/new');
+    assert.equal(e.run('floorResult(floorCur).r.cibFloor'),2500);
+    assert.equal(e.run('floorResult(floorCur).b.cibReview'),true);
+    e.run("floorCur.quickSales={sales:{new:[{title:game['product-name']+' '+game['console-name']+' New Sealed',price:999}],cib:[]}}");
+    assert.equal(e.run('floorResult(floorCur).r.cibFloor'),1500);
+    assert.equal(e.run('floorResult(floorCur).b.cibReview'),true);
+    e.run("floorCur.quickSales.sales.cib=[{title:receipt.title,price:1899}]");
+    assert.equal(e.run('floorResult(floorCur).r.cibFloor'),2000);
+    assert.ok(!e.run('floorResult(floorCur).b.cibReview'));
+  }
   for (const [name,system,title,wrong] of [
     ['Mortal Kombat vs. DC Universe [Greatest Hits]','Playstation 3','Mortal Kombat vs DC Universe PS3 Greatest Hits','Mortal Kombat vs DC Universe PS3 Black Label'],
     ['Grand Theft Auto IV [Platinum Hits]','Xbox 360','Grand Theft Auto IV Platinum Hits Xbox 360','Grand Theft Auto IV Platinum Hits PS3']
