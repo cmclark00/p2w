@@ -6647,14 +6647,19 @@ function saleViewerHtml(r) {
   const images=(r.photos?.length ? r.photos : [r.photo]).filter(salePhoto).slice(0,10);
   const field=(k,v)=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v || 'Unavailable')+'</dd></div>';
   const state=r.history && !r.verified?'Previously verified · Reference only':r.conflict?'Conflicting records · review':FLOOR_EBAY_LABELS[r.state] || r.state || 'Not checked';
-  const priceLabel=r.state==='offer'?'Displayed price only':r.state==='multi-sold'?'Listing price':r.state==='sold' && !r.conflict?'Verified item price':'Reported item price';
+  const verified=r.state==='sold' && !r.conflict && !(r.history && !r.verified);
+  const priceLabel=r.state==='multi-sold'?'Listing price':verified?'Verified item price':'Reported item price';
+  const estimate=r.state==='search' || r.state==='multi-sold';
+  const total=(verified || estimate) && !r.conflict && !r.shippingConflict && Number.isSafeInteger(r.shipping)
+    && Number.isSafeInteger(r.price) ? amount(r.price+r.shipping) : 'Unconfirmed';
   return '<h3>'+esc(r.title)+'</h3><p class="muted">eBay #'+esc(r.id)+' · '+esc(r.date)+' · '+esc(r.conditionText || 'Grade unknown')+'</p>'
     +(r.conflict || r.shippingConflict ? '<p class="sale-alert">Conflicting evidence. Review the listing before pricing.</p>' : '')
     +(r.previous ? '<p>Earlier record · '+esc(r.previous.date)+' · '+amount(r.previous.price)+' + '+amount(r.previous.shipping)+' shipping</p>' : '')
     +'<div class="sale-columns"><div>'+(images.length ? '<img class="sale-main" alt="Listing photo" referrerpolicy="no-referrer" src="'+esc(images[0])+'"><div class="sale-thumbs">'+images.map((url,i)=>'<button type="button" data-photo="'+esc(url)+'" aria-label="Show photo '+(i+1)+'"><img alt="" referrerpolicy="no-referrer" loading="lazy" src="'+esc(url)+'"></button>').join('')+'</div><small>Photos load from eBay’s image server when available.</small>' : '<p class="muted">No saved photos.</p>')+'</div>'
     +'<div><dl class="sale-facts">'+field(priceLabel,amount(r.price))+field('Shipping',amount(r.shipping))
-    +field('Delivered',Number.isSafeInteger(r.shipping) && !r.shippingConflict && r.state!=='offer'?amount(r.price+r.shipping):'Unconfirmed')
-    +field('Displayed on eBay',amount(r.advertised??r.originalPrice))+(r.originalPrice!=null && r.originalPrice!==r.price ? field('Original page price',amount(r.originalPrice)) : '')+field('Units reported',r.units==null?'Unknown':String(r.units))
+    +field(estimate?'Reported total':'Delivered',total)
+    +(r.advertised!=null ? field('Ranked listing price',amount(r.advertised)) : '')
+    +field('Original page price',amount(r.originalPrice))+field('Units reported',r.units==null?'Unknown':String(r.units))
     +field('Original status',r.status)+field('Seller',r.seller)+field('Location',r.sellerCountry)+'</dl>'
     +'<strong>'+esc(state)+'</strong><p>'+esc(r.note || 'No additional review notes.')+'</p>'
     +'<small>'+esc(r.history?'Floor price history':r.source==='compsniper'?'CompSniper original':r.source==='browser-helper'?'Chrome original':'Search evidence')
@@ -6669,7 +6674,18 @@ function openSaleLibrary(cur,info=null) {
   const same=r=>r.id===info.id && r.date===info.date && r.price===info.price && r.title===info.title;
   const saved=info && records.find(same);
   const view=r=>{content.innerHTML=saleViewerHtml(r);dialog.scrollTop=0;};
-  if (info) view({...saved,...info,seller:info.seller||saved?.seller,advertised:info.advertised??saved?.advertised,units:info.units??saved?.units,note:[info.note,saved?.note].filter((n,i,a)=>n && a.indexOf(n)===i).join(' · '),conflict:info.conflict||saved?.conflict});
+  if (info) {
+    const changed=saved && (info.shipping!=null && saved.shipping!=null && info.shipping!==saved.shipping
+      || info.seller && saved.seller && info.seller!==saved.seller
+      || info.conditionText && saved.conditionText && info.conditionText!==saved.conditionText);
+    // An unchecked search card must not erase a prior warning or inherit
+    // a positive verdict that the pricing checks did not reuse.
+    const state=info.state==='search' && saved?.state && !['sold','multi-sold'].includes(saved.state)
+      ? saved.state : info.state;
+    view({...saved,...info,state,seller:info.seller||saved?.seller,advertised:info.advertised??saved?.advertised,
+      units:info.units??saved?.units,note:[info.note,saved?.note].filter((n,i,a)=>n && a.indexOf(n)===i).join(' · '),
+      shippingConflict:info.shippingConflict||saved?.shippingConflict,conflict:info.conflict||saved?.conflict||changed});
+  }
   else {
     const rows=[...new Map(records.slice().reverse().map(r=>[r.id,r])).values()].reverse();
     const list=()=>{content.innerHTML='<h3>'+esc(cur.product['product-name'])+' · '+esc(cur.condition.toUpperCase())+'</h3><p class="muted">All registers · Only matching verified sales within 90 days can be reused.</p>'

@@ -64,6 +64,23 @@ const register=()=>{
   const html=b.run('saleViewerHtml(cur.saleBook.rows[0])');
   assert.match(html,/54\.99/);
   assert.match(html,/i\.ebayimg\.com/);
+  assert.match(html,/Verified item price<\/dt><dd>\$54\.99/);
+  assert.match(html,/Delivered<\/dt><dd>\$54\.99/);
+  const offer=b.run("saleViewerHtml({title:'Demon Slayer',state:'offer',price:1100,advertised:1250,shipping:786})");
+  assert.match(offer,/Reported item price<\/dt><dd>\$11\.00/);
+  assert.match(offer,/Ranked listing price<\/dt><dd>\$12\.50/);
+  assert.match(offer,/Delivered<\/dt><dd>Unconfirmed/);
+  assert.doesNotMatch(offer,/Verified item price|\$18\.86|Displayed price only/);
+  const search=b.run("saleViewerHtml({title:'Crysis 3',state:'search',price:540,advertised:600,shipping:565})");
+  assert.match(search,/Reported total<\/dt><dd>\$11\.05/);
+  assert.match(search,/Ranked listing price<\/dt><dd>\$6\.00/);
+  for(const state of ['ended','unknown','price','changed','mismatch']){
+    b.ctx.issue=state;
+    const view=b.run("saleViewerHtml({state:issue,price:540,advertised:600,originalPrice:590,shipping:565})");
+    assert.match(view,/Original page price<\/dt><dd>\$5\.90/);
+    assert.match(view,/Delivered<\/dt><dd>Unconfirmed/);
+    assert.doesNotMatch(view,/Verified item price|\$11\.05/);
+  }
   assert.doesNotMatch(html,/<script>/);
   assert.match(b.run('saleLink(s)'),/Saved verification/);
   const modal={showModal(){this.open=true}}, body={innerHTML:'',insertAdjacentHTML(_,val){this.innerHTML=val+this.innerHTML}};
@@ -79,6 +96,16 @@ const register=()=>{
   b.run("openSaleLibrary(cur,{id:s.id,title:s.title,date:s.date,price:s.itemPrice,state:'sold'})");
   assert.match(body.innerHTML,/Listing photo/);
   modal.onclose();
+  b.run("openSaleLibrary(cur,{id:s.id,title:s.title,date:s.date,price:s.itemPrice,state:'sold',shipping:599})");
+  assert.match(body.innerHTML,/Conflicting evidence/);
+  assert.match(body.innerHTML,/Delivered<\/dt><dd>Unconfirmed/);
+  assert.doesNotMatch(body.innerHTML,/Verified item price|\$60\.98/);
+  modal.onclose();
+  b.run("cur.saleBook.live.set(s.id,{...cur.saleBook.rows[0],state:'offer',status:'offer',verified:false});openSaleLibrary(cur,{id:s.id,title:s.title,date:s.date,price:s.itemPrice,state:'search',shipping:0})");
+  assert.match(body.innerHTML,/Accepted offer/);
+  assert.match(body.innerHTML,/Delivered<\/dt><dd>Unconfirmed/);
+  modal.onclose();
+  b.run("cur.saleBook.live.clear()");
   assert.doesNotMatch(b.run("saleViewerHtml({state:'offer',photos:['javascript:evil'],description:'<b>Reader</b>'})"),/<b>|javascript:evil/);
   assert.equal(b.run("saleBookMerge({...cur,condition:'loose'},[]).length"),0);
   assert.equal(b.run("saleBookMerge({...cur,compUsage:{fresh:true}},[]).length"),0);
