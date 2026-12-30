@@ -52,6 +52,15 @@ const register=()=>{
   assert.equal(rows[0].price,5499);
   assert.equal(b.run('floorBasis(cur).sale?.price'),5499);
   assert.equal(b.run('floorEbayCandidates(cur,1).length'),0);
+  // A second register must still recognize repeat sellers above the market guard.
+  b.run(`var repeats={...cur,product:{...cur.product,'cib-price':1700},saleBook:{...cur.saleBook,
+    rows:['Clean','Excellent','NM'].map((label,j)=>({...cur.saleBook.rows[0],
+      id:String(128058739352+j),seller:'abc',title:cur.saleBook.rows[0].title+' '+label,price:5499-100*j}))}}`);
+  assert.equal(b.run('floorBasis(repeats).sale?.price'),5299);
+  assert.equal(b.run('floorSales(repeats).filter(x=>x.outlier).length'),2);
+  b.run("repeats.saleBook.rows[1].seller='another'");
+  assert.equal(b.run('floorBasis(repeats).sale?.price'),5499);
+  assert.equal(b.run('floorSales(repeats)[0].pcSupport'),2);
   b.run("var quick={...cur,product:{...cur.product,'cib-price':899},quickSales:{error:'HTTP 403'}}");
   assert.ok(b.run("floorQuickPricing(quick)"));
   assert.equal(b.run("floorQuickSales(quick)[0]?.savedProof?.state"),'sold');
@@ -111,6 +120,9 @@ const register=()=>{
   assert.equal(b.run("saleBookMerge({...cur,compUsage:{fresh:true}},[]).length"),0);
   assert.equal(b.run("saleBookMerge({...cur,product:{...cur.product,id:'999'}},[]).length"),0);
   b.ctx.plainCard={...rows[0],savedProof:null};
+  assert.equal(rows[0].compSeller,stored[0].seller);
+  assert.equal(b.run("saleBookMerge(cur,[{...plainCard,compSeller:'other'}])[0].savedConflict"),true);
+  assert.equal(b.run("saleBookMerge({...cur,saleBook:{...cur.saleBook,rows:[{...cur.saleBook.rows[0],seller:''}]}},[plainCard])[0].compSeller"),stored[0].seller);
   assert.equal(b.run("floorSaleKey(plainCard)"),stored[0].id);
   for(const change of ["price:6000,itemPrice:6000","shipping:799","state:'offer'","date:'2023-01-01'","title:'Tekken 5'"]) {
     const result=b.run("saleBookMerge(cur,[{...plainCard,"+change+"}])");

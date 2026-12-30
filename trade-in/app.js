@@ -6597,7 +6597,8 @@ function saleBookMerge(cur,rows,quickBackup=false) {
     const proof=floorEbayResult(base,cur.product,{...base,conditionText:r.originalGrade,price:r.price,source:r.source},cur.condition,r.looseCartridge);
     if (proof.state!=='sold') continue;
     Object.assign(proof,{savedAt:r.at,photoMatched:r.photoMatched,looseCartridge:r.looseCartridge,aiNote:r.note});
-    const merged={...existing,...base,savedProof:proof};
+    // Keep same-seller sales grouped even when this register has no ranked card.
+    const merged={...existing,...base,compSeller:existing?.compSeller || r.seller,savedProof:proof};
     if (existing) output[i]=merged; else output.push(merged);
   }
   return output;
