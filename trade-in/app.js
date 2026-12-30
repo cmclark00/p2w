@@ -4520,9 +4520,12 @@ function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging
     // access to the contents. A crack in a sealed outer case does not.
     if (gameSale && /\b(?:(?:new|replaced|fresh) (?:save )?batt(?:ery)?|(?:save )?batt(?:ery)? (?:was )?replaced|replacement (?:jewel |game )?(?:case|box|manual)|(?:case|box|manual) (?:has been |was )?replaced|(?:manual|booklet) (?:is )?missing (?:its |the )?(?:cover|pages?)|(?:near mint|scratched) dis[ck]|dis[ck] (?:is |has )?(?:near mint|scratched|(?:light |some )?scratches))\b/.test(
       label.replace(/\b(?:no|not a|without a) replacement\b|\b(?:no|without) (?:dis[ck] scratches|scratched dis[ck])\b/g,' '))) return true;
+    // A seller may say "Brand New Sealed! Not Wrapped." Keep ambiguous
+    // copies out of New without treating gift or shipping wrap as the seal.
+    if (gameSale && /\b(?:not (?:shrink ?wrapped|wrapped in plastic)|not wrapped$|(?:no|without|missing) (?:the )?(?:original |factory )?(?:plastic wrap|shrink ?wrap)(?! (?:damage|tears?|rips?|holes?)\b))\b/.test(label.trim())) return true;
     // Shrink wrap reapplied by the store is not a factory seal.
     if (gameSale && /\b(?:re ?wrap(?:ped)?|re ?shrink(?: ?wrap(?:ped)?)?|unwrapped|re ?packaged|(?:aftermarket|replacement|store) (?:seal(?:ed)?|shrink ?wrap(?:ped)?)|not (?:the )?original seal|not factory (?:wrapped|shrink ?wrapped)|sealed not factory|(?:seal|wrap) (?:(?:has been|was|is) )?(?:broken|removed|missing|gone|cut open))\b/.test(label)) return true;
-    if (gameSale && /\b(?:tested|played|resurfaced|re ?seal(?:ed)?|(?:broken|removed|missing|no|not|without) (?:the )?(?:(?:factory|fact) )?seal|seal (?:is )?(?:broken|removed|missing)|(?:not|no longer|non) (?:factory )?sealed|non factory (?:seal|shrink ?wrap)|no shrink ?wrap|(?:not|nearly|almost|as|practically) new)\b/.test(label)) return true;
+    if (gameSale && /\b(?:tested|played|resurfaced|re ?seal(?:ed)?|(?:broken|removed|missing|no|not|without) (?:the )?(?:(?:factory|fact) )?seal|seal (?:is )?(?:broken|removed|missing)|(?:not|no longer|non) (?:factory )?sealed|non factory (?:seal|shrink ?wrap)|(?:not|nearly|almost|as|practically) new)\b/.test(label)) return true;
   }
   if (checkPackaging && floorLoosePackagingMismatch(sale.title, condition, product)) return true;
   // Respect the existing higher-used-sale policy for direct CIB comps.

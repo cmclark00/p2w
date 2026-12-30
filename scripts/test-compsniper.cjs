@@ -173,6 +173,16 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
       assert.equal(run("compCandidate(testRow,testGame,'"+grade+"')"),title===good,title);
     }
   }
+  for(const [name,system,tag] of [['Prince of Persia The Sands of Time','Playstation 2','PS2'],
+    ['Tekken 3','Playstation','PS1'],['Fallout 4','Xbox One','Xbox One']]) {
+    ctx.sealGame={'product-name':name,'console-name':system};
+    const base=name+' ('+tag+') Brand New Sealed!';
+    ctx.sealRow={title:base+' Not Wrapped.',count:1,id:'123456789123',isoDate:day,price:5000,shipping:634};
+    assert.equal(run("compCandidate(sealRow,sealGame,'new')"),false,name);
+    assert.equal(run("compCandidate(sealRow,sealGame,'cib')"),false,name);
+    ctx.sealRow.title=base;
+    assert.equal(run("compCandidate(sealRow,sealGame,'new')"),true,name);
+  }
   // The bare NEW suffix on this history export is not proof of a seal.
   ctx.deadlocked=game('Ratchet Deadlocked').product;
   ctx.studio={title:'2005 Ratchet Deadlocked Sony Playstation 2 PS2 Insomniac Games Black Label NEW',

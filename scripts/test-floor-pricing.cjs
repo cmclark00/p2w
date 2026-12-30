@@ -2034,6 +2034,21 @@ test('Cut seals and explicit denials of use stay separate in quick and original-
     }
   }
 });
+test('Missing wrap conflicts with a New claim, while gift and shipping wrap are separate', () => {
+  for(const [name,system,tag] of [['Prince of Persia The Sands of Time','Playstation 2','PS2'],
+    ['Tekken 3','Playstation','PS1'],['Fallout 4','Xbox One','Xbox One']]) {
+    const product={'product-name':name,'console-name':system};
+    const base=name+' ('+tag+') Brand New Sealed! ';
+    const sale={id:'123456789012',url:'https://www.ebay.com/itm/123456789012',title:base+'Not Wrapped.',price:5000};
+    const cur={product,condition:'new',sales:{new:[sale]}};
+    assert.ok(invoke('floorQuickSales',{...cur,quickSales:cur})[0].odd);
+    assert.notEqual(invoke('floorEbayResult',sale,product,{...sale,state:'sold',conditionText:'Brand New'},'new').state,'sold');
+    for(const note of ['Not Wrapped.','Not Shrink Wrapped','No Plastic Wrap','Without Shrinkwrap','Not Wrapped In Plastic'])
+      assert.equal(invoke('floorOdd',{title:base+note},'new',null,product),true,base+note);
+    for(const note of ['Not Gift Wrapped','Not Wrapped In Bubble Wrap','Not Rewrapped','No Wrap Tears','No Plastic Wrap Damage','No Shrink Wrap Tears'])
+      assert.equal(invoke('floorOdd',{title:base+note},'new',null,product),false,base+note);
+  }
+});
 test('Factory seal shorthand is different from a broken seal or an unsealed game', () => {
   for (const [name,platform] of [['Halo Combat Evolved','Xbox'],['Left 4 Dead 2','Xbox 360'],['Pokemon Violet','Nintendo Switch']]) {
     const product={'product-name':name,'console-name':platform};
