@@ -180,6 +180,23 @@ const register=()=>{
   const retry=units=>b.run(`recordSaleEvidence(cur,s,{id:s.id,state:'unknown',detailStatus:'sold',detailUnits:${units},detailPrice:s.itemPrice},{state:'unknown'})`);
   retry(1);
   assert.equal(b.run('saleBookMerge(cur,[]).length'),1);
+  // Explicit contradictions must outlive the tab even when price, status
+  // and quantity agree. Ordinary unreadable retries preserve the verdict.
+  for (const reason of ['cache-conflict','detail-conflict','offer','cancelled','detail-unconfirmed']) {
+    const writes=[];
+    b.ctx.capture=async(path,{body})=>{assert.equal(path,'floor/sale-library');writes.push(body);return {}};
+    b.ctx.reason=reason;
+    b.run(`api=capture;recordSaleEvidence(cur,s,{id:s.id,reason,state:reason==='offer'?'offer':'unknown',
+      detailStatus:reason==='offer'?'offer':'sold',detailUnits:1,detailPrice:s.itemPrice},
+      {state:reason==='offer'?'offer':'unknown'})`);
+    const keep=['cancelled','detail-unconfirmed'].includes(reason);
+    assert.equal(b.run('saleBookMerge(cur,[]).length'),Number(keep),reason);
+    if(reason==='cancelled')assert.equal(writes.length,0);
+    const reloaded=JSON.parse(execFileSync('php',['scripts/test-sale-library.php','--replay'],
+      {input:JSON.stringify([...save,...writes]),encoding:'utf8'}));
+    assert.equal(reloaded[0].verified,keep,reason);
+    b.run('delete cur.saleBook.invalidated;api=stub');
+  }
   retry(4);
   retry(1);
   assert.equal(b.run('saleBookMerge(cur,[]).length'),0);

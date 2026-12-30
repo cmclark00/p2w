@@ -6539,13 +6539,18 @@ function recordSaleEvidence(cur,sale,result,v) {
     note:v.aiNote || v.photoIssue || FLOOR_EBAY_LABELS[v.state],photoMatched:!!v.photoMatched,
     looseCartridge:!!v.looseCartridge,descriptionRead:!!result.descriptionRead,description:result.savedDescription || '',
     photos:(result.savedPhotos?.length ? result.savedPhotos : result.photos || []).filter(salePhoto).slice(0,10)};
+  // The library preserves earlier proof after an inconclusive retry.
+  // An explicit disagreement must instead invalidate it on every register,
+  // even when the price and quantity match but seller or grade changed.
+  if (v.state==='unknown' && (result.reason==='cache-conflict' || result.reason==='detail-conflict'))
+    row.state='changed';
   book.live.set(id,row);
   const contrary=row.confirmedUnsold || row.shippingConflict || ['ended','active'].includes(row.status)
     || Number.isInteger(row.units) && row.units!==1
     || Number.isInteger(row.originalPrice) && row.originalPrice!==row.price;
-  if (v.state==='unknown' && (!result.id || !result.detailStatus && !contrary)) return;
+  if (row.state==='unknown' && (!result.id || !result.detailStatus && !contrary)) return;
   // A late library response or inconclusive retry must not revive the old receipt.
-  if (contrary || !['unknown','sold'].includes(v.state)) (book.invalidated??=new Set()).add(id);
+  if (contrary || !['unknown','sold'].includes(row.state)) (book.invalidated??=new Set()).add(id);
   void api('floor/sale-library',{method:'POST',params:scope,body:row,signal:AbortSignal.timeout(8000)})
     .catch(()=>{book.writeFailed=true;});
 }
