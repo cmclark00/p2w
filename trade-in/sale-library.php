@@ -46,7 +46,7 @@ function sale_clean(array $in, int $now): array {
     // Store staff-side decisions, never an arbitrary client-supplied "verified"
     // flag. Only an exact single original with explicit postage can be reused.
     $row['verified'] = $state==='sold' && $row['direct'] && $row['status']==='sold'
-        && !$row['inferred'] && !$row['shippingConflict'] && $ship!==null
+        && !$row['inferred'] && !$row['confirmedUnsold'] && !$row['shippingConflict'] && $ship!==null
         && $row['originalTitle']===$row['title'] && $row['originalPrice']===$amount
         && $row['conditionText']!=='' && ($row['conditionText']===$row['originalGrade']
             || ($row['conditionText']==='New (Other)' && $row['originalGrade']==='Like New'))
@@ -78,7 +78,11 @@ function sale_book(string $root, array $q, ?array $input, int $now, bool $backfi
             $same = true;
             foreach (['price','date','title','conditionText','shipping','game','platform'] as $field)
                 if ($entry[$field] !== $prior[$field]) $same = false;
-            if ($same && $entry['state']==='unknown' && !$entry['shippingConflict'] && !in_array($entry['status'],['ended','active'],true) && ($entry['originalPrice']===null || $entry['originalPrice']===$entry['price'])) return ['saved'=>false];
+            // A failed retry is harmless unless it contradicts the single sale.
+            if ($same && $entry['state']==='unknown' && !$entry['shippingConflict'] && !$entry['confirmedUnsold']
+                && ($entry['units']===null || $entry['units']===1)
+                && !in_array($entry['status'],['ended','active'],true)
+                && ($entry['originalPrice']===null || $entry['originalPrice']===$entry['price'])) return ['saved'=>false];
             if ($same && !$entry['description']) $entry['description']=$prior['description'];
             if ($same && !$entry['photos']) $entry['photos']=$prior['photos'];
             if (!$same || !empty($prior['conflict'])) {

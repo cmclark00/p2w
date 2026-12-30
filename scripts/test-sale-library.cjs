@@ -115,6 +115,13 @@ const register=()=>{
   const lower=await searchOffer({},history('41.00'));
   assert.equal(lower[0].itemPrice,4100);
   assert.ok(!lower[0].savedProof);
+  const retry=units=>b.run(`recordSaleEvidence(cur,s,{id:s.id,state:'unknown',detailStatus:'sold',detailUnits:${units},detailPrice:s.itemPrice},{state:'unknown'})`);
+  retry(1);
+  assert.equal(b.run('saleBookMerge(cur,[]).length'),1);
+  retry(4);
+  retry(1);
+  assert.equal(b.run('saleBookMerge(cur,[]).length'),0);
+  b.run('delete cur.saleBook.invalidated');
   b.run("cur.saleBook.rows[0].date='2020-01-01'");
   assert.equal(b.run('floorSales(cur).length'),0);
   assert.ok(routes.every(x=>x==='floor/sale-library'));

@@ -27,6 +27,13 @@ try {
     check_book(!sale_book($dir,['product'=>'5879','grade'=>'cib'],null,$now)['rows']);
     $save(['state'=>'unknown']+$r);
     check_book($read()[0]['verified']);
+    foreach ([['units'=>0],['units'=>4],['confirmedUnsold'=>true],['status'=>'active'],['status'=>'ended']] as $change) {
+        $save($change+['state'=>'unknown']+$r);
+        check_book(!$read()[0]['verified']);
+        $save($r);
+        check_book($read()[0]['verified']);
+    }
+    check_book(!sale_clean(['confirmedUnsold'=>true]+$r,$now)['verified']);
     $save(['price'=>4999,'originalPrice'=>4999]+$r);
     check_book(!$read()[0]['verified'] && $read()[0]['previous']['price']===5499);
     foreach ([['state'=>'ended'],['state'=>'multi-sold'],['state'=>'mismatch'],['inferred'=>true],['shipping'=>null],

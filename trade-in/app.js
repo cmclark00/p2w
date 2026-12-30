@@ -6532,12 +6532,17 @@ function recordSaleEvidence(cur,sale,result,v) {
     sellerCountry:result.locationSource==='ebay-located-in' && floorSaleLocation(result)!=='unknown' ? result.sellerCountry : sale.sellerCountry,
     source:result.source,originalGrade:result.conditionText,originalTitle:result.title,originalPrice:result.detailPrice??result.price,
     seller:sale.compSeller,status:result.detailStatus||result.state,units:result.unitsSold??result.detailUnits,
-    direct:!!sale.directEbay,confirmedUnsold:v.confirmedUnsold,inferred:!!(v.inferredStatus || v.textSupport || v.needsComparable || v.photoIssue),
+    direct:!!sale.directEbay,confirmedUnsold:v.confirmedUnsold || result.confirmedUnsold===true,inferred:!!(v.inferredStatus || v.textSupport || v.needsComparable || v.photoIssue),
     note:v.aiNote || v.photoIssue || FLOOR_EBAY_LABELS[v.state],photoMatched:!!v.photoMatched,
     looseCartridge:!!v.looseCartridge,descriptionRead:!!result.descriptionRead,description:result.savedDescription || '',
     photos:(result.savedPhotos?.length ? result.savedPhotos : result.photos || []).filter(salePhoto).slice(0,10)};
   book.live.set(id,row);
-  if (v.state==='unknown' && (!result.id || !result.detailStatus)) return;
+  const contrary=row.confirmedUnsold || row.shippingConflict || ['ended','active'].includes(row.status)
+    || Number.isInteger(row.units) && row.units!==1
+    || Number.isInteger(row.originalPrice) && row.originalPrice!==row.price;
+  if (v.state==='unknown' && (!result.id || !result.detailStatus && !contrary)) return;
+  // A late library response or inconclusive retry must not revive the old receipt.
+  if (contrary || !['unknown','sold'].includes(v.state)) (book.invalidated??=new Set()).add(id);
   void api('floor/sale-library',{method:'POST',params:scope,body:row,signal:AbortSignal.timeout(8000)})
     .catch(()=>{book.writeFailed=true;});
 }
@@ -6548,7 +6553,8 @@ function saleBookMerge(cur,rows,quickBackup=false) {
   const {today,cutoff}=floorSaleAgeWindow(), byId=new Map(rows.map((s,i)=>[floorSaleKey(s),i]));
   const output=rows.slice();
   for (const r of book.rows) {
-    if (!r.verified || r.conflict || (floorAiGame(cur) && !r.photoMatched) || r.date<cutoff || r.date>today || r.state!=='sold' || r.shipping==null
+    if (!r.verified || r.conflict || r.confirmedUnsold || book.invalidated?.has(r.id)
+        || (floorAiGame(cur) && !r.photoMatched) || r.date<cutoff || r.date>today || r.state!=='sold' || r.shipping==null
         || r.game!==cur.product['product-name'] || r.platform!==cur.product['console-name']
         || !/^\d{9,15}$/.test(r.id) || !Number.isSafeInteger(r.price) || !Number.isSafeInteger(r.shipping)) continue;
     const i=byId.get(r.id), existing=output[i], total=r.price+r.shipping;
