@@ -41,6 +41,24 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
     const sparse=await lookup({},[],['2024-02-07','2024-02-06'].map((lastSoldDate,i)=>({...single,lastSoldDate,itemId:String(123456789100+i)})));
     assert.equal(sparse.backup,true);
     assert.deepEqual(Array.from(sparse.sales,s=>s.date),['2024-02-07']);
+    // Old repeats of a current listing must not consume one of three backup slots.
+    const old=(i,condition)=>({...single,itemId:String(+single.itemId+i),lastSoldDate:'2026-05-05',condition});
+    const paged=async(first,expectedPages)=>{
+      const pages=[];
+      ctx.edgeRead=async(route,{body})=>{
+        if (body.backup) pages.push(body.page||1);
+        return {cached:true,data:body.sort==='ranked'?{items:[{...ranked,endedAt:'2026-12-03'}]}:
+          {source:'ebay_sold_history',displayCurrency:'USD',hasNextPage:!!body.backup&&!body.page,
+            results:!body.backup?[]:body.page?[old(8),old(9,'Brand New')]:first}};
+      };
+      const scan=await run("compSearch(edgeProduct,'"+grade+"',()=>false,null,edgeRead)");
+      assert.deepEqual(pages,expectedPages);
+      assert.equal(scan.backup,true);
+      return Array.from(scan.sales,s=>s.id);
+    };
+    assert.deepEqual(await paged([0,1,2,3].map(i=>old(i)),[1]),[0,1,2,3].map(i=>old(i).itemId));
+    assert.deepEqual(await paged([1,2,3,4,5,6].map(i=>old(i,'Brand New')),[1,2]),[ranked.itemId,old(8).itemId]);
+    assert.deepEqual(await paged([old(0),old(1),old(2)],[1,2]),[0,1,2,8].map(i=>old(i).itemId));
   }
   run('floorSaleAgeWindow=actualWindow');
   // Saved Switch results: a system title can lead us to useful history,

@@ -7760,9 +7760,13 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     backup = true;
     onBackup();
     const history = {keyword,sort:'lastSoldDescending',backup:true};
-    if (await optional(history) && matches.size < 6) await optional({...history,page:2});
-    sales.push(...[...matches.values()].filter(r=>r.isoDate<cutoff).sort((a,b)=>b.isoDate.localeCompare(a.isoDate))
-      .map(r=>compSearchCard(r,listings.get(r.id),condition)).filter(eligible).slice(0,3));
+    // Backup pages are newest first. Count only usable older listings and
+    // never recycle a recent ranked ID as a different, older transaction.
+    const older = () => [...matches.values()].filter(r=>r.isoDate<cutoff && !listings.has(r.id))
+      .sort((a,b)=>b.isoDate.localeCompare(a.isoDate))
+      .map(r=>compSearchCard(r,null,condition)).filter(eligible).slice(0,3);
+    if (await optional(history) && older().length < 3) await optional({...history,page:2});
+    sales.push(...older());
   }
   if (!sales.length || stopped()) return null;
   const issues = failed ? [{code:'unreadable'}] : [];
