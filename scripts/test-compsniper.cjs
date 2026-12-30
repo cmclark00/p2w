@@ -37,6 +37,22 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
     assert.equal((await lookup({title:title+' other'})).sales[0].shipping,null);
     assert.equal(await lookup({},[]),null);
     assert.equal(await lookup({bestOfferAccepted:true}),null);
+    assert.equal(await lookup({endedAt:single.lastSoldDate,bestOfferAccepted:'true'}),null);
+    assert.equal(await lookup({endedAt:single.lastSoldDate,soldPrice:['14.99']},[]),null);
+    assert.equal(await lookup({endedAt:single.lastSoldDate,bestOfferAccepted:true,acceptedOfferPriceStatus:'found',
+      acceptedOfferPriceCurrency:'USD',acceptedOfferPrice:['10.00']},[]),null);
+    assert.equal((await lookup({shippingPrice:['0']})).sales[0].shipping,null);
+    assert.equal((await lookup({shippingPrice:'5.99',shippingType:'paid',shippingCurrency:'CAD'})).sales[0].shipping,null);
+    const followups=[];
+    ctx.brokenPage=async(route,{body})=>{
+      followups.push(body);
+      return {cached:true,data:body.sort==='ranked'?{items:[null,{...ranked,endedAt:single.lastSoldDate}]}:
+        {source:'ebay_sold_history',displayCurrency:'USD',results:[],hasNextPage:'false'}};
+    };
+    const recovered=await run("compSearch(edgeProduct,'"+grade+"',()=>false,null,brokenPage)");
+    assert.equal(recovered.sales[0].id,ranked.itemId);
+    assert.equal(recovered.partial,true);
+    assert.equal(followups.length,2);
     assert.equal(await lookup({},[{...single,lastSoldDate:'2027-02-08'}]),null);
     const sparse=await lookup({},[],['2024-02-07','2024-02-06'].map((lastSoldDate,i)=>({...single,lastSoldDate,itemId:String(123456789100+i)})));
     assert.equal(sparse.backup,true);
@@ -239,6 +255,10 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   ctx.raw={itemId:kh.itemId,status:'sold',soldDate:day+'T15:00:00Z',price:'60.00',currency:'USD',condition:'Used',seller:'A',title:kh.title,images:gallery};
   assert.equal(run('compDetailProof(orig,raw).photos.length'),10);
   assert.equal(run('compDetailProof(orig,{...raw,quantitySold:1}).state'),'sold');
+  for(const change of ['price:["60.00"]','soldDate:[orig.date]','soldDate:orig.date+"Tbad"','condition:["Used"]'])
+    assert.equal(run('compDetailProof(orig,{...raw,'+change+'})'),null);
+  assert.equal(run("compDetailProof({...orig,date:'2026-03-02'},{...raw,soldDate:'2026-02-30'})"),null);
+  assert.equal(run("compDetailProof({...orig,date:'2026-03-01'},{...raw,soldDate:'2026-02-28T23:20:00-08:00'}).state"),'sold');
   for(const quantitySold of [0,2,5,-1,1.5,'5']) {
     ctx.detailQuantity=quantitySold;
     assert.equal(run('compDetailProof(orig,{...raw,quantitySold:detailQuantity})'),null,'Contradictory quantity '+quantitySold);
@@ -492,6 +512,12 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   const adaptive=()=>run('compSearch(tek.product,"cib",()=>false,null,adaptive)');
   ranked.push({...post,itemId:'777777777771',title:'Tekken 5 PlayStation 2 Complete CIB',soldPrice:'150.00'});
   assert.equal((await adaptive()).pages,1,'Enough evidence, unrelated high listing ignored');
+  ranked.unshift(null);
+  const partialPage=await adaptive();
+  assert.equal(partialPage.pages,1);
+  assert.equal(partialPage.partial,true);
+  assert.equal(partialPage.sales.length,base.length);
+  ranked.shift();
   ctx.rankGame=game('Tekken 4');
   ctx.rankGame.directEbay={condition:'cib',compHistory:true,result:await adaptive()};
   assert.ok(run('floorSales(rankGame).some(s=>s.compRanked)'));

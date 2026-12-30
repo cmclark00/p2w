@@ -7376,9 +7376,8 @@ async function replayHelper(cur,sale,read,manual=false,retry=false,product=cur?.
 // this same transaction can contradict a cached single-sale original.
 function compOriginalConflict(sale,item,d) {
   if (!d || d.itemId!==item.id || d.title!==item.title || d.title!==sale.title
-      || !/^\d{4}-\d\d-\d\d(?:T|$)/.test(d.soldDate)
-      || ![0,86400000].includes(Date.parse(sale.date)-Date.parse(d.soldDate.slice(0,10)))) return null;
-  const price=d.currency==='USD' && /^\d{1,6}(?:\.\d{1,2})?$/.test(d.price) ? Math.round(Number(d.price)*100) : null;
+      || !compDetailDayMatches(sale.date,d.soldDate)) return null;
+  const price=d.currency==='USD' ? compAmountCents(d.price) : null;
   if (d.status!=='ended' && d.status!=='active' && (price===null || price===item.price)
       && (d.quantitySold==null || d.quantitySold===1)) return null;
   return {id:item.id,source:'compsniper',sharedOriginal:true,state:'unknown',reason:'cache-conflict',
@@ -7582,16 +7581,25 @@ function compReadFailed(result) {
   return !result || result.state === 'unknown' && !result.confirmedUnsold
     && !result.statusText && !result.paused && result.reason !== 'cancelled' && result.reason !== 'cache-conflict';
 }
+// Do not coerce arrays into prices or let Date.parse roll an impossible
+// calendar date into a real sale on the following month.
+function compAmountCents(value) {
+  return (typeof value==='string' || typeof value==='number') && /^\d{1,6}(?:\.\d{1,2})?$/.test(value)
+    ? Math.round(Number(value)*100) : null;
+}
+function compDetailDayMatches(date,stamp) {
+  if (typeof stamp!=='string' || !/^\d{4}-\d\d-\d\d(?:T|$)/.test(stamp) || !Number.isFinite(Date.parse(stamp))) return false;
+  const day=stamp.slice(0,10);
+  return !floorSaleDateProblem(day,date) && [0,86400000].includes(Date.parse(date)-Date.parse(day));
+}
 function compDetailProof(sale, detail) {
   const id = floorSaleKey(sale), price = sale.itemPrice ?? sale.price;
   if (!detail || detail.itemId !== id || detail.title !== sale.title
       // Ranked rows need an explicit single sale. History already supplied
       // one unit, but a contradictory detail count invalidates that proof.
       || (sale.compRanked || detail.quantitySold != null) && detail.quantitySold !== 1
-      || detail.status !== 'sold' || detail.currency !== 'USD' || !detail.condition
-      || !/^\d{1,6}(?:\.\d{1,2})?$/.test(detail.price) || Math.round(Number(detail.price)*100) !== price
-      || !/^\d{4}-\d\d-\d\d(?:T|$)/.test(detail.soldDate)
-      || ![0,86400000].includes(Date.parse(sale.date)-Date.parse(detail.soldDate.slice(0,10)))
+      || detail.status !== 'sold' || detail.currency !== 'USD' || typeof detail.condition!=='string' || !detail.condition.trim()
+      || !(price>0) || compAmountCents(detail.price)!==price || !compDetailDayMatches(sale.date,detail.soldDate)
       || typeof detail.seller !== 'string' || !detail.seller.trim()
       || sale.compSeller && detail.seller.trim().toLowerCase() !== sale.compSeller) return null;
   const photos = [...new Set((Array.isArray(detail.images) ? detail.images : []).filter(url =>
@@ -7640,7 +7648,7 @@ async function compAfterHelper(cur, target, sale, result, stopped, signal, autom
       const d=reply?.data;
       // Show conflicting source evidence without returning a positive verdict.
       const extra=d && d.itemId===sale.id && d.title===sale.title ? {
-        detailStatus:d.status,detailUnits:d.quantitySold,detailPrice:d.currency==='USD' ? Math.round(Number(d.price)*100) : null,
+        detailStatus:d.status,detailUnits:d.quantitySold,detailPrice:d.currency==='USD' ? compAmountCents(d.price) : null,
         savedPhotos:Array.isArray(d.images) ? d.images : [],savedDescription:[d.sellerNotes,d.description].filter(Boolean).join('\n').slice(0,12000)
       } : {};
       return {source:'compsniper',id:sale.id,state:'unknown',reason:'detail-unconfirmed',...extra};
@@ -7659,12 +7667,13 @@ function compPostage(card, item) {
     card.sellerCountry = item.itemLocation.trim();
     card.locationSource = 'ebay-located-in';
   }
-  const charge = /^\d{1,5}(?:\.\d{1,2})?$/.test(item.shippingPrice) ? Math.round(Number(item.shippingPrice)*100) : null;
+  const charge = compAmountCents(item.shippingPrice);
+  if (charge==null || charge>=10000000) return;
   const free = item.shippingType === 'free' && charge === 0;
   if (!free && !(item.shippingType === 'paid' && charge > 0 && item.shippingCurrency === 'USD')) return;
   if (card.shipping != null) {
     if (Math.abs(card.shipping-charge) > Math.max(200,card.shipping*.25)) card.shippingConflict = true;
-  } else if (free || Math.round(Number(item.soldPrice)*100) === card.price) {
+  } else if (free || compAmountCents(item.soldPrice) === card.price) {
     card.shipping = charge;
     card.shippingRecovered = true;
   }
@@ -7696,6 +7705,8 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   const boundary = new Map();
   const historyListing = row => listings.get(row.id) || (row.isoDate===cutoff ? boundary.get(row.id) : undefined);
   let pages = 0, scanned = 0, grouped = 0, cached = 0, failed = false, more = false, backup = false;
+  // Flag bad rows for review without turning a healthy page into a retry.
+  let malformed = false;
   const page = async body => {
     const response = await read(body);
     pages++;
@@ -7704,13 +7715,21 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     if (body.sort === 'ranked') {
       scanned += data.items.length;
       for (const item of data.items) {
-        if (!/^\d{9,15}$/.test(item.itemId) || typeof item.title !== 'string'
-            || item.sellerUsername != null && typeof item.sellerUsername !== 'string' || !item.endedAt || floorSaleDateProblem(item.endedAt,today)
-            || item.endedAt < priorDay || !/^\d{1,6}(?:\.\d{1,2})?$/.test(item.soldPrice)) continue;
+        if (!item || typeof item.itemId!=='string' || !/^\d{9,15}$/.test(item.itemId) || typeof item.title !== 'string'
+            || item.sellerUsername != null && typeof item.sellerUsername !== 'string'
+            || item.condition != null && typeof item.condition !== 'string'
+            || !item.endedAt || floorSaleDateProblem(item.endedAt,today) || !(compAmountCents(item.soldPrice)>0)) {
+          malformed=true;
+          continue;
+        }
+        if (item.endedAt < priorDay) continue;
+        // A malformed offer flag cannot establish a full-price sale.
+        const ambiguous=item.bestOfferAccepted!=null && typeof item.bestOfferAccepted!=='boolean';
+        if (ambiguous) malformed=true;
         remember(item.itemId,{date:item.endedAt,title:item.title,grade:item.condition,
           seller:item.sellerUsername?.trim().toLowerCase(),sellerCountry:item.itemLocation,locationSource:'ebay-located-in',
-          price:item.bestOfferAccepted===true ? null : Math.round(Number(item.soldPrice)*100)});
-        if (item.bestOfferAccepted === true) {
+          price:ambiguous || item.bestOfferAccepted===true ? null : compAmountCents(item.soldPrice)});
+        if (ambiguous || item.bestOfferAccepted === true) {
           const ask = Math.round(Number(item.soldPrice)*100);
           struck.add(compOfferKey(item.itemId,item.endedAt,ask));
           // History can display the next UTC date for the same transaction.
@@ -7732,7 +7751,8 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
       if (!struck.has(compOfferKey(row.id,row.isoDate,row.price))
           && compCandidate(row,product,condition,historyListing(row)) && !matches.has(row.id)) matches.set(row.id,row);
     }
-    return !!data.hasNextPage;
+    if (data.hasNextPage!=null && typeof data.hasNextPage!=='boolean') failed=true;
+    return data.hasNextPage===true;
   };
   let limited = false;
   // A targeted listing title can repeat an earlier edition search exactly.
@@ -7774,7 +7794,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     if (!eligible(card)) continue;
     if (item.bestOfferAccepted === true) {
       if (item.acceptedOfferPriceStatus !== 'found' || item.acceptedOfferPriceCurrency !== 'USD'
-          || !/^\d{1,6}(?:\.\d{1,2})?$/.test(item.acceptedOfferPrice) || Number(item.acceptedOfferPrice)<=0) {
+          || !(compAmountCents(item.acceptedOfferPrice)>0)) {
         card.unpricedOffer = true;
       } else {
         card.price = Math.round(Number(item.acceptedOfferPrice)*100);
@@ -7839,9 +7859,10 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     sales.push(...older());
   }
   if (!sales.length || stopped()) return null;
-  const issues = failed ? [{code:'unreadable'}] : [];
+  const partial = failed || malformed;
+  const issues = partial ? [{code:'unreadable'}] : [];
   const shippingReview = sales.some(s=>s.shippingConflict || s.shipping == null);
-  return {state:'ready',compHistory:true,pages,scanned,grouped,cached,sales,issues,more,backup,shippingReview,unresolvedHigh,partial:failed,
+  return {state:'ready',compHistory:true,pages,scanned,grouped,cached,sales,issues,more,backup,shippingReview,unresolvedHigh,partial,
     checkedAt:Math.floor(Date.now()/1000),reason:'Ranked sold candidates require original verification. Sold History overrides displayed prices.'};
 }
 
