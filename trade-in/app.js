@@ -13114,6 +13114,14 @@ function floorIncludedDevice(title, name) {
 }
 function floorExtraPeripheral(title, product) {
   const name = product?.['product-name'] || '';
+  // A Jumper Pak is separate console hardware, unlike the Expansion Pak
+  // included with some games. Require an explicit offer of the extra.
+  if (/\bjumper pac?k\b/i.test(title) && !/\bjumper pac?k\b/i.test(name)) {
+    const text = norm(title.replace(/\+/g,' plus '));
+    const offer = /\b(?:with|w|includes?|including|plus) (?:an? |the )?(?:oem |original )?jumper pac?k\b/.exec(text);
+    if (offer && !/\b(?:works?|compatible|for use|not|doesn t|does not) $/.test(text.slice(0,offer.index))
+      && !/^ (?:is )?(?:not included|missing|required|sold separately)\b/.test(text.slice(offer.index+offer[0].length))) return true;
+  }
   // Some sellers append the part without a connector ("OEM Zapper",
   // "Game & New Zapper"). Preserve compatibility and absence statements.
   const parts = /\b(?:zappers?|kinect sensors?|fit meters?|balance boards?|dk bongos?)\b/g;
@@ -13171,6 +13179,8 @@ function floorIncludedConsole(title, product) {
   const name = norm(floorVariantName(product));
   if (!name || /\b(?:console|handheld|system)\b/.test(name)) return false;
   const text = norm(title);
+  if (/\bboxed console pac?k\b/.test(text)
+    && !/\b(?:no|without|for|from|not including) (?:a |the )?boxed console pac?k\b|\bboxed console pac?k (?:is )?not included\b/.test(text)) return true;
   const at = (' '+text+' ').indexOf(' '+name+' ');
   if (at >= 0) {
     const before = text.slice(0,at).trim().replace(/\b(?:console (?:exclusive|not included)|no console|requires? (?:a )?console)\b/g,' ');

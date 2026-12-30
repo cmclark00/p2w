@@ -1871,6 +1871,8 @@ test('Ranked console sets cannot lead a standalone game search even without the 
     ['Super Mario Odyssey','Nintendo Switch','Nintendo Switch with Super Mario Odyssey','Super Mario Odyssey for Nintendo Switch with original case'],
     ['Super Mario Odyssey','Nintendo Switch','Nintendo Switch Super Mario Odyssey Red Joy-Con Controllers','Super Mario Odyssey Nintendo Switch compatible with Red Joy-Con Controllers'],
     ['Donkey Kong 64','Nintendo 64','Nintendo 64 Donkey Kong Full Set - Jungle Green CIB Plus Expansion Pak','Donkey Kong 64 Nintendo 64 CIB with Expansion Pak'],
+    ['Donkey Kong 64','Nintendo 64','Nintendo 64 Donkey Kong Boxed Console Pak','Donkey Kong 64 game from the boxed console pak'],
+    ['Tekken 4','Playstation 2','Tekken 4 PS2 Boxed Console Pack','Tekken 4 PS2 game for console'],
     ['Tekken 4','Playstation 2','PS2 Excellent condition with Tekken 4','PS2 Tekken 4 excellent condition with manual CIB']
   ]) {
     const product={'product-name':name,'console-name':platform,'cib-price':3000};
@@ -1879,6 +1881,15 @@ test('Ranked console sets cannot lead a standalone game search even without the 
       if(title===bad) assert.match(invoke('floorSaleListingMismatch',{title,directEbay:true},product),/bundle|hardware/i,title);
     }
   }
+});
+test('Separate Jumper Pak offers stay out of game-only research', () => {
+  const product={'product-name':'Donkey Kong 64','console-name':'Nintendo 64','cib-price':12000};
+  for (const title of ['Vintage N64 Donkey Kong 64 Nintendo 64 Game Complete w Jumper Pak CIB',
+    'Donkey Kong 64 CIB with OEM Jumper Pack']) {
+    assert.match(invoke('floorSaleListingMismatch',{title,directEbay:true},product),/peripheral|bundle/i,title);
+  }
+  for (const note of ['with Expansion Pak','compatible with Jumper Pak','without Jumper Pak','with Jumper Pak sold separately'])
+    assert.equal(invoke('floorExtraPeripheral','Donkey Kong 64 CIB '+note,product),false,note);
 });
 test('Plain handheld platform before the game does not make its case or manual a console bundle', () => {
   for (const [name,platform,title,hardware] of [
