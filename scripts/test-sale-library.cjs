@@ -108,10 +108,33 @@ const register=()=>{
   assert.ok(b.run("floorSales({...probe,directEbay:{result:{state:'ready',sales:[{...plainCard,price:5499}]}}})[0].odd"));
   assert.equal((await searchOffer({soldPrice:'69.99'}))[0].savedProof.state,'sold');
   assert.equal((await searchOffer({endedAt:'2024-01-01'}))[0].savedProof.state,'sold');
+  // A filtered row can still contradict the original even when the entire
+  // provider search falls back. Never resurrect it from the saved library.
+  for(const change of [{condition:'Brand New'},{itemLocation:'Australia'},{title:'Tekken 5 PS2 CIB'}]){
+    assert.equal((await searchOffer({bestOfferAccepted:false,...change})).length,0);
+    assert.ok((await searchOffer({bestOfferAccepted:false,...change,endedAt:'2024-01-01'}))[0].savedProof);
+  }
+  assert.ok((await searchOffer({bestOfferAccepted:false}))[0].savedProof);
   const cash=amount=>({currency:'USD',amount});
   const history=price=>[{itemId:stored[0].id,title:stored[0].title,soldUnits:1,lastSoldDate:stored[0].date,recordType:'single_unit_listing',
     averageSoldPrice:cash(price),soldPrice:cash(price),totalSales:cash(price),averageShipping:cash('0.00')}];
   assert.equal((await searchOffer({},history('54.99'))).length,0);
+  const aggregate={...history('41.00')[0],recordType:'listing_aggregate',soldUnits:2,soldPrice:null,totalSales:cash('82.00')};
+  assert.equal((await searchOffer({endedAt:'2024-01-01'},[aggregate])).length,0);
+  // A lower sale omitted by the shortlist must still invalidate an older
+  // verification. Unrelated dates or an unresolved offer alone do not.
+  const xbox={...stored[0],title:'Cobra Kai Xbox One',date:'2026-12-17',conditionText:'Pre-Owned',originalGrade:'Very Good'};
+  b.ctx.xbox=xbox;
+  const conflict=change=>{
+    b.ctx.evidence=new Map([[xbox.id,[{title:xbox.title,date:xbox.date,grade:'Very Good',...change}]]]);
+    return b.run('saleBookContradicted({compEvidence:evidence},xbox)');
+  };
+  assert.equal(conflict({price:null}),false);
+  assert.equal(conflict({price:xbox.price-1}),true);
+  assert.equal(conflict({date:'2026-12-16',grade:'Brand New'}),true);
+  assert.equal(conflict({date:'2026-12-15',grade:'Brand New'}),false);
+  assert.equal(conflict({history:true,date:'2026-12-18',grouped:true}),true);
+  assert.equal(conflict({history:true,date:'2026-12-19',grouped:true}),false);
   const lower=await searchOffer({},history('41.00'));
   assert.equal(lower[0].itemPrice,4100);
   assert.ok(!lower[0].savedProof);

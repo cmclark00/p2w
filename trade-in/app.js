@@ -6546,6 +6546,19 @@ function recordSaleEvidence(cur,sale,result,v) {
   void api('floor/sale-library',{method:'POST',params:scope,body:row,signal:AbortSignal.timeout(8000)})
     .catch(()=>{book.writeFailed=true;});
 }
+// Check the same transaction even if the current grade, region or title
+// filter removed it before shortlisting. An asking price is not a sale.
+function saleBookContradicted(cur,r) {
+  return cur.compEvidence?.get?.(r.id)?.some(row=>{
+    // History may use the UTC day after ranked for the same sale.
+    const delta=Date.parse(r.date)-Date.parse(row.date);
+    if (delta!==0 && delta!==(row.history ? -86400000 : 86400000)) return false;
+    return row.grouped || row.title!==r.title || row.grade && row.grade!==r.conditionText && row.grade!==r.originalGrade
+      || row.seller && r.seller && row.seller!==r.seller
+      || row.price!=null && row.price!==r.price
+      || row.sellerCountry && floorSaleLocation(row)!=='unknown' && floorOriginCountry(row)!==floorOriginCountry(r);
+  });
+}
 function saleBookMerge(cur,rows,quickBackup=false) {
   const book=saleBookFor(cur);
   if (!book?.rows.length || cur.compUsage?.fresh || cur.forceRankedEbaySearch || cur.directEbay?.refreshPages
@@ -6564,6 +6577,10 @@ function saleBookMerge(cur,rows,quickBackup=false) {
     const current=cur.directEbay;
     const fresh=[...(current?.result?.sales||[]),...(current?.shortSearch?.sales||[])].find(c=>c.id===r.id);
     if (floorNewOfferEvidence(cur,base) || (!existing && fresh)) continue;
+    if (saleBookContradicted(cur,r)) {
+      if (existing) output[i]={...existing,savedConflict:true};
+      continue;
+    }
     if (existing && (existing.date!==r.date || existing.title!==r.title || existing.state==='offer'
         || existing.searchVerification?.state==='offer' || existing.shippingConflict
         || (existing.itemPrice??existing.price)!==r.price || existing.shipping!=null && existing.shipping!==r.shipping
@@ -7623,7 +7640,12 @@ function compPostage(card, item) {
 // even when that card never makes the shortlist. Key by item, day and
 // item-only cents so a different transaction or actual offer can still pass.
 const compOfferKey = (id,date,price) => id+'|'+date+'|'+price;
-async function compSearch(product, condition, stopped, signal, request = api, activity = ()=>{}, onBackup = ()=>{}, struck = new Set()) {
+async function compSearch(product, condition, stopped, signal, request = api, activity = ()=>{}, onBackup = ()=>{}, struck = new Set(), evidence) {
+  const remember=(id,row)=>{
+    if (!evidence) return;
+    if (!evidence.has(id)) evidence.set(id,[]);
+    evidence.get(id).push(row);
+  };
   const read = async body => {
     if (stopped()) throw Error('Cancelled');
     const response = await request('floor/compsniper',{method:'POST',body,signal});
@@ -7651,6 +7673,9 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
         if (!/^\d{9,15}$/.test(item.itemId) || typeof item.title !== 'string'
             || item.sellerUsername != null && typeof item.sellerUsername !== 'string' || !item.endedAt || floorSaleDateProblem(item.endedAt,today)
             || item.endedAt < priorDay || !/^\d{1,6}(?:\.\d{1,2})?$/.test(item.soldPrice)) continue;
+        remember(item.itemId,{date:item.endedAt,title:item.title,grade:item.condition,
+          seller:item.sellerUsername?.trim().toLowerCase(),sellerCountry:item.itemLocation,locationSource:'ebay-located-in',
+          price:item.bestOfferAccepted===true ? null : Math.round(Number(item.soldPrice)*100)});
         if (item.bestOfferAccepted === true) {
           const ask = Math.round(Number(item.soldPrice)*100);
           struck.add(compOfferKey(item.itemId,item.endedAt,ask));
@@ -7668,6 +7693,8 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     grouped += rows.filter(row=>row.count>1).length;
     for (const row of rows) {
       if (body.backup ? row.isoDate >= cutoff || row.isoDate < oldest : row.isoDate < cutoff) continue;
+      if (!body.backup) remember(row.id,{history:true,date:row.isoDate,title:row.title,grade:row.grade,
+        grouped:row.count>1 || row.inconsistent,price:row.price});
       if (!struck.has(compOfferKey(row.id,row.isoDate,row.price))
           && compCandidate(row,product,condition,historyListing(row)) && !matches.has(row.id)) matches.set(row.id,row);
     }
@@ -7807,7 +7834,8 @@ async function compPrimary(cur, progress, cancelled, request) {
     };
     const activity = () => cur.marketWindow?.activity?.();
     const struck = cur.compStruck = new Set();
-    const result = await compSearch(cur.product,condition,stopped,signal,forProduct(cur.product),activity,onBackup,struck);
+    const evidence = cur.compEvidence = new Map();
+    const result = await compSearch(cur.product,condition,stopped,signal,forProduct(cur.product),activity,onBackup,struck,evidence);
     if (stopped()) return true;
     if (!result) return false;
     state.result = result;
@@ -7815,7 +7843,7 @@ async function compPrimary(cur, progress, cancelled, request) {
     // Edition and standard scans use independent product filters, sharing server data.
     const standard = floorStandardGame(cur.product);
     if (standard) {
-      const base = await compSearch(standard,condition,stopped,signal,forProduct(standard),activity,onBackup,struck);
+      const base = await compSearch(standard,condition,stopped,signal,forProduct(standard),activity,onBackup,struck,evidence);
       if (stopped()) return true;
       if (!base && !cur.compUsage?.providerLimited) return false;
       state.standard = {result:base || {state:'unavailable',sales:[],reason:'CompSniper limit reached during standard comparison.'}};
@@ -13998,7 +14026,7 @@ function floorUnverifiedBasis(cur = floorCur, inspected = null, confirmedRanked 
   // A variant and its standard reference share the same item-check run.
   // An unchecked standard sale cannot raise a price after that run stopped.
   const baseCur = { ...standard, condition: cur.condition, pick: null, typed: null, manualMissing: false,
-    compStruck:cur.compStruck,
+    compStruck:cur.compStruck,compEvidence:cur.compEvidence,
     targetedEbay: cur.targetedEbay,
     directEbay: floorComparisonEvidence(cur.directEbay?.timedOut ? { ...cur.directEbay.standard, timedOut: true } : cur.directEbay?.standard, cur.directEbay),
     amazon: cur.amazon?.standard || (cur.amazon?.error ? { error: cur.amazon.error } : { found: false }) };
