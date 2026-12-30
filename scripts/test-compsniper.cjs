@@ -346,18 +346,21 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
       return {data:ctx.cachedDetail};
     };
     run('api=pairedCache');
+    assert.equal(run("compOriginalConflict(card,{...proof,title:card.title,conditionText:'Brand New'},{...raw,title:card.title,condition:'Like New'}).reason"),'cache-conflict');
     const pair=async changes=>{
       ctx.cachedDetail={...ctx.raw,title,quantitySold:1,...changes};
       return run('floorReadOriginal(hit,null,card.url,false,false,card,hit.product)');
     };
-    for (const changes of [{quantitySold:0},{quantitySold:4},{status:'ended'},{status:'active'},{price:'49.00'}]) {
+    for (const changes of [{quantitySold:0},{quantitySold:4},{status:'ended'},{status:'active'},{price:'49.00'},
+      {condition:'Brand New'},{seller:'unrelated'}]) {
       ctx.conflicting=await pair(changes);
       assert.equal(ctx.conflicting.state,'unknown');
       assert.equal(ctx.conflicting.reason,'cache-conflict');
       assert.equal(run('compReadFailed(conflicting)'),false);
       assert.equal((await run('compAfterHelper(hit,hit,card,conflicting,()=>false)')).reason,'cache-conflict');
     }
-    for (const changes of [{},{status:'active',soldDate:null},{status:'ended',soldDate:'2020-01-01'},
+    for (const changes of [{},{condition:'Very Good',seller:' A '},{condition:'New (Other)'},{seller:null},
+      {condition:'New',seller:'unrelated',soldDate:'2020-01-01'},{status:'active',soldDate:null},{status:'ended',soldDate:'2020-01-01'},
       {quantitySold:0,itemId:'123456789123'},{price:'49.00',currency:'CAD'}]) {
       const shared=await pair(changes);
       assert.equal(shared.state,'sold');
@@ -477,7 +480,7 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
       await run('api=retryLookup;verifyFloorEbaySale(retryGame,0,()=>{},()=>false,null)');
       return run('floorSales(retryGame)[0]');
     };
-    for (const change of [{quantitySold:0},{quantitySold:3},{status:'active'},{status:'ended'},{price:'39.99'}]) {
+    for (const change of [{quantitySold:0},{quantitySold:3},{status:'active'},{status:'ended'},{price:'39.99'},{seller:'other'}]) {
       assert.equal((await retry({})).verification.state,'sold');
       const other=await retry({...change,soldDate:'2020-01-01'});
       assert.equal(other.verification.state,'sold');

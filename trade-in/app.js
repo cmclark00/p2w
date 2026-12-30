@@ -7382,7 +7382,14 @@ function compOriginalConflict(sale,item,d) {
   if (!d || d.itemId!==item.id || d.title!==item.title || d.title!==sale.title
       || !compDetailDayMatches(sale.date,d.soldDate)) return null;
   const price=d.currency==='USD' ? compAmountCents(d.price) : null;
-  if (d.status!=='ended' && d.status!=='active' && (price===null || price===item.price)
+  // Only compare known identities and grade families. A helper's "Very Good"
+  // is compatible with "Pre-Owned", but not a factory-new original.
+  const family=value=>typeof value!=='string' ? null : /^(?:brand new|new)$/i.test(value.trim())
+    ? 'new' : floorEbayUsedCondition(value) ? 'used' : null;
+  const grade=family(item.conditionText) || family(sale.conditionText), detailGrade=family(d.condition);
+  const seller=typeof d.seller==='string' && d.seller.trim().toLowerCase();
+  if (!(seller && sale.compSeller && seller!==sale.compSeller) && !(grade && detailGrade && grade!==detailGrade)
+      && d.status!=='ended' && d.status!=='active' && (price===null || price===item.price)
       && (d.quantitySold==null || d.quantitySold===1)) return null;
   return {id:item.id,source:'compsniper',sharedOriginal:true,state:'unknown',reason:'cache-conflict',
     detailStatus:d.status,detailPrice:price,detailUnits:d.quantitySold};
