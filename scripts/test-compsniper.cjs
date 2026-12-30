@@ -11,6 +11,23 @@ const sale = (itemId,title,amount) => ({itemId,title,soldUnits:1,recordType:'sin
 const game = name => ({product:{id:'1234','product-name':name,'console-name':'Playstation 2','cib-price':3000},
   condition:'cib',sales:{cib:[]},amazon:{found:false},quickPricingEnabled:true});
 (async()=>{
+  for (const [name,platform,title] of [
+    ['Tekken 3 [Greatest Hits]','Playstation','Tekken 3 PS1 Greatest Hits Sealed Sony PlayStation 1 New'],
+    ['Kingdom Hearts','Playstation 2','Kingdom Hearts PS2 New Factory Sealed']
+  ]) {
+    ctx.packGame={'product-name':name,'console-name':platform};
+    const candidate=(suffix)=>{
+      ctx.packRow={id:'123456789012',title:title+suffix,isoDate:day,count:1,price:6600};
+      return run("compCandidate(packRow,packGame,'new')");
+    };
+    assert.equal(candidate(' w/ Hang Tab'),true);
+    assert.equal(candidate(' w/ Hang Tab + Tekken 2'),false);
+    assert.equal(candidate(' w/ Hang Tab + controller'),false);
+    if (name.includes('Greatest Hits')) {
+      ctx.packGame['product-name']='Tekken 3';
+      assert.equal(candidate(' w/ Hang Tab'),false);
+    }
+  }
   // The ranked calendar can lag Sold History by a day. A matching day-90
   // transaction can recover evidence without admitting day-91 search rows.
   run("var actualWindow=floorSaleAgeWindow;floorSaleAgeWindow=()=>actualWindow(Date.parse('2027-02-07T00:00:00Z'))");

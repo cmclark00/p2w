@@ -10551,6 +10551,9 @@ function floorNamedGameBundle(title, product) {
   if (!/\bcombo[ -]dis[ck]\b|\+|\/|&|\band\b/i.test(name)
     && /\bcombo[ -]dis[ck]\b/i.test(title.replace(/\bnot (?:the )?(?:a )?combo[ -]dis[ck]\b/gi, ' '))) return true;
   if (/[&]|\band\b/i.test(name)) title = floorCatalogJoin(title, product);
+  // The slash in a sealed copy's trailing "w/ Hang Tab" is packaging
+  // shorthand. Keep separators for additional games and accessories.
+  if (/\bsealed\b/i.test(title)) title=title.replace(/\bw\/\s*hang[ -]tab[.! ]*$/i,'with Hang Tab');
   const joined = floorIdentityPlatformTitle(floorBundleTitle(floorEditionContentsTitle(title, product), true));
   const parts = joined.split(/\s*(?:[,;&+\/|]|\band\b|\bplus\b)\s*/i).map(floorTitleWords);
   const identities = [core.join(' ')];
