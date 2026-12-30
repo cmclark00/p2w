@@ -20,7 +20,7 @@ async function check({name='Tekken 4',cache=false,helper=null,change={},group=fa
   ctx.owner={product,condition:'cib'};
   ctx.window.P2WEbayHelper=helper?{available:async()=>true,check:async()=>{
     tabs++;if(cancel)run('++compGeneration');
-    return {id:itemId,title,price:5499,state:helper,source:'browser-helper'};
+    return {id:itemId,title,price:5499,state:helper,source:'browser-helper',statusText:change.statusText};
   }}:null;
   ctx.request=async(path,opts)=>{
     if(path==='floor/compsniper-original')return {data:cache?detail:null};
@@ -62,6 +62,9 @@ async function check({name='Tekken 4',cache=false,helper=null,change={},group=fa
     assert.equal(r.paid,0);assert.equal(r.tabs,1);
   }
   assert.equal((await check({helper:'unknown',cancel:true})).paid,0);
+  const wrongDay=await check({helper:'sold',change:{statusText:'This listing sold on Dec 1 at 11:59 PM.'}});
+  assert.match(wrongDay.html,/date mismatch/i);
+  assert.equal(wrongDay.paid,0);
   assert.equal((await check({pause:true})).paid,0);
   for (const queued of ['pause','switch']) {
     const result=await check({helper:'unknown',queued});

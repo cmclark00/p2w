@@ -8578,9 +8578,23 @@ function floorSaleEvidenceChanged(sale, checked) {
   return card.direct === !!sale.directEbay && (card.date !== sale.date
     || card.title !== sale.title || card.conditionText !== sale.conditionText);
 }
+// A relisted item can have the same title and amount on another date.
+// Only use an explicit original sale banner as a veto. Adjacent dates can
+// represent the same transaction in local time and UTC.
+function floorOriginalDateConflict(date, result) {
+  if (result?.state!=='sold' || !date || floorSaleDateProblem(date,date)) return false;
+  const m=/\b(?:item|listing) (?:was )?sold on (?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)[a-z]*,? )?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]* (\d{1,2})(?:,? (\d{4}))? at \d{1,2}:\d{2} ?[AP]M\b/i.exec(result.statusText||'');
+  if (!m) return false;
+  const month='jan feb mar apr may jun jul aug sep oct nov dec'.split(' ').indexOf(m[1].toLowerCase());
+  return ![-1,0,1].some(offset=>{
+    const day=new Date(Date.parse(date)+offset*86400000);
+    return day.getUTCMonth()===month && day.getUTCDate()===Number(m[2]) && (!m[3] || day.getUTCFullYear()===Number(m[3]));
+  });
+}
 function floorEbayResult(sale, product, result, condition, inspect = false) {
   const id = floorSaleKey(sale);
   if (!result || result.id !== id || !['sold', 'multi-sold', 'ended', 'offer'].includes(result.state)) return { state: 'unknown' };
+  if (floorOriginalDateConflict(sale.date,result)) return {state:'changed',aiNote:'Original sale date differs from search. Check the listing.'};
   // A catalog item can finish before its direct search card arrives. Remember
   // only the original price needed for reconsideration, never a sold verdict.
   const awaitingSearch = !sale.directEbay && Number.isSafeInteger(result.price) && result.price > 0
@@ -8641,6 +8655,7 @@ async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => 
   const condition = floorCondition(target.product, target.condition);
   const inspect = sale.inspectCartridge && condition === 'loose';
   const original = floorEbayResult(sale, target.product, result, condition, inspect);
+  if (original.state==='changed') return original;
   if (inspect && (original.state !== 'sold' || !floorAiGame(cur) || floorQuickPricing(cur)
       || !floorLoosePhotoTitle(result.title, target.product))) return { state:'unknown' };
   if (!floorAiSet || !cur.quickPricingEnabled || cur.typed != null || floorQuickPricing(cur)
@@ -15429,7 +15444,8 @@ async function compManualListing(owner,row,helper,stopped) {
     if (floorSearchOnHold) throw Error('Listing checks are paused.');
     const mismatch=read?.id && read.id!==row.id || read?.price!=null && read.price!==row.price || read?.title && read.title!==row.title;
     if (!compReadFailed(read) || floorSearchOnHold || mismatch) {
-      const label=read?.state==='sold' && (read.id!==row.id || read.price!==row.price || row.count!==1 || read.title!==row.title)
+      const label=floorOriginalDateConflict(row.isoDate,read) ? 'Sale date mismatch' :
+        read?.state==='sold' && (read.id!==row.id || read.price!==row.price || row.count!==1 || read.title!==row.title)
         ? 'Price or listing mismatch' : FLOOR_EBAY_LABELS[read?.state];
       return 'Chrome helper · '+esc(label || 'Unverified')+compDetails({...read,condition:read?.conditionText,images:read?.photos});
     }

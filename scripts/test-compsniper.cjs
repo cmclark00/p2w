@@ -298,6 +298,23 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   for(const change of ['status:"active"','status:"ended"','currency:"CAD"','price:"69.99"','title:"Kingdom Hearts II"','seller:"Other"','soldDate:"2020-01-01"'])
     assert.equal(run('compDetailProof(orig,{...raw,'+change+'})'),null);
   const verdict=fields=>run('floorEbayResult(floorSales(cur)[0],cur.product,{...proof,'+fields+'},"cib")');
+  for (const [name,platform,tag] of [['Tekken 3','Playstation','PS1'],['Kingdom Hearts','Playstation 2','PS2'],['Demon Slayer','Xbox One','Xbox One']]) {
+    const title=name+' '+tag+' Complete CIB';
+    ctx.datedGame={'product-name':name,'console-name':platform};
+    ctx.datedSale={...ctx.orig,title,directEbay:true};
+    ctx.datedProof={...ctx.proof,title};
+    const dated=(date,statusText)=>{
+      ctx.datedSale.date=date;
+      ctx.datedProof.statusText=statusText;
+      return run("floorEbayResult(datedSale,datedGame,datedProof,'cib')").state;
+    };
+    assert.equal(dated('2026-12-02','This listing sold on Sun, Nov 1 at 4:30 AM.'),'changed');
+    assert.equal(dated('2026-12-02','This listing sold on Tue, Dec 1 at 10:35 PM.'),'sold');
+    assert.equal(dated('2026-12-02','This item was sold on December 2, 2025 at 4:00 PM.'),'changed');
+    assert.equal(dated('2026-01-01','This item sold on Dec 31, 2025 at 11:59 PM.'),'sold');
+    assert.equal(dated('2024-03-01','Item sold on Feb 29 at 10:00 PM.'),'sold');
+    assert.equal(dated('2026-12-02','This listing sold.'),'sold');
+  }
   assert.equal(verdict('state:"ended"').state,'ended');
   assert.equal(verdict('price:6999').state,'price');
   assert.equal(verdict('sellerCountry:"Japan"').state,'location');
