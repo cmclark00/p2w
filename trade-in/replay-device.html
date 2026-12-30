@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Overnight archive access · Play2Win</title>
+<style>
+body{max-width:38rem;margin:10vh auto;padding:1rem;background:#171920;color:#eee;font:1rem/1.5 system-ui}
+h1,a{color:#ffca38}input,button{font:inherit;padding:.6rem}input{display:block;width:95%;margin:.5rem 0 1rem}
+</style>
+<main>
+<h1>Overnight archive access</h1>
+<p>Managers can allow one computer to download all saved pricing research. Connecting replaces the previous computer. This permission cannot run searches or change prices.</p>
+<p>Only enter the pairing code generated on your own audit computer. Never use a code sent by someone else.</p>
+<label>Pairing code<input id="code" autocomplete="off" maxlength="64" spellcheck="false"></label>
+<button id="pair">Connect computer</button>
+<button id="remove">Revoke access</button>
+<p id="result" role="status"></p>
+<a href="./">Return to calculator</a>
+</main>
+<script src="replay-device.js"></script>
+</html>

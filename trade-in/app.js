@@ -16990,6 +16990,7 @@ async function startApp(status) {
   floorPairedCache=!!(status.auth && status.role && status.pairedSearch);
   floorItemCacheAvailable=floorOriginalProxy=!!(status.auth && status.role && status.originalProxy);
   if ($('#replayDownload')) $('#replayDownload').hidden=!(floorReplayEnabled && status.role==='manager');
+  if ($('#replayDevice')) $('#replayDevice').hidden=!(floorReplayEnabled && status.role==='manager');
   tokenSet = !!status.tokenSet;
   if (status.dailyGuide) void syncDailyGuide(status.dailyGuide);
   if ($('#saleArchive')) $('#saleArchive').hidden=!(status.auth && status.role && status.saleLibrary);

@@ -935,6 +935,11 @@ confirm free delivery or a USD charge at the same price. Review conflicting
 or unknown postage. Grouped averages and manual JSON imports
 under **Sold listings** are for review only.
 
+Managers can open **Saved listings → Manage overnight archive access** to
+pair one audit computer or revoke its access. Only use a code generated on
+that computer. Pairing allows downloads of saved research at zero credits.
+Changing either calculator password also disconnects the computer.
+
 The **CompSniper** badge beside the pricing review badges counts credits used
 since you selected this game, split into searches and individual listings.
 Condition comparisons and manual checks count toward this total.

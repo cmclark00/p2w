@@ -1593,8 +1593,30 @@ switch ("$method $route") {
     }
     respond(200,$reply);
 
-  case 'GET floor/replay':
+  case 'POST floor/replay-device':
     require_role('manager');
+    if (!is_https()) fail(403,'HTTPS required.');
+    $digest = json_body()['digest'] ?? null;
+    if (!is_string($digest) || ($digest !== '' && !preg_match('/^[a-f0-9]{64}$/D',$digest))) {
+      fail(400,'Invalid pairing code.');
+    }
+    write_atomic('replay-device.json', json_encode($digest === '' ? [] : [
+      'digest'=>$digest, 'version'=>config()['sessionVersion']
+    ]));
+    respond(200,['connected'=>$digest !== '']);
+
+  case 'GET floor/replay':
+    // A paired device can only read this export. Never grant a role or cookie.
+    if (isset($_SERVER['HTTP_X_P2W_REPLAY'])) {
+      $key = $_SERVER['HTTP_X_P2W_REPLAY'];
+      $device = read_json('replay-device.json');
+      if (!is_https() || !config() || !preg_match('/^[a-f0-9]{64}$/D',$key)
+          || !isset($device['version'], $device['digest'])
+          || $device['version'] !== config()['sessionVersion']
+          || !hash_equals($device['digest'],hash('sha256',$key))) fail(403,'Archive device unavailable.');
+    } else {
+      require_role('manager');
+    }
     require_once __DIR__.'/floor-replay.php';
     replay_download(data_dir());
     break;
