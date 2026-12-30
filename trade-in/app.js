@@ -4381,6 +4381,11 @@ function floorMediaLabel(title, product) {
   return text;
 }
 function floorAudioOnly(text) {
+  // Sellers often describe a promotional soundtrack without writing "only".
+  // A game explicitly packaged with a soundtrack still needs its edition checks.
+  if (/\b(?:ost|sound[ -]?track)\b/i.test(text)
+      && /\b(?:promo(?:tional)? cd|(?:original )?(?:ost|sound[ -]?track|music|audio) cd|cd (?:ost|sound[ -]?track))\b/i.test(text)
+      && !/\b(?:with|includes?|including|plus|bonus|missing|without|no|game (?:disc|disk|cartridge)|disc and manual|(?:collector'?s?|limited|special|launch|deluxe) edition)\b|\bw\/|[+&]/i.test(text)) return true;
   return /\b(?:(?:sound[ -]?track|music|audio|bonus|sampler|demo|ost)\s+(?:cd|dis[ck])|sound[ -]?track|ost)[ -]+only\b/i.test(text);
 }
 const floorCartridgeGame = product => !(product && /^(?:sega 32x|atari jaguar)$/.test(floorGamePlatform(product)) && /\bcd\b/i.test(product?.['product-name'])) && /^(?:pal |jp )?(?:playstation vita|ps vita|vita|sega genesis|sega mega drive|(?:sega )?game ?gear|nes|super nintendo|nintendo 64|gameboy(?: color| advance)?|nintendo (?:ds|3ds|switch(?: 2)?)|atari (?:2600|5200|7800|lynx|jaguar)|sega (?:master system|32x)|coleco ?vision|intellivision|neo geo)$/i.test(norm(product?.['console-name']));
@@ -11918,7 +11923,12 @@ function floorReleaseWording(title,p) {
      && !/\b(?:gh|guitar hero)\b/i.test(p['product-name']) && !/\bguitar hero\b/i.test(title)) {
    if (floorBudgetReprint(p) && /\b(?:not|non|isn['’]?t|no)[\s-]+(?:(?:a|an|the)[\s-]+)?g(?:h\b|\.\s*h\.)/i.test(title))
      return {issue:'Conflicting reprint evidence'};
-   const expanded = title.replace(/\bg(?:h\b|\.\s*h\.)(?=\s*(?:version\b|edition\b|cib\b|complete\b|tested\b|[(\[]?\s*(?:ps[123px]\b|psp\b|sony\b|playstation\b)))/gi,'Greatest Hits');
+   // "GH - Tested" and "GH + Reg Card" are print labels. A manual
+   // on its own cannot confirm which printing of the game is included.
+   if (/\bgh\s+(?:instruction\s+)?manual[.!\s]*$/i.test(title)
+       && !/\b(?:cib|game disc|complete|dis[ck] and case)\b/i.test(title))
+     return {issue:'Greatest Hits manual, game unconfirmed'};
+   const expanded = title.replace(/\bg(?:h\b|\.\s*h\.)(?=\s*(?:(?:[-–—]\s*)?(?:version|edition|cib|complete|tested|dis[ck] only)\b|\+\s*reg(?:istration)?\b|[(\[]?\s*(?:ps[123px]\b|psp\b|sony\b|playstation\b)))/gi,'Greatest Hits');
    if (expanded !== title && floorBudgetReprint(p)) {
      const issue = floorGameMediaMismatch(title,p);
      if (issue) return {issue};

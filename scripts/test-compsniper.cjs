@@ -11,6 +11,29 @@ const sale = (itemId,title,amount) => ({itemId,title,soldUnits:1,recordType:'sin
 const game = name => ({product:{id:'1234','product-name':name,'console-name':'Playstation 2','cib-price':3000},
   condition:'cib',sales:{cib:[]},amazon:{found:false},quickPricingEnabled:true});
 (async()=>{
+  for (const [name,tag] of [
+    ['Metal Gear Solid 2 Sons of Liberty','Complete CIB GH - Tested'],
+    ['Kingdom Hearts','GH + Reg Card Complete'],
+    ['Kingdom Hearts','GH - Complete CIB'],
+    ['Ratchet & Clank Going Commando','GH Disc Only Excellent']
+  ]) {
+    ctx.baseGame=game(name).product;
+    ctx.reprint={...ctx.baseGame,'product-name':name+' [Greatest Hits]'};
+    ctx.printTitle=name+' PS2 PlayStation 2 '+tag;
+    assert.ok(run("floorSaleListingMismatch({title:printTitle,directEbay:true},baseGame,printTitle,true)"),tag);
+    assert.equal(run("floorSaleListingMismatch({title:printTitle,directEbay:true},reprint)"),null,tag);
+  }
+  ctx.baseGame=game('Ratchet & Clank Going Commando').product;
+  ctx.printTitle='Sony Ratchet & Clank: Going Commando PS2 NTSC-U/C T (2003) GH Manual';
+  assert.match(run("floorSaleListingMismatch({title:printTitle,directEbay:true},baseGame)"),/manual/i);
+  for (const name of ['Castlevania Symphony of the Night','Metal Gear Solid']) {
+    ctx.baseGame={...game(name).product,'console-name':'Playstation'};
+    ctx.printTitle=name+' PlayStation RARE Promo CD PS1 OST Soundtrack';
+    assert.match(run("floorSaleListingMismatch({title:printTitle,directEbay:true},baseGame,printTitle,true)"),/audio/i);
+    assert.equal(run("floorSaleListingMismatch({title:baseGame['product-name']+' PS1 Complete CIB',directEbay:true},baseGame)"),null);
+  }
+  for(const label of ['Lunar PS1 Collector Edition with Soundtrack CD','Game Disc + OST CD','Launch Edition Soundtrack CD','CIB with Bonus Soundtrack CD'])
+    assert.equal(run("floorAudioOnly("+JSON.stringify(label)+")"),false,label);
   // Seller credits and condition notes can be part of a single game.
   // A separate title or accessory must still fail before verification.
   for(const [name,platform,grade,good,bad] of [
