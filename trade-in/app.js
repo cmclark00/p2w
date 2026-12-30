@@ -7628,6 +7628,11 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   const keyword = floorEbaySearchQuery(product).replace(/&/g,' ').replace(/\s+/g,' ').trim();
   const matches = new Map(), listings = new Map(), sales = [];
   const {today,cutoff,oldest} = floorSaleAgeWindow();
+  // A ranked listing may be dated one day earlier than the transaction
+  // in Sold History. Keep this evidence separate from eligible searches.
+  const priorDay = new Date(Date.parse(cutoff)-86400000).toISOString().slice(0,10);
+  const boundary = new Map();
+  const historyListing = row => listings.get(row.id) || (row.isoDate===cutoff ? boundary.get(row.id) : undefined);
   let pages = 0, scanned = 0, grouped = 0, cached = 0, failed = false, more = false, backup = false;
   const page = async body => {
     const response = await read(body);
@@ -7639,7 +7644,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
       for (const item of data.items) {
         if (!/^\d{9,15}$/.test(item.itemId) || typeof item.title !== 'string'
             || item.sellerUsername != null && typeof item.sellerUsername !== 'string' || !item.endedAt || floorSaleDateProblem(item.endedAt,today)
-            || item.endedAt < cutoff || !/^\d{1,6}(?:\.\d{1,2})?$/.test(item.soldPrice)) continue;
+            || item.endedAt < priorDay || !/^\d{1,6}(?:\.\d{1,2})?$/.test(item.soldPrice)) continue;
         if (item.bestOfferAccepted === true) {
           const ask = Math.round(Number(item.soldPrice)*100);
           struck.add(compOfferKey(item.itemId,item.endedAt,ask));
@@ -7647,7 +7652,8 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
           const next = new Date(Date.parse(item.endedAt)+86400000).toISOString().slice(0,10);
           struck.add(compOfferKey(item.itemId,next,ask));
         }
-        listings.set(item.itemId,item);
+        if (item.endedAt===priorDay) boundary.set(item.itemId,item);
+        else listings.set(item.itemId,item);
       }
       return;
     }
@@ -7657,7 +7663,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     for (const row of rows) {
       if (body.backup ? row.isoDate >= cutoff || row.isoDate < oldest : row.isoDate < cutoff) continue;
       if (!struck.has(compOfferKey(row.id,row.isoDate,row.price))
-          && compCandidate(row,product,condition,listings.get(row.id)) && !matches.has(row.id)) matches.set(row.id,row);
+          && compCandidate(row,product,condition,historyListing(row)) && !matches.has(row.id)) matches.set(row.id,row);
     }
     return !!data.hasNextPage;
   };
@@ -7683,7 +7689,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   const rank = (a,b)=>delivered(b)-delivered(a);
   const eligible = card => card && (floorAllowsOverseasSellers(product) || floorSaleLocation(card) !== 'outside-north-america');
   const recent = () => [...matches.values()].filter(r=>r.isoDate>=cutoff)
-    .map(r=>compSearchCard(r,listings.get(r.id),condition)).filter(eligible).sort(rank);
+    .map(r=>compSearchCard(r,historyListing(r),condition)).filter(eligible).sort(rank);
   const ranked = [];
   for (const item of listings.values()) {
     const row = {id:item.itemId,title:item.title,count:1,isoDate:item.endedAt,price:Math.round(item.soldPrice*100)};

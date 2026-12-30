@@ -11,6 +11,38 @@ const sale = (itemId,title,amount) => ({itemId,title,soldUnits:1,recordType:'sin
 const game = name => ({product:{id:'1234','product-name':name,'console-name':'Playstation 2','cib-price':3000},
   condition:'cib',sales:{cib:[]},amazon:{found:false},quickPricingEnabled:true});
 (async()=>{
+  // The ranked calendar can lag Sold History by a day. A matching day-90
+  // transaction can recover evidence without admitting day-91 search rows.
+  run("var actualWindow=floorSaleAgeWindow;floorSaleAgeWindow=()=>actualWindow(Date.parse('2027-02-07T00:00:00Z'))");
+  assert.equal(run('floorSaleAgeWindow().cutoff'),'2026-11-09');
+  assert.equal(run("actualWindow(Date.parse('2027-02-06T23:59:59Z')).cutoff"),'2026-11-08');
+  for(const [name,platform,title,grade] of [
+    ['Diddy Kong Racing DS','Nintendo DS','Diddy Kong Racing DS (Nintendo DS, 2007) Cartridge Only Tested','loose'],
+    ['Tekken 4','Playstation 2','Tekken 4 PS2 Complete CIB','cib']
+  ]) {
+    ctx.edgeProduct={'product-name':name,'console-name':platform};
+    const ranked={itemId:'137909120972',title,endedAt:'2026-11-08',condition:'Pre-Owned',soldPrice:'14.99',
+      shippingType:'free',shippingPrice:'0',itemLocation:'United States',sellerUsername:'test'};
+    const single={...sale(ranked.itemId,title,'14.99'),lastSoldDate:'2026-11-09',averageShipping:null};
+    const lookup=async (changes={},history=[single],backup=[])=>{
+      ctx.edgeRead=async(route,{body})=>({cached:true,data:body.sort==='ranked'?{items:[{...ranked,...changes}]}:
+        {source:'ebay_sold_history',displayCurrency:'USD',results:body.backup?backup:history}});
+      return run("compSearch(edgeProduct,'"+grade+"',()=>false,null,edgeRead)");
+    };
+    const matched=await lookup();
+    assert.equal(matched.sales[0].shipping,0);
+    assert.equal(matched.sales[0].sellerCountry,'United States');
+    assert.equal(matched.sales[0].date,'2026-11-09');
+    assert.equal((await lookup({endedAt:'2026-11-07'})).sales[0].shipping,null);
+    assert.equal((await lookup({title:title+' other'})).sales[0].shipping,null);
+    assert.equal(await lookup({},[]),null);
+    assert.equal(await lookup({bestOfferAccepted:true}),null);
+    assert.equal(await lookup({},[{...single,lastSoldDate:'2027-02-08'}]),null);
+    const sparse=await lookup({},[],['2024-02-07','2024-02-06'].map((lastSoldDate,i)=>({...single,lastSoldDate,itemId:String(123456789100+i)})));
+    assert.equal(sparse.backup,true);
+    assert.deepEqual(Array.from(sparse.sales,s=>s.date),['2024-02-07']);
+  }
+  run('floorSaleAgeWindow=actualWindow');
   // Saved Switch results: a system title can lead us to useful history,
   // but is not itself a comparable game sale, even with a resolved offer.
   ctx.switchGame={'product-name':'Mario Kart 8 Deluxe','console-name':'Nintendo Switch'};
