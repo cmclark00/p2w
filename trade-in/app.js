@@ -7517,13 +7517,14 @@ function compCreditBadge(cur) {
   if (!compEnabled && !cur.compUsage) return '';
   return '<span class="badge info" id="compCredits" title="Credits used since selecting this game, including comparisons and manual checks. Cached requests are free. Unconfirmed requests may have been charged.">'+compCreditLabel(compMeter(cur))+'</span>';
 }
+function compUpdateBadge(meter) {
+  if (floorCur?.compUsage !== meter) return;
+  const badge = document.querySelector('#compCredits');
+  if (badge) badge.textContent = compCreditLabel(meter);
+}
 async function compMeteredRequest(cur, request, route, options) {
   const meter = compMeter(cur);
-  const update = () => {
-    if (floorCur?.compUsage !== meter) return;
-    const badge = document.querySelector('#compCredits');
-    if (badge) badge.textContent = compCreditLabel(meter);
-  };
+  const update = () => compUpdateBadge(meter);
   meter.pending++;
   update();
   try {
@@ -15342,6 +15343,55 @@ function compDetails(v) {
     + (photos.map((url,i)=>'<a target="_blank" rel="noopener noreferrer" href="'+esc(url)+'">Photo '+(i+1)+'</a>').join(' · ') || 'No original photos returned.');
 }
 
+// Manual Sold listings checks are informational. A row can be an average,
+// and the original may describe a different sale of the same listing.
+async function compManualListing(owner,row,helper,stopped) {
+  const url='https://www.ebay.com/itm/'+row.id;
+  const sale={...row,url,date:row.isoDate};
+  const meter=compMeter(owner);
+  const render=(data,cached)=>{
+    if (!data || data.itemId!==row.id) throw Error('Listing ID mismatch.');
+    const verdict=row.count!==1 ? 'Grouped sales · individual price unconfirmed'
+      : compDetailProof(sale,data) ? 'Sold item price matches · review condition and location'
+      : 'Sale unconfirmed · review original details';
+    const amount=data.currency==='USD' ? compAmountCents(data.price) : null;
+    const fields=[cached?'Cached':'New lookup',verdict,amount!=null?money(amount):'USD price unavailable',
+      typeof data.soldDate==='string'?data.soldDate.slice(0,10):'',Number.isSafeInteger(data.quantitySold)?data.quantitySold+' sold':''];
+    return esc(fields.filter(Boolean).join(' · '))+compDetails(data);
+  };
+  if (stopped()) return '';
+  let saved;
+  const fromCache=()=>{
+    meter.cached++;
+    compUpdateBadge(meter);
+    return render(saved,true);
+  };
+  if (!meter.fresh) {
+    const cached=await api('floor/compsniper-original',{params:{itemId:row.id},signal:AbortSignal.timeout(FLOOR_CACHE_READ_MS)}).catch(()=>null);
+    if (stopped()) return '';
+    if (cached?.data?.itemId===row.id) saved=cached.data;
+    if (saved && compDetailProof(sale,saved)) return fromCache();
+  }
+  if (floorSearchOnHold) throw Error('Listing checks are paused.');
+  let connected=false;
+  try { connected=await helper?.available(); } catch (_) {}
+  if (stopped()) return '';
+  if (floorSearchOnHold) throw Error('Listing checks are paused.');
+  if (connected) {
+    const read=await floorPacedEbayRead(helper,null,()=>replayHelper(owner,row,()=>helper.check(url),true)).catch(()=>null);
+    if (stopped()) return '';
+    const mismatch=read?.id && read.id!==row.id || read?.price!=null && read.price!==row.price || read?.title && read.title!==row.title;
+    if (!compReadFailed(read) || floorSearchOnHold || mismatch) {
+      const label=read?.state==='sold' && (read.id!==row.id || read.price!==row.price || row.count!==1 || read.title!==row.title)
+        ? 'Price or listing mismatch' : FLOOR_EBAY_LABELS[read?.state];
+      return 'Chrome helper · '+esc(label || 'Unverified')+compDetails({...read,condition:read?.conditionText,images:read?.photos});
+    }
+  }
+  if (saved) return fromCache();
+  const res=await compOriginalRequest(owner,row.id,undefined,false);
+  return stopped()?'':render(res.data,res.cached);
+}
+
 function compSettings(enabled) {
   compEnabled = enabled;
   const fresh = $('#compFresh');
@@ -15349,7 +15399,7 @@ function compSettings(enabled) {
     fresh.parentElement.hidden = !enabled || !isManager();
     fresh.checked = false;
   }
-  $('#compHelp').textContent = enabled ? 'Use Newest first to include recent grouped listings. Each lookup replaces this view.'
+  $('#compHelp').textContent = enabled ? 'Check listing looks for saved details first. If Chrome is unavailable or cannot read the listing, a new CompSniper lookup can use one credit. Each search replaces this view.'
     : 'A manager can connect the API in Settings. Local exports work without a key.';
   $('#compStatus').textContent = enabled ? 'Key saved · Ready for on-demand checks' : 'No key saved · Local imports available';
   $('#compSearch').disabled = $('#compLatest').disabled = !enabled;
@@ -15401,19 +15451,8 @@ function wireComp() {
           button.onclick = async () => {
             button.disabled = true;
             try {
-              const helper = globalThis.window?.P2WEbayHelper;
-              if (!helper || !await helper.available()) throw Error('Connect the Chrome helper to check this listing.');
-              const read = await floorPacedEbayRead(helper,null,()=>replayHelper(owner,row,()=>helper.check('https://www.ebay.com/itm/'+row.id),true)).catch(()=>null);
-              if (generation !== compGeneration || owner !== floorCur) return;
-              if (!compReadFailed(read) || floorSearchOnHold) {
-                const label = read?.state === 'sold' && (read.id !== row.id || read.price !== row.price || row.count !== 1)
-                  ? 'Price or listing mismatch' : FLOOR_EBAY_LABELS[read?.state];
-                details.innerHTML = 'Chrome helper - ' + esc(label || 'Unverified')
-                  + compDetails({...read,condition:read?.conditionText,images:read?.photos});
-                return;
-              }
-              const res = await compMeteredRequest(owner,api,'floor/compsniper',{method:'POST',body:{itemId:row.id}});
-              details.innerHTML = (res.cached ? 'Cached' : 'New lookup') + compDetails(res.data);
+              details.innerHTML=await compManualListing(owner,row,globalThis.window?.P2WEbayHelper,
+                ()=>generation!==compGeneration || owner!==floorCur);
             } catch(e) { details.textContent = e.message; button.disabled = false; }
           };
           line.append(button,details);
