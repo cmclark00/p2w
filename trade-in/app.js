@@ -7719,9 +7719,18 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     return !!data.hasNextPage;
   };
   let limited = false;
+  // A targeted listing title can repeat an earlier edition search exactly.
+  // Its rows are already merged, even when the page contained no matches.
+  const completedPages = new Map();
   const optional = async body => {
     if (limited) return false;
-    try { return await page(body); }
+    const key = JSON.stringify([body.keyword,body.sort,body.page || 1,!!body.backup]);
+    if (completedPages.has(key)) return completedPages.get(key);
+    try {
+      const hasNext = await page(body);
+      completedPages.set(key,hasNext);
+      return hasNext;
+    }
     catch (err) {
       if (stopped()) throw err;
       // A later history/backup limit cannot invalidate earlier candidates.

@@ -460,6 +460,28 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   assert.equal(expanded.sales[0].shipping,0);
   assert.ok(!log.some(c=>c.page===2),'Do not page after recovering enough matches');
   assert.ok(!log.some(c=>c.backup));
+  // A seller's full title can be identical to the Black Label lookup.
+  // Keep distinct follow-ups even when only one extra search word differs.
+  for (const [name,system] of [['Tekken 3','Playstation'],['Kingdom Hearts','Playstation 2']]) {
+    ctx.blackGame={'product-name':name,'console-name':system};
+    const keyword=run('floorEbaySearchQuery(blackGame)');
+    for (const extra of ['', ' Tested']) {
+      const requests=[];
+      ctx.blackSearch=async(route,{body})=>{
+        requests.push(body);
+        return {cached:false,data:body.sort==='ranked'?{items:[0,1,2,3].map(i=>({
+          ...post,itemId:String(400000000000+i),title:keyword+' Black Label CIB'+(i?' Complete':extra),
+          sellerUsername:i?'test':null,soldPrice:String(60-i),itemLocation:'United States'
+        }))}:{...ctx.page,results:[]}};
+      };
+      const scan=await run("compSearch(blackGame,'cib',()=>false,null,blackSearch)");
+      assert.equal(requests.length,extra?3:2);
+      assert.equal(scan.pages,requests.length);
+      assert.equal(scan.sales.length,4);
+      assert.equal(scan.sales[0].price,6000);
+      assert.ok(scan.unresolvedHigh);
+    }
+  }
   const base=other.map((s,i)=>({...s,title:'Tekken 4 PS2 Black Label CIB Tested '+['Clean','Manual','Case','Complete','Mint','Nice'][i]}));
   const ranked=base.map(s=>({...post,itemId:s.itemId,title:s.title,soldPrice:'22.00'}));
   const events=[];
