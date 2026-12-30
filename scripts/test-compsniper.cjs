@@ -271,6 +271,52 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   assert.equal(run('floorSales(hit)[0].verification.compDetail'),true);
   assert.equal(ctx.hit.compUsage.used,0);
   assert.equal(ctx.hit.compUsage.cached,1);
+  // Two cache hits must agree on the original transaction. No paid tie-breaker.
+  run('floorItemCacheAvailable=true');
+  const clock=Math.floor(Date.now()/1000);
+  for (const title of [kh.title,'Cobra Kai Xbox One']) {
+    ctx.card={...ctx.orig,title};
+    ctx.pairedCache=async path=>{
+      if(path==='ebay/item-cache')return {now:clock,item:{...ctx.proof,title,checkedAt:clock}};
+      assert.equal(path,'floor/compsniper-original');
+      return {data:ctx.cachedDetail};
+    };
+    run('api=pairedCache');
+    const pair=async changes=>{
+      ctx.cachedDetail={...ctx.raw,title,quantitySold:1,...changes};
+      return run('floorReadOriginal(hit,null,card.url,false,false,card,hit.product)');
+    };
+    for (const changes of [{quantitySold:0},{quantitySold:4},{status:'ended'},{status:'active'},{price:'49.00'}]) {
+      ctx.conflicting=await pair(changes);
+      assert.equal(ctx.conflicting.state,'unknown');
+      assert.equal(ctx.conflicting.reason,'cache-conflict');
+      assert.equal(run('compReadFailed(conflicting)'),false);
+      assert.equal((await run('compAfterHelper(hit,hit,card,conflicting,()=>false)')).reason,'cache-conflict');
+    }
+    for (const changes of [{},{status:'active',soldDate:null},{status:'ended',soldDate:'2020-01-01'},
+      {quantitySold:0,itemId:'123456789123'},{price:'49.00',currency:'CAD'}]) {
+      const shared=await pair(changes);
+      assert.equal(shared.state,'sold');
+      assert.equal(shared.source,'browser-helper');
+    }
+  }
+  ctx.disputed=outageGame();
+  ctx.cachedDetail={...ctx.raw,status:'ended'};
+  ctx.disputeRoutes=[];
+  ctx.disputeApi=async path=>{
+    ctx.disputeRoutes.push(path);
+    if(path==='ebay/item-cache')return {now:clock,item:{...ctx.proof,checkedAt:clock}};
+    return {data:ctx.cachedDetail};
+  };
+  run('api=disputeApi');
+  await run('runFloorTargetedEbay(disputed,()=>{},()=>false,broken)');
+  assert.deepEqual(ctx.disputeRoutes.sort(),['ebay/item-cache','floor/compsniper-original']);
+  assert.equal(errors,1);
+  const disputed=run('floorSales(disputed)[0]');
+  assert.equal(disputed.verification.state,'unknown');
+  assert.match(disputed.verification.aiNote,/disagree/);
+  assert.ok(disputed.odd);
+  run('floorItemCacheAvailable=false');
   run('auth.enabled=false;auth.role=null;api=paid');
   ctx.pausedGame=outageGame();
   await run('runFloorTargetedEbay(pausedGame,()=>{},()=>false,{targetedAvailable:async()=>true,checkTargeted:async()=>({state:"unknown",reason:"ebay-service-error",paused:true})})');

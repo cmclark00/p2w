@@ -7356,6 +7356,18 @@ async function replayHelper(cur,sale,read,manual=false,retry=false,product=cur?.
     throw err;
   }
 }
+// A listing ID alone can describe a later relist. Only a dated detail for
+// this same transaction can contradict a cached single-sale original.
+function compOriginalConflict(sale,item,d) {
+  if (!d || d.itemId!==item.id || d.title!==item.title || d.title!==sale.title
+      || !/^\d{4}-\d\d-\d\d(?:T|$)/.test(d.soldDate)
+      || ![0,86400000].includes(Date.parse(sale.date)-Date.parse(d.soldDate.slice(0,10)))) return null;
+  const price=d.currency==='USD' && /^\d{1,6}(?:\.\d{1,2})?$/.test(d.price) ? Math.round(Number(d.price)*100) : null;
+  if (d.status!=='ended' && d.status!=='active' && (price===null || price===item.price)
+      && (d.quantitySold==null || d.quantitySold===1)) return null;
+  return {id:item.id,source:'compsniper',sharedOriginal:true,state:'unknown',reason:'cache-conflict',
+    detailStatus:d.status,detailPrice:price,detailUnits:d.quantitySold};
+}
 async function floorReadOriginal(cur, helper, url, retry, fresh, sale, product, signal=cur.marketWindow?.ebayController?.signal, auxiliary=false) {
   const params = floorItemCacheKey(sale);
   fresh ||= !!cur.compUsage?.fresh;
@@ -7371,6 +7383,12 @@ async function floorReadOriginal(cur, helper, url, retry, fresh, sale, product, 
       const cached = await floorCacheRead(cur,()=>api('ebay/item-cache', {params, signal:AbortSignal.timeout(FLOOR_CACHE_READ_MS)}));
       if (signal?.aborted) return {state:'unknown', reason:'cancelled'};
       if (floorOriginalMatches(cached?.item, params, cached?.now)) {
+        if (compLookup) {
+          const detail=await compLookup;
+          if (signal?.aborted || floorSearchOnHold) return {state:'unknown',reason:'cancelled'};
+          const conflict=compOriginalConflict(sale,cached.item,detail?.data);
+          if (conflict) return conflict;
+        }
         if (cur.stats) cur.stats.originals++;
         return {...cached.item, sharedOriginal:true};
       }
@@ -7546,7 +7564,7 @@ function compSearchCard(row, item, condition) {
 // A helper rejection is final. Only a failed read can request a paid original.
 function compReadFailed(result) {
   return !result || result.state === 'unknown' && !result.confirmedUnsold
-    && !result.statusText && !result.paused && result.reason !== 'cancelled';
+    && !result.statusText && !result.paused && result.reason !== 'cancelled' && result.reason !== 'cache-conflict';
 }
 function compDetailProof(sale, detail) {
   const id = floorSaleKey(sale), price = sale.itemPrice ?? sale.price;
@@ -8548,6 +8566,8 @@ function floorSaleCouldRaisePrice(cur, target, sale) {
   return !confirmed.length && rows.some(s => s.price < sale.price && price([s]) < withSale);
 }
 async function reviewFloorEbaySale(cur, target, sale, result, cancelled = () => false, signal = null) {
+  if (result?.reason==='cache-conflict')
+    return {state:'unknown',aiNote:'Saved eBay and CompSniper details disagree. Check the original listing.'};
   const condition = floorCondition(target.product, target.condition);
   const inspect = sale.inspectCartridge && condition === 'loose';
   const original = floorEbayResult(sale, target.product, result, condition, inspect);
