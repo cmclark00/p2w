@@ -83,5 +83,18 @@ ctx.items[7].bestOfferAccepted=true;
   assert.ok(await run('compPrimary(variant,()=>{},()=>false,async(...args)=>({...await api(...args),recorded:false}))'));
   assert.equal(requests.length,1,'An archive failure cannot trigger a duplicate paid search');
   assert.equal(events.length,0);
+  // A blocked standard edition must not erase the selected edition.
+  ctx.items=ctx.items.filter(item=>item.title.includes('Tricentennial'));
+  let hits=0;
+  ctx.throttle=async(route,opts)=>{
+    hits++;
+    if(opts.body.sort!=='ranked') throw {status:429};
+    return ctx.apiMock(route,opts);
+  };
+  assert.ok(await run('compPrimary(variant,()=>{},()=>false,throttle)'));
+  assert.equal(hits,2);
+  assert.equal(ctx.variant.directEbay.result.sales.length,6);
+  assert.equal(ctx.variant.directEbay.standard.result.state,'unavailable');
+  assert.ok(ctx.variant.compUsage.providerLimited);
   console.log('PASS structured New grade, delivered ranking, offer protections, helper review and shared edition replay');
 })().catch(e=>{console.error(e);process.exitCode=1});

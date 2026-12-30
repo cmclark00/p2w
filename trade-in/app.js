@@ -7454,7 +7454,8 @@ function compCreditLabel(m) {
     + (m.offline ? ' · Chrome checks paused for this game' : '')
     + (m.deferred ? ' · Further listings need manual review' : '')
     + (m.pending ? ' · checking…' : '')
-    + (m.unknown ? ' · '+m.unknown+' unconfirmed' : '');
+    + (m.unknown ? ' · '+m.unknown+' unconfirmed' : '')
+    + (m.providerLimited ? ' · Provider limit reached, automatic requests paused for this game' : '');
 }
 function compCreditBadge(cur) {
   if (!compEnabled && !cur.compUsage) return '';
@@ -7480,6 +7481,7 @@ async function compMeteredRequest(cur, request, route, options) {
     return result;
   } catch (err) {
     // A lost reply may follow a successful provider lookup.
+    if (err?.status === 429) meter.providerLimited = true;
     if (![400,401,403,404,409,429].includes(err?.status)) meter.unknown++;
     throw err;
   } finally {
@@ -7659,10 +7661,15 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     }
     return !!data.hasNextPage;
   };
+  let limited = false;
   const optional = async body => {
+    if (limited) return false;
     try { return await page(body); }
     catch (err) {
-      if (stopped() || err.status === 429) throw err;
+      if (stopped()) throw err;
+      // A later history/backup limit cannot invalidate earlier candidates.
+      // Keep them subject to original verification and mark partial coverage.
+      if (err?.status === 429) limited = true;
       failed = true;
       return false;
     }
@@ -7753,6 +7760,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
 }
 
 async function compPrimary(cur, progress, cancelled, request) {
+  if (cur.compUsage?.providerLimited) return false;
   const condition = cur.condition;
   const state = cur.directEbay = {condition,loading:true,compHistory:true,openedAt:Date.now(),evidenceKey:floorSearchEvidenceKey(cur)};
   const signal = cur.marketWindow?.ebayController?.signal;
@@ -7775,6 +7783,7 @@ async function compPrimary(cur, progress, cancelled, request) {
           body:{kind:'reuse',scope:replay,request:options.body}}).catch(replayWarning);
         return {...pages.get(key),cached:true};
       }
+      if (cur.compUsage?.providerLimited) throw Object.assign(new Error('CompSniper limit reached'),{status:429});
       const reply=await compMeteredRequest(cur,request,route,replay ? {...options,body:{...options.body,replay}} : options);
       if (product===cur.product && (Array.isArray(reply?.data?.items) || Array.isArray(reply?.data?.results))) pages.set(key,reply);
       if (reply?.recorded===false) replayWarning();
@@ -7792,8 +7801,8 @@ async function compPrimary(cur, progress, cancelled, request) {
     if (standard) {
       const base = await compSearch(standard,condition,stopped,signal,forProduct(standard),activity,onBackup,struck);
       if (stopped()) return true;
-      if (!base) return false;
-      state.standard = {result:base};
+      if (!base && !cur.compUsage?.providerLimited) return false;
+      state.standard = {result:base || {state:'unavailable',sales:[],reason:'CompSniper limit reached during standard comparison.'}};
     }
     return true;
   } catch (_) { return stopped(); }

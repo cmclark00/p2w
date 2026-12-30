@@ -137,7 +137,7 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   await run('compMeteredRequest(floorCibCur(repeat),async()=>({cached:false}))');
   assert.equal(badge.textContent,'CompSniper · 1 credit (1 search, 0 listing) · 3 cached');
   await assert.rejects(run('compMeteredRequest(repeat,async()=>{throw {status:429}})'));
-  assert.equal(badge.textContent,'CompSniper · 1 credit (1 search, 0 listing) · 3 cached');
+  assert.match(badge.textContent,/1 credit .*3 cached .*limit reached/);
   await assert.rejects(run('compMeteredRequest(repeat,async()=>{throw {networkError:true}})'));
   assert.match(badge.textContent,/1 credit .* · 3 cached · 1 unconfirmed/);
   await run('compMeteredRequest(cur,async()=>({cached:false}))');
@@ -241,6 +241,44 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   assert.equal(ctx.limited.compUsage.deferred,true);
   await run('compOriginalRequest(limited,"3",null,false)');
   assert.equal(spent,3,'Manual detail checks remain available');
+  // A rate limit during optional history must not discard an earlier page
+  // or keep triggering automatic requests for the same selection.
+  for(const name of ['Kingdom Hearts','Tekken 4']) {
+    const queries=[];
+    ctx.throttled=game(name);
+    ctx.throttle=async(route,{body})=>{
+      queries.push(body);
+      if(body.sort==='ranked')return {cached:false,data:{items:[{itemId:'206687976733',title:name+' PS2 Complete CIB',
+        soldPrice:'22.50',endedAt:day,condition:'Pre-Owned',sellerUsername:'test',itemLocation:'United States',
+        shippingType:'free',shippingPrice:'0'}]}};
+      throw {status:429};
+    };
+    assert.equal(await run('compPrimary(throttled,()=>{},()=>false,throttle)'),true);
+    assert.equal(ctx.throttled.directEbay.result.sales[0].price,2250);
+    assert.equal(ctx.throttled.directEbay.result.partial,true);
+    assert.equal(ctx.throttled.compUsage.used,1);
+    assert.match(run('compCreditBadge(throttled)'),/limit reached/i);
+    assert.equal(await run('compOriginalRequest(throttled,"206687976733",null,true)'),null);
+    assert.equal(await run('compPrimary(throttled,()=>{},()=>false,throttle)'),false);
+    assert.equal(queries.length,2);
+    assert.equal(spent,3);
+  }
+  ctx.firstBlocked=game('Tekken 4');
+  let blockedCalls=0;
+  ctx.blockedRequest=async()=>{blockedCalls++;throw {status:429}};
+  assert.equal(await run('compPrimary(firstBlocked,()=>{},()=>false,blockedRequest)'),false);
+  assert.equal(blockedCalls,1);
+  assert.equal(ctx.firstBlocked.compUsage.pending,0);
+  assert.equal(ctx.firstBlocked.compUsage.used,0);
+  ctx.failedOriginals=game('Tekken 4');
+  let failures=0;
+  ctx.timeouts=async()=>{failures++;throw {networkError:true}};
+  run('api=timeouts');
+  const retries=await run('Promise.allSettled(["1","1","2","3"].map(id=>compOriginalRequest(failedOriginals,id,null,true)))');
+  assert.equal(failures,2);
+  assert.equal(ctx.failedOriginals.compUsage.unknown,2);
+  assert.equal(ctx.failedOriginals.compUsage.pending,0);
+  assert.equal(retries[3].value,null);
   run('api=request');
   ctx.tek=game('Tekken 4');
   assert.match(run('compCreditBadge(tek)'),/0 credits/);

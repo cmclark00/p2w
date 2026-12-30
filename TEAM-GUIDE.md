@@ -940,6 +940,9 @@ since you selected this game, split into searches and individual listings.
 Condition comparisons and manual checks count toward this total.
 Cached requests cost zero. An unconfirmed request may have been charged if
 the reply was interrupted. Selecting a game again starts a fresh count.
+If CompSniper reports a limit, automatic CompSniper requests pause for that
+selection. Earlier results still need verification. Review incomplete searches
+before labeling.
 
 Managers can select **Test without cache** before starting a lookup to
 measure fresh CompSniper costs in that tab. It bypasses the shop's CompSniper
