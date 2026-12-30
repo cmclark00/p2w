@@ -197,6 +197,11 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
     ctx.sealRow={title:base+' Not Wrapped.',count:1,id:'123456789123',isoDate:day,price:5000,shipping:634};
     assert.equal(run("compCandidate(sealRow,sealGame,'new')"),false,name);
     assert.equal(run("compCandidate(sealRow,sealGame,'cib')"),false,name);
+    for (const note of ['Cellophane replaced','Not original shrink wrap','Replacement wrap','New Seal Applied']) {
+      ctx.sealRow.title=base+' '+note;
+      assert.equal(run("compCandidate(sealRow,sealGame,'new')"),false,name+' '+note);
+      assert.notEqual(run("floorEbayResult({...sealRow,url:'https://www.ebay.com/itm/'+sealRow.id},sealGame,{...sealRow,state:'sold',conditionText:'Brand New'},'new').state"),'sold');
+    }
     ctx.sealRow.title=base;
     assert.equal(run("compCandidate(sealRow,sealGame,'new')"),true,name);
   }

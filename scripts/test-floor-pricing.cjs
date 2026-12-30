@@ -2054,9 +2054,12 @@ test('Missing wrap conflicts with a New claim, while gift and shipping wrap are 
     const cur={product,condition:'new',sales:{new:[sale]}};
     assert.ok(invoke('floorQuickSales',{...cur,quickSales:cur})[0].odd);
     assert.notEqual(invoke('floorEbayResult',sale,product,{...sale,state:'sold',conditionText:'Brand New'},'new').state,'sold');
-    for(const note of ['Not Wrapped.','Not Shrink Wrapped','No Plastic Wrap','Without Shrinkwrap','Not Wrapped In Plastic'])
+    for(const note of ['Not Wrapped.','Not Shrink Wrapped','No Plastic Wrap','Without Shrinkwrap','Not Wrapped In Plastic',
+      'No original wrap','Not in original shrink wrap','Seal completely removed','Cellophane replaced',
+      'Aftermarket wrap','Replacement wrap','New seal applied','Factory wrap has been replaced'])
       assert.equal(invoke('floorOdd',{title:base+note},'new',null,product),true,base+note);
-    for(const note of ['Not Gift Wrapped','Not Wrapped In Bubble Wrap','Not Rewrapped','No Wrap Tears','No Plastic Wrap Damage','No Shrink Wrap Tears'])
+    for(const note of ['Not Gift Wrapped','Not Wrapped In Bubble Wrap','Not Rewrapped','No Wrap Tears','No Plastic Wrap Damage','No Shrink Wrap Tears',
+      'No original wrap damage','Not a replacement wrap','No new seal applied','Cellophane intact','Seal never replaced'])
       assert.equal(invoke('floorOdd',{title:base+note},'new',null,product),false,base+note);
   }
 });
