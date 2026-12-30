@@ -5465,6 +5465,12 @@ test('Pristine Tested warranty language keeps real PS2 candidates subject to ori
   assert.equal(mixed.ebayReview,true);
   assert.equal(invoke('floorResult',x).r.price,6000);
   assert.match(mixed.checks.join(' '),/listing with 5 sold/);
+  for (const row of sales) {
+    row.shippingConflict=true;
+    assert.ok(invoke('floorSales',x)[0].outlier,'Conflicting delivered prices cannot corroborate a high sale');
+    delete row.shippingConflict;
+  }
+  assert.equal(invoke('floorBasis',x).basis,5999);
   results[sales[0].id].unitsSold=25;
   delete results[sales[1].id];
   assert.equal(invoke('floorEbayCandidates',x,1)[0].key,sales[1].id);

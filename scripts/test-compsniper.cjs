@@ -132,6 +132,11 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   ctx.orig={...ctx.proof,compHistory:true,id:kh.itemId,price:6685,itemPrice:6000,date:day,compSeller:'a',url:'https://www.ebay.com/itm/'+kh.itemId};
   ctx.raw={itemId:kh.itemId,status:'sold',soldDate:day+'T15:00:00Z',price:'60.00',currency:'USD',condition:'Used',seller:'A',title:kh.title,images:gallery};
   assert.equal(run('compDetailProof(orig,raw).photos.length'),10);
+  assert.equal(run('compDetailProof(orig,{...raw,quantitySold:1}).state'),'sold');
+  for(const quantitySold of [0,2,5,-1,1.5,'5']) {
+    ctx.detailQuantity=quantitySold;
+    assert.equal(run('compDetailProof(orig,{...raw,quantitySold:detailQuantity})'),null,'Contradictory quantity '+quantitySold);
+  }
   for(const change of ['status:"active"','status:"ended"','currency:"CAD"','price:"69.99"','title:"Kingdom Hearts II"','seller:"Other"','soldDate:"2020-01-01"'])
     assert.equal(run('compDetailProof(orig,{...raw,'+change+'})'),null);
   const verdict=fields=>run('floorEbayResult(floorSales(cur)[0],cur.product,{...proof,'+fields+'},"cib")');

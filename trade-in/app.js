@@ -7525,7 +7525,9 @@ function compReadFailed(result) {
 function compDetailProof(sale, detail) {
   const id = floorSaleKey(sale), price = sale.itemPrice ?? sale.price;
   if (!detail || detail.itemId !== id || detail.title !== sale.title
-      || sale.compRanked && detail.quantitySold !== 1
+      // Ranked rows need an explicit single sale. History already supplied
+      // one unit, but a contradictory detail count invalidates that proof.
+      || (sale.compRanked || detail.quantitySold != null) && detail.quantitySold !== 1
       || detail.status !== 'sold' || detail.currency !== 'USD' || !detail.condition
       || !/^\d{1,6}(?:\.\d{1,2})?$/.test(detail.price) || Math.round(Number(detail.price)*100) !== price
       || !/^\d{4}-\d\d-\d\d(?:T|$)/.test(detail.soldDate)
@@ -9142,7 +9144,7 @@ function floorHighPeers(cur, rows, high, cutoff, today, planning = false) {
     const id = floorSaleKey(row), v = row.verification;
     if (row.odd || row.mismatch || row.price > high.price || !/^\d{9,15}$/.test(id)
       || !(row.date >= cutoff && row.date <= today) || row.searchVerification?.state === 'offer'
-      || row.directEbay && row.shipping == null || row.historicalCandidate) continue;
+      || row.shippingConflict || row.directEbay && row.shipping == null || row.historicalCandidate) continue;
     if (cur.condition === 'cib' && row.cibUsedEvidence && floorExplicitLooseMedia(row.title, cur.product)) continue;
     const multi = v?.state === 'multi-sold' && Number.isSafeInteger(v.unitsSold) && v.unitsSold >= 5;
     const eligible = (v?.state === 'sold' || multi) && !v.textSupport && !v.needsComparable && !v.inferredStatus
@@ -9582,11 +9584,13 @@ function floorSales(cur = floorCur, previewMatches = false) {
   for (const row of sales) {
     const v = row.verification;
     if (!v?.needsComparable || v.state !== 'photo-unclear' || row.mismatch
+      || row.shippingConflict || row.directEbay && row.shipping == null
       || v.price !== (row.itemPrice ?? row.price) || floorSaleEvidenceChanged(row, v)
       || row.searchVerification?.state === 'offer' || !(row.date >= cutoff && row.date <= today)
       || (!floorAllowsOverseasSellers(cur.product) && floorSaleLocation(row) === 'outside-north-america')) continue;
     // Compare to the higher delivered amount, so the threshold is symmetric.
     const peer = sales.find(other => !other.odd && other.price <= pcLimit && other.verification?.state === 'sold'
+      && !other.shippingConflict && (!other.directEbay || other.shipping != null)
       && !other.verification.textSupport && other.verification.price === (other.itemPrice ?? other.price)
       && other.date >= cutoff && other.date <= today && floorSaleKey(other) !== floorSaleKey(row)
       && Math.min(other.price, row.price) * 5 >= Math.max(other.price, row.price) * 4);

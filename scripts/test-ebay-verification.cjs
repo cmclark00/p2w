@@ -921,6 +921,11 @@ const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => 
     assert.equal(held.needsComparable,true,name);
     game.ebayChecks={results:{[a]:held,[b]:{state:'sold',price:3900}}};
     assert.equal(result(game).b.sale.verification.textSupport,'sale',name);
+    for(const row of game.sales.cib) {
+      row.shippingConflict=true;
+      assert.ok(!invoke('floorSales',game)[0].verification.textSupport,'Conflicting postage cannot confirm a text-only match');
+      delete row.shippingConflict;
+    }
     assert.equal(result(game).r.price,4500,name);
     assert.equal(result(game).b.ebayReview,true);
     for(const alternate of [{state:'sold',price:3900,textSupport:'sale'},{state:'ended'},{state:'search'},{state:'offer'}]){
