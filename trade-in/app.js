@@ -10592,6 +10592,11 @@ function floorTitleIdentityMismatch(title, product) {
     if (/^(?:rainbow|ghost|splinter|division|endwar|hawx)\b/.test(core.join(' '))) prefix = prefix.replace(/\btom clancy\b/g, ' ');
     if (/^(?:civilization|pirates|railroads|alpha centauri)\b/.test(core.join(' '))) prefix = prefix.replace(/\bsid meier\b/g, ' ');
     prefix = prefix.replace(/\bdisney(?: pixar)?\b/g, ' ');
+    // Publisher credits can immediately precede the PS1/PS2 game name.
+    // Keep all other prefix words and the entire suffix for sequel checks.
+    if (/^(?:playstation(?: [12])?|ps[12]|psx)$/.test(floorGamePlatform(product)))
+      prefix = prefix.replace(/\b(?:squaresoft|square soft|square enix)\s*$/, ' ');
+    if (/^\s*NM\s*\/\s*M\b/i.test(title)) prefix = prefix.replace(/^nm m\b/, ' ');
     if (/^(?:sega )?game ?gear$/.test(floorGamePlatform(product)) && /\bgame ?gear\b/i.test(title)) prefix = prefix.replace(/\bgg\b/g, ' ');
     const prefixWords = prefix.split(/\s+/).filter(Boolean);
     const unknownPrefix = prefixWords.some(word => (word === 'super' || !FLOOR_TITLE_DETAILS.test(word)) && !variantWords.includes(word)
@@ -11282,10 +11287,13 @@ function floorMixedRelease(raw,p,reviewed){
 function floorPostagePlus(raw,p,grades){
  if(!raw||!raw.includes('+')||!p||floorToyFamily(p)||floorIsHardware(p))return raw;
  if(/\b(?:console|system|controller|charger|handheld|psp[- ]?[123]\d{3}|gba sp|ds lite|3ds xl)\b/i.test(raw))return raw;
- const text=raw.replace(/(^|\s)\+(?=\s*free shipping\b)/gi,(match,space,i,s)=>{
-   const tail=s.slice(i+match.length).replace(/^\s*free shipping\b/i,'');
+ const text=raw.replace(/(^|\s)\+(?=\s*(?:free shipping|\d{1,2}[ -]?(?:yr|year)s? warranty|factory sealed)\b)/gi,(match,space,i,s)=>{
+   const suffix=s.slice(i+match.length);
+   if (/^\s*factory sealed\b/i.test(suffix) && !/\bbrand new\s*$/i.test(s.slice(0,i))) return match;
+   const tail=suffix.replace(/^\s*(?:free shipping|\d{1,2}[ -]?(?:yr|year)s? warranty|factory sealed)\b/i,'');
    if(!/^[a-z0-9\s.,!()-]*$/i.test(tail))return match;
    const ending=norm(tail);
+   if (/^playstation ([1-5]) ps\1$/.test(ending) && floorAmazonPlatformConfirmed({title:ending},p)) return space;
    if(!ending||/^(?:cib|complete|used|tested)$/.test(ending))return space;
    const plain=/^(?:(?:nintendo|sega|sony|microsoft) )?(?:wii(?: u)?|switch|gamecube|game cube|game ?boy(?: advance| color)?|gba|gbc|nes|snes|n64|3ds|ds|psp|ps ?vita|ps[1-5]|playstation [1-5]|xbox(?: 360| one)?|dreamcast|genesis|saturn)$/;
    return plain.test(ending)&&floorAmazonPlatformConfirmed({title:ending},p)?space:match;

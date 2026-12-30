@@ -11,6 +11,30 @@ const sale = (itemId,title,amount) => ({itemId,title,soldUnits:1,recordType:'sin
 const game = name => ({product:{id:'1234','product-name':name,'console-name':'Playstation 2','cib-price':3000},
   condition:'cib',sales:{cib:[]},amazon:{found:false},quickPricingEnabled:true});
 (async()=>{
+  // Seller credits and condition notes can be part of a single game.
+  // A separate title or accessory must still fail before verification.
+  for(const [name,platform,grade,good,bad] of [
+    ['Kingdom Hearts','Playstation 2','cib',
+      'CIB Squaresoft Kingdom Hearts PlayStation 2 PS2 2002 EXCELLENT DISC W/ REG CARD',
+      'CIB Squaresoft Kingdom Hearts II PlayStation 2 PS2 2005'],
+    ['Final Fantasy VII','Playstation','cib',
+      'SquareSoft Final Fantasy VII PS1 CIB Complete',
+      'Xenogears + SquareSoft Final Fantasy VII PS1 CIB Complete'],
+    ['Tekken 3','Playstation','cib',
+      'NM/M💿 Tekken 3 Complete w/ Reg Card EX Refurb + 1yr Warranty PlayStation 1 PS1',
+      'NM/M💿 Tekken 3 Complete + Tekken 2 + 1yr Warranty PlayStation 1 PS1'],
+    ['Tekken 4','Playstation 2','cib','Tekken 4 PS2 Complete + 1 Year Warranty',
+      'Tekken 4 PS2 Complete + Controller + 1 Year Warranty'],
+    ['Prince of Persia The Sands of Time','Playstation 2','new',
+      'Prince of Persia: The Sands of Time PlayStation 2 PS2 Brand New + Factory Sealed',
+      'Prince of Persia: The Sands of Time PlayStation 2 PS2 Brand New + Factory Sealed Warrior Within']
+  ]) {
+    ctx.testGame={'product-name':name,'console-name':platform};
+    for(const title of [good,bad]) {
+      ctx.testRow={title,count:1,id:'123456789123',isoDate:day,price:3000};
+      assert.equal(run("compCandidate(testRow,testGame,'"+grade+"')"),title===good,title);
+    }
+  }
   // A named retail bundle is a single release. Missing cosmetics don't
   // change the opened game's grade or establish that a disc is missing.
   for (const pack of ['Deep Freeze','Darkfire']) {
