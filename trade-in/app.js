@@ -6346,6 +6346,7 @@ function floorRankedEvidence(result, shortSearch) {
 // flight. A search row uses item price, a displayed row includes postage.
 function floorNewOfferEvidence(cur, sale) {
   if (!sale.directEbay || !sale.id || !sale.date || !sale.title || !(sale.itemPrice > 0)) return false;
+  if (cur.compStruck?.has?.(compOfferKey(sale.id,sale.date,sale.itemPrice))) return true;
   const raw = { ...sale, price:sale.itemPrice };
   for (const page of [cur.directEbay, cur.directEbay?.standard]) {
     if (page?.result?.state !== 'ready') continue;
@@ -7607,7 +7608,11 @@ function compPostage(card, item) {
   }
 }
 
-async function compSearch(product, condition, stopped, signal, request = api, activity = ()=>{}, onBackup = ()=>{}) {
+// The displayed asking price of an accepted offer is negative evidence,
+// even when that card never makes the shortlist. Key by item, day and
+// item-only cents so a different transaction or actual offer can still pass.
+const compOfferKey = (id,date,price) => id+'|'+date+'|'+price;
+async function compSearch(product, condition, stopped, signal, request = api, activity = ()=>{}, onBackup = ()=>{}, struck = new Set()) {
   const read = async body => {
     if (stopped()) throw Error('Cancelled');
     const response = await request('floor/compsniper',{method:'POST',body,signal});
@@ -7630,6 +7635,13 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
         if (!/^\d{9,15}$/.test(item.itemId) || typeof item.title !== 'string'
             || item.sellerUsername != null && typeof item.sellerUsername !== 'string' || !item.endedAt || floorSaleDateProblem(item.endedAt,today)
             || item.endedAt < cutoff || !/^\d{1,6}(?:\.\d{1,2})?$/.test(item.soldPrice)) continue;
+        if (item.bestOfferAccepted === true) {
+          const ask = Math.round(Number(item.soldPrice)*100);
+          struck.add(compOfferKey(item.itemId,item.endedAt,ask));
+          // History can display the next UTC date for the same transaction.
+          const next = new Date(Date.parse(item.endedAt)+86400000).toISOString().slice(0,10);
+          struck.add(compOfferKey(item.itemId,next,ask));
+        }
         listings.set(item.itemId,item);
       }
       return;
@@ -7639,7 +7651,8 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     grouped += rows.filter(row=>row.count>1).length;
     for (const row of rows) {
       if (body.backup ? row.isoDate >= cutoff || row.isoDate < oldest : row.isoDate < cutoff) continue;
-      if (compCandidate(row,product,condition,listings.get(row.id)) && !matches.has(row.id)) matches.set(row.id,row);
+      if (!struck.has(compOfferKey(row.id,row.isoDate,row.price))
+          && compCandidate(row,product,condition,listings.get(row.id)) && !matches.has(row.id)) matches.set(row.id,row);
     }
     return !!data.hasNextPage;
   };
@@ -7676,6 +7689,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
       }
     }
     card.compRanked = true;
+    if (struck.has(compOfferKey(card.id,card.date,card.price))) card.unpricedOffer = true;
     ranked.push(card);
   }
   ranked.sort(rank);
@@ -7744,7 +7758,8 @@ async function compPrimary(cur, progress, cancelled, request) {
       return reply;
     };
     const activity = () => cur.marketWindow?.activity?.();
-    const result = await compSearch(cur.product,condition,stopped,signal,forProduct(cur.product),activity,onBackup);
+    const struck = cur.compStruck = new Set();
+    const result = await compSearch(cur.product,condition,stopped,signal,forProduct(cur.product),activity,onBackup,struck);
     if (stopped()) return true;
     if (!result) return false;
     state.result = result;
@@ -7752,7 +7767,7 @@ async function compPrimary(cur, progress, cancelled, request) {
     // Edition and standard scans use independent product filters, sharing server data.
     const standard = floorStandardGame(cur.product);
     if (standard) {
-      const base = await compSearch(standard,condition,stopped,signal,forProduct(standard),activity,onBackup);
+      const base = await compSearch(standard,condition,stopped,signal,forProduct(standard),activity,onBackup,struck);
       if (stopped()) return true;
       if (!base) return false;
       state.standard = {result:base};
@@ -9487,6 +9502,7 @@ function floorSales(cur = floorCur, previewMatches = false) {
     const aiTitleMatch = floorAiTitleMatch(cur, s, false, titleIssue);
     const reconsider = aiTitleMatch || previewMatches && FLOOR_AI_AMBIGUOUS.has(titleIssue);
     let mismatch = floorSaleDateProblem(s.date, today)
+      || (cur.compStruck?.has?.(compOfferKey(floorSaleKey(s),s.date,s.itemPrice ?? s.price)) && 'Accepted offer — advertised price excluded')
       || (s.date && s.date < oldest && 'Older than three years')
       || (reconsider ? floorSaleListingMismatch(s, cur.product, s.title, true) : titleIssue) || (!loosePhoto && looseIssue)
       || (s.conditionUnknown && !loosePhoto ? 'Packaging/condition unconfirmed — review' : null) || floorAiMismatch(cur, s, false);
@@ -13928,6 +13944,7 @@ function floorUnverifiedBasis(cur = floorCur, inspected = null, confirmedRanked 
   // A variant and its standard reference share the same item-check run.
   // An unchecked standard sale cannot raise a price after that run stopped.
   const baseCur = { ...standard, condition: cur.condition, pick: null, typed: null, manualMissing: false,
+    compStruck:cur.compStruck,
     targetedEbay: cur.targetedEbay,
     directEbay: floorComparisonEvidence(cur.directEbay?.timedOut ? { ...cur.directEbay.standard, timedOut: true } : cur.directEbay?.standard, cur.directEbay),
     amazon: cur.amazon?.standard || (cur.amazon?.error ? { error: cur.amazon.error } : { found: false }) };

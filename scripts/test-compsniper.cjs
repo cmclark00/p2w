@@ -292,6 +292,9 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   const offer=ranked.at(-1);
   Object.assign(offer,{acceptedOfferPriceStatus:'found',acceptedOfferPrice:'37.50',acceptedOfferPriceCurrency:'USD'});
   assert.equal((await adaptive()).sales.find(c=>c.id===offer.itemId).price,3750);
+  offer.acceptedOfferPrice=offer.soldPrice;
+  assert.ok(!(await adaptive()).sales.some(c=>c.id===offer.itemId),'Repeating the struck ask is not a confirmed offer');
+  offer.acceptedOfferPrice='37.50';
   offer.acceptedOfferPriceCurrency='CAD';
   assert.ok(!(await adaptive()).sales.some(c=>c.id===offer.itemId));
   assert.ok(events[0].sort==='ranked');

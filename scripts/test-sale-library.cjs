@@ -91,6 +91,30 @@ const register=()=>{
     assert.ok(!result[0].savedProof && result[0].savedConflict);
   }
   assert.equal(b.run('saleBookMerge(cur,[plainCard]).length'),1);
+  // The old receipt must not restore a struck asking price, even when the
+  // hidden offer is the only ranked hit and the search falls back.
+  const searchOffer=async (changes={},history=[])=>{
+    b.ctx.offered={...fixture.item,itemId:stored[0].id,title:stored[0].title,endedAt:stored[0].date,bestOfferAccepted:true,...changes};
+    b.ctx.query=async(route,{body})=>{
+      assert.equal(route,'floor/compsniper');
+      return {cached:true,data:body.sort==='ranked'?{items:[b.ctx.offered]}:
+        {source:'ebay_sold_history',displayCurrency:'USD',results:history}};
+    };
+    b.run("var probe={...cur,researchRequested:true,directEbay:null}");
+    await b.run('compPrimary(probe,()=>{},()=>false,query)');
+    return b.run('floorSales(probe)');
+  };
+  assert.equal((await searchOffer()).length,0);
+  assert.ok(b.run("floorSales({...probe,directEbay:{result:{state:'ready',sales:[{...plainCard,price:5499}]}}})[0].odd"));
+  assert.equal((await searchOffer({soldPrice:'69.99'}))[0].savedProof.state,'sold');
+  assert.equal((await searchOffer({endedAt:'2024-01-01'}))[0].savedProof.state,'sold');
+  const cash=amount=>({currency:'USD',amount});
+  const history=price=>[{itemId:stored[0].id,title:stored[0].title,soldUnits:1,lastSoldDate:stored[0].date,recordType:'single_unit_listing',
+    averageSoldPrice:cash(price),soldPrice:cash(price),totalSales:cash(price),averageShipping:cash('0.00')}];
+  assert.equal((await searchOffer({},history('54.99'))).length,0);
+  const lower=await searchOffer({},history('41.00'));
+  assert.equal(lower[0].itemPrice,4100);
+  assert.ok(!lower[0].savedProof);
   b.run("cur.saleBook.rows[0].date='2020-01-01'");
   assert.equal(b.run('floorSales(cur).length'),0);
   assert.ok(routes.every(x=>x==='floor/sale-library'));
