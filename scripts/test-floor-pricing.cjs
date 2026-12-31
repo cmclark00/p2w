@@ -4284,6 +4284,19 @@ test('boxed games cannot drive loose pricing, including the Splatterhouse 3 scre
   assert.equal(invoke('floorEbayResult', ebaySale, product, { id: '123456789012', title: boxed, state: 'sold', price: 14500 }, 'loose').state, 'mismatch');
 });
 
+test('missing packaging at the end of a sold title cannot verify CIB', () => {
+  for (const [name, platform] of [['Mario Kart 8 Deluxe','Nintendo Switch'], ['Tekken 4','Playstation 2'], ['Tekken 3','Playstation']]) {
+    const product = { ...item, 'product-name': name, 'console-name': platform };
+    const sale = { title: name, price: 4400, url: 'https://www.ebay.com/itm/123456789012' };
+    for (const suffix of ['Case missing!', 'Box is missing', 'Case and manual are missing', 'Packaging missing']) {
+      const title = name + ' ' + suffix;
+      assert.equal(invoke('floorEbayResult', sale, product, { id: '123456789012', title, state: 'sold', price: 4400 }, 'cib', true).state, 'mismatch', title);
+    }
+    for (const suffix of ['With original case', 'Case missing manual', 'Case is missing inserts'])
+      assert.equal(invoke('floorExplicitLooseMedia', name + ' ' + suffix, product), false, suffix);
+  }
+});
+
 test('printed pack-ins do not drive loose pricing but remain valid CIB evidence', () => {
   const product = { ...item, 'product-name': 'PaRappa the Rapper', 'console-name': 'Playstation', 'loose-price': 9004 };
   const title = 'PaRappa the Rapper (Sony PlayStation 1 PS1 1997) WITH POSTER. TESTED GREAT!';

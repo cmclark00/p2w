@@ -4447,6 +4447,8 @@ function floorGameFaultMismatch(title, product) {
 function floorExplicitLooseMedia(title, product) {
   const label = (' ' + norm(title) + ' ').replace(' ' + norm(product['product-name']) + ' ', ' ')
     .replace(/\bnot loose\b|\bloose (?:hinge|tab|seal|shrink|wrap|manual|insert|in (?:the )?case)\b/g, ' ');
+  // Stop at the end so "case missing manual" still describes a copy with a case.
+  if (/\b(?:case|box|packaging)(?: and manual)? (?:is |are )?missing\s*$/.test(label)) return true;
   if (/\b(?:no|without|missing) (?:the )?(?:(?:original|game|retail|jewel) )?(?:case|box|packaging)\b(?! (?:damage|wear|scratches|cracks|defects|issues|art|manual|inserts?)\b)|\b(?:case|box|packaging)(?: and manual)? (?:is |are )?(?:not included|absent)\b/.test(label)) return true;
   if (FLOOR_MEDIA_ALONE.test(label) || FLOOR_LOOSE_DISC_SET.test(title) || FLOOR_LOOSE_DISC_LIST.test(title) || floorLooseCard(label, product) || /\bloose\b/.test(label) && !/\b(?:cib|in (?:the )?(?:box|case)|sealed|inside)\b/.test(label)) return true;
   return false;
