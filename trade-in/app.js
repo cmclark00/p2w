@@ -10590,6 +10590,11 @@ function floorCollectionExtra(title, product) {
 function floorNamedGameBundle(title, product) {
   if (floorToyFamily(product) || floorIsHardware(product)) return false;
   const name = product?.['product-name'] || '';
+  // A leading quantity before a platform counts copies, unlike a seller's
+  // available inventory or a number inside a game name such as 4x4 Evolution.
+  const copies = /^\s*(?:[2-9]|[1-9]\d+)\s*[x×]\s+(?:-\s*)?(.+)/i.exec(title);
+  if (copies && !/^\d+\s*[x×]/i.test(name)
+    && FLOOR_PLATFORMS.some(re => new RegExp('^(?:'+re.source+')').test(norm(copies[1])))) return true;
   if (/\/\s*(?:another|extra|additional) games?\b/i.test(title) && !/\b(?:another|extra|additional) games?\b/i.test(name)) return true;
   if (/\b(?:collection|compilation|anthology|trilogy|bundle)\b/i.test(name)) return floorCollectionExtra(title, product);
   const core = floorTitleWords(floorVariantName(product));

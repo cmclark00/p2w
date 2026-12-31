@@ -5346,6 +5346,19 @@ test('impossible supplied dates stay visible but cannot drive pricing or count a
   assert.equal(invoke('floorEbayPageSales',{sales:[{...sale,date:'2024-02-29'}]}).length,1);
 });
 
+test('leading copy counts before a platform remain lots after title review', () => {
+  for (const [name,platform,title] of [['Donkey Kong 64','Nintendo 64','4 x N64 Donkey Kong 64'],
+    ['Tekken 3','Playstation','2× PS1 Tekken 3 CIB'],['Tekken 4','Playstation 2','3x PS2 Tekken 4']]) {
+    const p={'product-name':name,'console-name':platform};
+    for (const reviewed of [false,true])
+      assert.ok(invoke('floorSaleListingMismatch',{title},p,title,reviewed),title);
+    for (const single of [name+' CIB',name+' CIB 5 sold', '1 x '+platform+' '+name])
+      assert.equal(invoke('floorNamedGameBundle',single,p),false,single);
+  }
+  for (const name of ['4x4 Evolution','Mega Man X4','4 X 4 EVO'])
+    assert.equal(invoke('floorNamedGameBundle',name+' PS2',{'product-name':name,'console-name':'Playstation 2'}),false,name);
+});
+
 test('reviewed Switch game titles cannot override console evidence', () => {
   const p={'product-name':'Mario Kart 8 Deluxe','console-name':'Nintendo Switch'};
   for (const title of ['Nintendo Switch with Neon Blue and Red Joy‑Con Mario Kart 8 Deluxe [OPEN BOX]',
