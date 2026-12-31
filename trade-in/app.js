@@ -10838,8 +10838,9 @@ function floorTitleIdentityMismatch(title, product) {
     if (/^(?:rainbow|ghost|splinter|division|endwar|hawx)\b/.test(core.join(' '))) prefix = prefix.replace(/\btom clancy\b/g, ' ');
     if (/^(?:civilization|pirates|railroads|alpha centauri)\b/.test(core.join(' '))) prefix = prefix.replace(/\bsid meier\b/g, ' ');
     prefix = prefix.replace(/\bdisney(?: pixar)?\b/g, ' ');
-    // Publisher credits can immediately precede the PS1/PS2 game name.
+    // Publisher credits can immediately precede the game name.
     // Keep all other prefix words and the entire suffix for sequel checks.
+    if (core[0] === 'fallout') prefix = prefix.replace(/\bbethesda\s*$/, ' ');
     if (/^(?:playstation(?: [12])?|ps[12]|psx)$/.test(floorGamePlatform(product)))
       prefix = prefix.replace(/\b(?:squaresoft|square soft|square enix)\s*$/, ' ');
     if (/^\s*NM\s*\/\s*M\b/i.test(title)) prefix = prefix.replace(/^nm m\b/, ' ');

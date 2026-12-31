@@ -3624,6 +3624,20 @@ test('shared title matcher rejects other games containing the selected name, inc
   assert.equal(invoke('floorListingMismatch',wrong[0],{...product,'product-name':'Nightmare Creatures'}),null,'The full selected title still matches');
 });
 
+test('Bethesda before Fallout retains edition, title and grade checks', () => {
+  const game = { ...item, 'product-name':'Fallout 76 [Tricentennial Edition]', 'console-name':'Xbox One' };
+  const base = 'Bethesda Fallout 76 Tricentennial Edition';
+  for (const [title, grade, condition] of [[base+' (M) Xbox One 2018 CIB Manual','Pre-Owned','cib'],[base+' Xbox One *New Sealed*','Brand New','new']]) {
+    const row = {title,grade,count:1,price:1299,isoDate:invoke('floorSaleAgeWindow').today,id:'123456789012'};
+    assert.ok(invoke('compCandidate',row,game,condition),title);
+    assert.ok(invoke('floorSaleListingMismatch',row,{...game,'product-name':'Fallout 76'}),title);
+    assert.ok(invoke('floorSaleListingMismatch',{title:'Skyrim '+title},game),title);
+  }
+  for (const title of ['Bethesda Fallout 4 Xbox One',base+' PS4',base+' Xbox One Case Only'])
+    assert.ok(invoke('floorSaleListingMismatch',{title},game),title);
+  assert.ok(invoke('floorOdd',{title:base+' Xbox One New Sealed'},'cib',null,game));
+});
+
 test('seller descriptions and PS4 upgrade wording do not create another title or PS5 copy', () => {
   const product={...item,'product-name':'Wanted: Dead'};
   for(const title of ['Wanted: Dead ~ Playstation 4 Videogame - mint FREE US SHIPPING',
