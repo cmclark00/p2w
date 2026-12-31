@@ -333,6 +333,7 @@ test('Loose game cards include Vita and explicit cartridge-only typos without re
     ['Shining Force II','Sega Genesis','Sega Genesis','CARTRIGE ONLY!!! HAS LABEL DAMAGE'],
     ['Kirbys Dream Land 2','GameBoy','GameBoy','Catridge Only'],
     ['Wario Land 3','GameBoy Color','GBC','Cartrigde-only'],
+    ['Donkey Kong 64','Nintendo 64','(Nintendo 64 N64, 1999)','Cartrifge Only'],
     ['Gravity Rush','Playstation Vita','PS Vita','Game Only'],
     ['Tearaway','Playstation Vita','Sony PlayStation Vita','Game Only']
   ]) {

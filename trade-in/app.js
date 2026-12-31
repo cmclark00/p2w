@@ -4369,7 +4369,7 @@ function floorXboxDiscLabel(title, product) {
   return title.replace(/\bcross[ -]?gen(?:eration)?\s+bundle(?:\s+edition)?\b/i,' ');
 }
 function floorMediaLabel(title, product) {
-  let text = String(title || '').replace(/\b(?:cartrige|catridge|cartrigde|cartridge)[ -]+only\b/gi,'cartridge only');
+  let text = String(title || '').replace(/\b(?:cartrige|catridge|cartrigde|cartrifge|cartridge)[ -]+only\b/gi,'cartridge only');
   // "Game (Only Played Once)" describes usage. Keep "Game Only,
   // Played Once" and other explicit loose-media claims intact.
   text = text.replace(/\b(game|cart|cartridge|card|dis[ck]s?|umd|cd)\s+\(?only(?=\s+(?:played|opened|tested|used)\s+(?:once|twice|(?:one|two|a few|\d+) times?)\b)/gi,'$1 ');
