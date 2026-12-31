@@ -9321,6 +9321,10 @@ function floorLoosePhotoCandidate(cur) {
   }
   return null;
 }
+// Imported and ranked rows can spell the same username differently.
+function floorSellerKey(row) {
+  return typeof row.compSeller === 'string' ? row.compSeller.trim().toLowerCase() : '';
+}
 // The helper supplies listing IDs and locations, not seller account IDs.
 // Treat repeated listing details as one source for the high-price exception.
 // Country-only locations are shared across much of the entire search.
@@ -9330,7 +9334,8 @@ function floorHighSourceKeys(row) {
   const location = place.length >= 3 ? place.join(',') : '';
   const amounts = new Set([row.price, row.itemPrice ?? row.price]);
   const keys = [];
-  if (row.compSeller) keys.push(JSON.stringify(['seller',row.compSeller]));
+  const seller = floorSellerKey(row);
+  if (seller) keys.push(JSON.stringify(['seller',seller]));
   for (const amount of amounts) {
     if (title) keys.push(JSON.stringify(['title', title, amount]));
     if (location) keys.push(JSON.stringify(['place', location, amount]));
@@ -9792,7 +9797,9 @@ function floorSales(cur = floorCur, previewMatches = false) {
       || row.searchVerification?.state === 'offer' || !(row.date >= cutoff && row.date <= today)
       || (!floorAllowsOverseasSellers(cur.product) && floorSaleLocation(row) === 'outside-north-america')) continue;
     // Compare to the higher delivered amount, so the threshold is symmetric.
+    const seller = floorSellerKey(row);
     const peer = sales.find(other => !other.odd && other.price <= pcLimit && other.verification?.state === 'sold'
+      && !other.verification.inferredStatus && (!seller || seller !== floorSellerKey(other))
       && !other.shippingConflict && (!other.directEbay || other.shipping != null)
       && !other.verification.textSupport && other.verification.price === (other.itemPrice ?? other.price)
       && other.date >= cutoff && other.date <= today && floorSaleKey(other) !== floorSaleKey(row)

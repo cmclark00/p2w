@@ -5681,6 +5681,11 @@ test('Kingdom Hearts repeated high listings cannot corroborate each other across
   assert.equal(invoke('floorBasis',x).basis,4498,'same detailed location and price');
   results[sales[2].id].sellerCountry='United States';
   assert.equal(invoke('floorBasis',x).sale.pcMultiUnits,25,'different title and no shared city');
+  sales[0].compSeller=sales[1].compSeller='store-a';
+  sales[2].compSeller=' Store-A ';
+  assert.equal(invoke('floorBasis',x).basis,4498,'mixed-case seller cannot corroborate their own listing');
+  sales[2].compSeller='store-b';
+  assert.equal(invoke('floorBasis',x).sale.pcMultiUnits,25);
   results[sales[2].id].state='sold';
   assert.equal(invoke('floorBasis',x).sale.pcSupport,2,'one independent peer cannot turn repeats into three sales');
   assert.ok(invoke('floorBasis',x).ebayReview);
