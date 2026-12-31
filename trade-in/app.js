@@ -10617,6 +10617,17 @@ function floorNamedGameBundle(title, product) {
   const contents = /^(?:soundtracks?|music|cds?|slipcovers?|stickers?|art|books?|steelbook|postcards?|patches|pins?|inlays?|inlay|artwork|cover|covers)$/;
   // "Super" can start another game's name, not just the Super Nintendo platform.
   const titleWord = word => !!word && (word === 'super' || !FLOOR_TITLE_DETAILS.test(word)) && !contents.test(word) && !/^\d+$/.test(word);
+  // Two different titles can precede the selected game in a comma list.
+  // Require a shared name word and distinct title words, not packaging notes.
+  if (at >= 2 && /,.*,/.test(joined) && !name.includes(',')) {
+    const fields = joined.split(',').map(floorTitleWords);
+    const index = fields.findIndex(hasName);
+    if (index >= 2) {
+      const [a,b] = fields.slice(index-2,index).map(words => words.filter(w => titleWord(w)
+        && /^[a-z]{2,}$/.test(w) && !/^(?:original|factory|excellent|condition|tested|working|cleaned|complete|shipping|sealed|manual|inserts?|case|authentic|mint|owner|seller|free|fast)$/.test(w)));
+      if (a.some(w => w.length >= 4 && b.includes(w)) && a.some(w => !b.includes(w)) && b.some(w => !a.includes(w))) return true;
+    }
+  }
   // Two installments can have different subtitles under the same series.
   // Compare the first differing word after a repeated franchise on either
   // side of a join. Ignore a repeated title, packaging and platform details.

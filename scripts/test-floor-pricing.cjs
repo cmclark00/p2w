@@ -5346,6 +5346,21 @@ test('impossible supplied dates stay visible but cannot drive pricing or count a
   assert.equal(invoke('floorEbayPageSales',{sales:[{...sale,date:'2024-02-29'}]}).length,1);
 });
 
+test('two different game names before the selected title survive review as a lot', () => {
+  for (const [name,platform,title] of [
+    ['Mario Kart 8 Deluxe','Nintendo Switch','Super Mario 3D All-Stars, Super Smash Bros. Ultimate, Mario Kart 8 Deluxe'],
+    ['Donkey Kong 64','Nintendo 64','Dr Mario, Paper Mario, Donkey Kong 64'],
+    ['Tekken 4','Playstation 2','Metal Gear Solid, Metal Gear Rising, Tekken 4 PS2']
+  ]) {
+    const p={'product-name':name,'console-name':platform};
+    assert.ok(invoke('floorSaleListingMismatch',{title},p,title,true),title);
+    for (const prefix of ['Original case, original manual, ', 'Excellent condition, fast shipping, ', 'NTSC-U, USA, '])
+      assert.equal(invoke('floorNamedGameBundle',prefix+name,p),false,prefix);
+  }
+  const name='The Good, the Bad, and the Ugly';
+  assert.equal(invoke('floorNamedGameBundle',name,{'product-name':name,'console-name':'Playstation'}),false);
+});
+
 test('leading copy counts before a platform remain lots after title review', () => {
   for (const [name,platform,title] of [['Donkey Kong 64','Nintendo 64','4 x N64 Donkey Kong 64'],
     ['Tekken 3','Playstation','2× PS1 Tekken 3 CIB'],['Tekken 4','Playstation 2','3x PS2 Tekken 4']]) {
