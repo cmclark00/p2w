@@ -1102,6 +1102,20 @@ test('Quick pricing retains its own region but conflicting labels override it', 
     assert.equal(invoke('floorListingMismatch',title+' ESRB E',us),null);
   }
 });
+test('bare case replacements stay distinct from games with replacement cases', () => {
+  for (const [name,platform,tag] of [['Tekken 3','Playstation','PS1'],['Tekken 4','Playstation 2','PS2'],
+    ['Mario Kart 8 Deluxe','Nintendo Switch','Nintendo Switch'],['Halo Campaign Evolved','Xbox Series X','Xbox Series X']]) {
+    const p={'product-name':name,'console-name':platform};
+    for (const suffix of ['Case Replacement','Replacement Case','Replacement Game Case','Replacement Case and Manual']) {
+      const title=name+' '+tag+' '+suffix;
+      for (const reviewed of [false,true])
+        assert.ok(invoke('floorSaleListingMismatch',{title},p,title,reviewed),title);
+    }
+    for (const suffix of ['With Replacement Case','CIB Replacement Case','Game with Original Case','Disc with Replacement Case'])
+      assert.equal(invoke('floorBarePackaging',name+' '+tag+' '+suffix,p),null,suffix);
+  }
+});
+
 test('terminal game disclaimers exclude packaging without rejecting condition notes', () => {
   for (const [name,platform] of [['Tekken 3','Playstation'],['Metal Gear Solid 2','Playstation 2'],['Diddy Kong Racing DS','Nintendo DS']]) {
     const product={'product-name':name,'console-name':platform};

@@ -11633,8 +11633,15 @@ function floorBarePackaging(title,product) {
   const name=norm(floorVariantName(product));
   if(!name||!(' '+norm(title)+' ').includes(' '+name+' '))return null;
   let rest=(' '+norm(title)+' ').replace(' '+name+' ',' ');
+  if (/^xbox series [xs]$/.test(floorGamePlatform(product)))
+    rest=rest.replace(/\bxbox series [xs]\b/g,' ');
   for(const re of FLOOR_PLATFORMS)if(re.test(floorGamePlatform(product)))rest=rest.replace(new RegExp(re.source,'g'),' ');
   rest=rest.replace(/\b(?:sony|sega|nintendo|microsoft|original|oem|authentic|and|instruction)\b/g,' ').trim().replace(/\s+/g,' ');
+  // A replacement sold by itself can omit "only". Preserve explicit
+  // game evidence and titles describing a game with a replacement case.
+  if (/^(?:replacement (?:game )?(?:case|box)|(?:case|box) replacement)(?: (?:manual|booklet|artwork|insert|cover art))*$/.test(rest)
+      && !/[+&]\s*replacement\b/i.test(title))
+    return 'Packaging listed, game unconfirmed - review';
   if(/\bbox art\b/.test(rest) && /^(?:(?:box art|case|manual|booklet|only|insert|inlay)(?: |$))+$/.test(rest))
     return 'Cover art listed, game unconfirmed';
   if(/\b(?:case|box)\b/.test(rest)&&/\b(?:artwork|cover art|inlay|insert)\b/.test(rest)
