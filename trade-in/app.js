@@ -7731,11 +7731,14 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   const keyword = floorEbaySearchQuery(product).replace(/&/g,' ').replace(/\s+/g,' ').trim();
   const matches = new Map(), listings = new Map(), sales = [];
   const {today,cutoff,oldest} = floorSaleAgeWindow();
-  // A ranked listing may be dated one day earlier than the transaction
-  // in Sold History. Keep this evidence separate from eligible searches.
+  // Keep older ranked metadata separate from recent candidates. Only a
+  // matching Sold History transaction can admit a backup sale. Its ranked
+  // date may be one day earlier, even at the three-year boundary.
   const priorDay = new Date(Date.parse(cutoff)-86400000).toISOString().slice(0,10);
-  const boundary = new Map();
-  const historyListing = row => listings.get(row.id) || (row.isoDate===cutoff ? boundary.get(row.id) : undefined);
+  const firstEvidence = new Date(Date.parse(oldest)-86400000).toISOString().slice(0,10);
+  const olderEvidence = new Map();
+  const historyListing = row => listings.get(row.id) || (row.isoDate<=cutoff
+    ? olderEvidence.get(row.id)?.find(item=>compRankedMatch(item,row.id,row.title,row.isoDate)) : undefined);
   let pages = 0, scanned = 0, grouped = 0, cached = 0, failed = false, more = false, backup = false;
   // Flag bad rows for review without turning a healthy page into a retry.
   let malformed = false;
@@ -7754,11 +7757,11 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
           malformed=true;
           continue;
         }
-        if (item.endedAt < priorDay) continue;
+        if (item.endedAt < firstEvidence) continue;
         // A malformed offer flag cannot establish a full-price sale.
         const ambiguous=item.bestOfferAccepted!=null && typeof item.bestOfferAccepted!=='boolean';
         if (ambiguous) malformed=true;
-        remember(item.itemId,{date:item.endedAt,title:item.title,grade:item.condition,
+        if (item.endedAt>=priorDay) remember(item.itemId,{date:item.endedAt,title:item.title,grade:item.condition,
           seller:item.sellerUsername?.trim().toLowerCase(),sellerCountry:item.itemLocation,locationSource:'ebay-located-in',
           price:ambiguous || item.bestOfferAccepted===true ? null : compAmountCents(item.soldPrice)});
         if (ambiguous || item.bestOfferAccepted === true) {
@@ -7768,8 +7771,10 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
           const next = new Date(Date.parse(item.endedAt)+86400000).toISOString().slice(0,10);
           struck.add(compOfferKey(item.itemId,next,ask));
         }
-        if (item.endedAt===priorDay) boundary.set(item.itemId,item);
-        else listings.set(item.itemId,item);
+        if (item.endedAt<cutoff) {
+          if (!olderEvidence.has(item.itemId)) olderEvidence.set(item.itemId,[]);
+          olderEvidence.get(item.itemId).push(item);
+        } else listings.set(item.itemId,item);
       }
       return;
     }
@@ -7886,7 +7891,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     // never recycle a recent ranked ID as a different, older transaction.
     const older = () => [...matches.values()].filter(r=>r.isoDate<cutoff && !listings.has(r.id))
       .sort((a,b)=>b.isoDate.localeCompare(a.isoDate))
-      .map(r=>compSearchCard(r,null,condition)).filter(eligible).slice(0,3);
+      .map(r=>compSearchCard(r,historyListing(r),condition)).filter(eligible).slice(0,3);
     if (await optional(history) && older().length < 3) await optional({...history,page:2});
     sales.push(...older());
   }

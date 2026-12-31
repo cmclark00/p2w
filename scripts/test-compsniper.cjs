@@ -74,6 +74,22 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
     const sparse=await lookup({},[],['2024-02-07','2024-02-06'].map((lastSoldDate,i)=>({...single,lastSoldDate,itemId:String(123456789100+i)})));
     assert.equal(sparse.backup,true);
     assert.deepEqual(Array.from(sparse.sales,s=>s.date),['2024-02-07']);
+    // Metadata and struck asks still matter for independently returned
+    // backup transactions. Older ranked results cannot enter on their own.
+    for (const [lastSoldDate,endedAt] of [['2026-11-08','2026-11-08'],
+      ['2026-11-08','2026-11-07'],['2025-01-01','2024-12-31'],['2024-02-07','2024-02-06']]) {
+      const backup=[{...single,lastSoldDate}];
+      assert.equal(await lookup({endedAt},[],[]),null);
+      assert.equal(await lookup({endedAt,bestOfferAccepted:true},[],backup),null);
+      assert.equal(await lookup({endedAt,itemLocation:'Australia'},[],backup),null);
+      assert.equal(await lookup({endedAt,condition:'Brand New'},[],backup),null);
+      const valid=await lookup({endedAt,bestOfferAccepted:true,soldPrice:'24.99'},[],backup);
+      assert.equal(valid.backup,true);
+      assert.equal(valid.sales[0].price,1499);
+      assert.equal(valid.sales[0].shipping,0);
+      assert.equal(valid.sales[0].sellerCountry,'United States');
+      assert.equal((await lookup({endedAt,title:title+' other'},[],backup)).sales[0].shipping,null);
+    }
     // Old repeats of a current listing must not consume one of three backup slots.
     const old=(i,condition)=>({...single,itemId:String(+single.itemId+i),lastSoldDate:'2026-05-05',condition});
     const paged=async(first,expectedPages)=>{
