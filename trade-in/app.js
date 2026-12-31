@@ -7310,7 +7310,10 @@ function floorUnreadableKey(sale) {
 function floorUnreadableOriginal(result) {
   return result?.source === 'browser-helper' && result.state === 'unknown' && !result.id && !result.reason;
 }
-function floorRememberOriginal(sale, result) {
+function floorRememberOriginal(sale, result, helperRead) {
+  // An inconclusive detail lookup is not a successful browser read. Keep
+  // the original timestamp so repeated scans cannot extend the pause.
+  if (result?.reason==='detail-unconfirmed' && floorUnreadableOriginal(helperRead)) result=helperRead;
   const key = floorUnreadableKey(sale);
   if (!key || result?.recentlyUnreadable) return;
   if (result?.id === floorSaleKey(sale)) floorUnreadableItems.delete(key);
@@ -8817,7 +8820,7 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
       const value = await reviewFloorEbaySale(cur, cur, sale, result, cancelled);
       if (hidden()) return checks;
       if (!cancelled()) {
-        floorRememberOriginal(sale, result);
+        floorRememberOriginal(sale, result, read);
         recordSaleEvidence(cur,sale,result,value);
         replayEvent(replayScope(cur),'review',sale,{...result,...value},true);
         // A failed read may preserve a prior verdict. A dated contradiction
@@ -9568,6 +9571,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
               result = { state:'unknown', reason:'ebay-service-error' };
           }
           if (stopped() || superseded()) { delete holder.ebayChecks.results[key]; return; }
+          const helperRead = result;
           result = await compAfterHelper(cur,target,sale,result,()=>stopped() || superseded(),cur.marketWindow?.ebayController?.signal,true);
           if (stopped()) return;
           if (result?.reason === 'ebay-service-error') {
@@ -9600,7 +9604,7 @@ async function runFloorTargetedEbay(cur, progress = () => {}, cancelled = () => 
           if (hidden()) return;
           if (!stopped() && !superseded()) {
             // Never publish a failure when the alternate provider recovered the original.
-            floorRememberOriginal(sale, result);
+            floorRememberOriginal(sale, result, helperRead);
             floorStageComparisonOriginal(cur, holder, sale, result, value);
             recordSaleEvidence(target,sale,result,value);
             replayEvent(replayScope(cur,target.product),'review',sale,{...result,...value});

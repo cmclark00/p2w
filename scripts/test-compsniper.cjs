@@ -451,6 +451,23 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   await run('runFloorTargetedEbay(blocked,()=>{},()=>false,null)');
   assert.equal(paid,before,'User pause cannot trigger paid requests');
   run('floorSearchOnHold=false');
+  // A blank helper read followed by inconclusive detail is still a blank
+  // read. Repeated scans should not open the same listing again immediately.
+  let blankReads=0;
+  ctx.blankHelper={targetedAvailable:async()=>true,checkTargeted:async()=>{
+    blankReads++;
+    return {source:'browser-helper',state:'unknown',checkedAt:Math.floor(Date.now()/1000)};
+  }};
+  ctx.noProof=async()=>({cached:true,data:{}});
+  run('api=noProof;floorUnreadableItems.clear()');
+  for (let i=0;i<2;i++) {
+    ctx.repeatGame=outageGame();
+    await run('runFloorTargetedEbay(repeatGame,()=>{},()=>false,blankHelper)');
+    assert.equal(run('floorSales(repeatGame)[0].verification.state'),'unknown');
+  }
+  assert.equal(blankReads,1);
+  assert.equal(run('floorUnreadableItems.size'),1);
+  run('floorUnreadableItems.clear()');
   ctx.limited=game('Kingdom Hearts');
   let spent=0;
   ctx.counted=async()=>{spent++;return {cached:false,data:ctx.raw}};
