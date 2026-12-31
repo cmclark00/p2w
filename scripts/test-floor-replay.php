@@ -24,6 +24,12 @@ try {
     $out=comp_lookup($in,'mock',function(){throw new Exception('Unexpected lookup');},$ranked);
     expect_replay($out['cached'] && !isset($out['ranked']) && $ranked===$raw);
     replay_append($dir,replay_search($in,$out,$ranked));
+    foreach (['opened','cached','joined','failed','never',null] as $mode) {
+        $event=['scope'=>$scope,'card'=>['id'=>'123456789239'],'result'=>['helperRead'=>$mode]];
+        $helper=replay_check(['kind'=>'helper']+$event);
+        expect_replay(($helper['result']['helperRead'] ?? null)===($mode==='never'?null:$mode));
+        expect_replay(!isset(replay_check(['kind'=>'review']+$event)['result']['helperRead']));
+    }
     foreach (['helper','review'] as $kind) replay_append($dir,replay_check(['kind'=>$kind,'scope'=>$scope,
         'card'=>['id'=>'123456789239','shipping'=>656,'price'=>2500],
         'result'=>['state'=>$kind==='helper'?'unknown':'sold','photos'=>['https://i.ebayimg.com/images/g/test/s-l1600.jpg','never'],

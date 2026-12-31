@@ -41,6 +41,9 @@ function replay_check(array $in): array {
         'serviceError','paused','confirmedUnsold','unitsSold','sellerCountry','locationSource','checkedAt',
         'photoMatched','photoIssue','descriptionRead','aiNote','inferredStatus','textSupport','sharedOriginal',
         'detailStatus','detailPrice','detailUnits','shipping','looseCartridge','needsComparable']);
+    // Missing on older helpers. An unknown read is not proof of a tab opening.
+    if ($kind==='helper' && in_array($v['helperRead'] ?? null,['opened','cached','joined','failed'],true))
+        $result['helperRead']=$v['helperRead'];
     foreach (array_slice($v['photos'] ?? [],0,10) as $url) {
         if (is_string($url) && preg_match('~^https://i\.ebayimg\.com/images/g/[a-zA-Z0-9_\x7e-]{1,160}/s-l\d{2,4}\.(?:jpe?g|png|webp)$~iD',$url))
             $result['photos'][]=$url;

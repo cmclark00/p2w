@@ -7364,6 +7364,8 @@ function replayEvent(scope,kind,sale,result,manual=false,retry=false) {
       sellerCountry:sale.sellerCountry,checkHighPair:!!sale.checkHighPair};
     const fields='source id state reason statusText conditionText price title serviceError paused confirmedUnsold unitsSold sellerCountry locationSource checkedAt photoMatched photoIssue descriptionRead aiNote inferredStatus textSupport sharedOriginal detailStatus detailPrice detailUnits shipping looseCartridge needsComparable'.split(' ');
     const evidence=Object.fromEntries(fields.filter(k=>result?.[k]!=null).map(k=>[k,result[k]]));
+    if (kind==='helper' && ['opened','cached','joined','failed'].includes(result?.helperRead))
+      evidence.helperRead=result.helperRead;
     evidence.photos=(result?.savedPhotos||result?.photos||[]).filter(salePhoto).slice(0,10);
     evidence.savedDescription=result?.savedDescription?.slice(0,12000);
     void api('floor/replay',{method:'POST',keepalive:true,body:{scope,kind,card,result:evidence,manual,retry}})

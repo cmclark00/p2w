@@ -49,6 +49,15 @@ ctx.items[7].bestOfferAccepted=true;
   assert.equal(events[1].result.source,'compsniper');
   assert.equal(events[0].card.price,2500);
   assert.equal(events[0].card.shipping,656);
+  // Two helper replies can represent one browser visit. Preserve the
+  // extension's read classification independently of the sale verdict.
+  for (const helperRead of ['opened','cached','joined','failed','never',undefined]) {
+    ctx.readResult={state:'unknown',helperRead};
+    await run('replayHelper(cur,sale,async()=>readResult)');
+    assert.equal(events.at(-1).result.helperRead,helperRead==='never'?undefined:helperRead);
+  }
+  run("replayEvent(replayScope(cur),'review',sale,{state:'sold',helperRead:'opened'})");
+  assert.equal(events.at(-1).result.helperRead,undefined);
   ctx.game={'product-name':'Gran Turismo 7','console-name':'Playstation 5'};
   ctx.r={title:'Gran Turismo 7 PS5',id:'123456789123',count:1,isoDate:'2026-10-15',price:2999,grade:'Brand New'};
   assert(run("compCandidate(r,game,'new')"));
