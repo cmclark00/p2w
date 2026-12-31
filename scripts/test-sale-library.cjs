@@ -125,6 +125,16 @@ const register=()=>{
   assert.match(body.innerHTML,/Delivered<\/dt><dd>Unconfirmed/);
   modal.onclose();
   b.run("cur.saleBook.live.clear()");
+  b.run("cur.saleBook.live.set(s.id,{...cur.saleBook.rows[0],state:'sold',note:'Sold price verified',photoMatched:true})");
+  for (const state of ['search','offer','mismatch','unknown','sold']) {
+    b.ctx.statusCase=state;
+    b.run("openSaleLibrary(cur,{id:s.id,title:s.title,date:s.date,price:s.itemPrice,state:statusCase,shipping:0})");
+    assert.match(body.innerHTML,/Listing photo/);
+    if (state==='sold') assert.match(body.innerHTML,/Photos matched/);
+    else assert.doesNotMatch(body.innerHTML,/Sold price verified|Photos matched|Verified item price/);
+    modal.onclose();
+  }
+  b.run("cur.saleBook.live.clear()");
   assert.doesNotMatch(b.run("saleViewerHtml({state:'offer',photos:['javascript:evil'],description:'<b>Reader</b>'})"),/<b>|javascript:evil/);
   assert.equal(b.run("saleBookMerge({...cur,condition:'loose'},[]).length"),0);
   assert.equal(b.run("saleBookMerge({...cur,compUsage:{fresh:true}},[]).length"),0);

@@ -6705,8 +6705,13 @@ function openSaleLibrary(cur,info=null) {
     // a positive verdict that the pricing checks did not reuse.
     const state=info.state==='search' && saved?.state && !['sold','multi-sold'].includes(saved.state)
       ? saved.state : info.state;
+    // Keep the archived photos and original fields, but don't attach a prior
+    // verdict to a different result or a changed search card.
+    const sameVerdict=saved && saved.state===state && !changed && !info.conflict && !saved.conflict
+      && !info.shippingConflict && !saved.shippingConflict && !floorSaleReviewLabel(info);
     view({...saved,...info,state,seller:info.seller||saved?.seller,advertised:info.advertised??saved?.advertised,
-      units:info.units??saved?.units,note:[info.note,saved?.note].filter((n,i,a)=>n && a.indexOf(n)===i).join(' · '),
+      units:info.units??saved?.units,note:[info.note,sameVerdict && saved.note].filter((n,i,a)=>n && a.indexOf(n)===i).join(' · '),
+      photoMatched:!!(sameVerdict && saved.photoMatched),
       shippingConflict:info.shippingConflict||saved?.shippingConflict,conflict:info.conflict||saved?.conflict||changed});
   }
   else {
