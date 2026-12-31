@@ -5346,6 +5346,20 @@ test('impossible supplied dates stay visible but cannot drive pricing or count a
   assert.equal(invoke('floorEbayPageSales',{sales:[{...sale,date:'2024-02-29'}]}).length,1);
 });
 
+test('reviewed Switch game titles cannot override console evidence', () => {
+  const p={'product-name':'Mario Kart 8 Deluxe','console-name':'Nintendo Switch'};
+  for (const title of ['Nintendo Switch with Neon Blue and Red Joy‑Con Mario Kart 8 Deluxe [OPEN BOX]',
+    'Nintendo Switch OLED - Flawless! Mario Kart 8 Deluxe - with cases',
+    'Nintendo Switch V2 HAC-001(-01) Mario Kart 8 Deluxe Sonic Frontiers Case + Box',
+    'Nintendo Switch Red Blue Console MarioKart 8 Deluxe Barely Used Excellent w Box']) {
+    for (const reviewed of [false,true])
+      assert.match(invoke('floorSaleListingMismatch',{title},p,title,reviewed),/Console\/hardware/,title);
+  }
+  for (const title of ['Nintendo Switch OLED compatible Mario Kart 8 Deluxe', 'Nintendo Switch Mario Kart 8 Deluxe works on HAC-001',
+    'Nintendo Switch OLED with no console included Mario Kart 8 Deluxe', 'Nintendo Switch Mario Kart 8 Deluxe CIB'])
+    assert.equal(invoke('floorIncludedConsole',title,p),false,title);
+});
+
 test('NBA 2K22 quick pricing rejects the Switch console and high outlier without marketplace research', () => {
   const p={id:'1','product-name':'NBA 2K22','console-name':'Nintendo Switch','release-date':'2021-09-10','cib-price':843};
   const rows=[

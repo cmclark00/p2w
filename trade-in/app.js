@@ -13229,6 +13229,16 @@ function floorNonRetailCopy(text) {
 // Look for included hardware in either order, not a bare platform label.
 // Never let a title-only approval remove this conflict.
 function floorIncludedConsole(title, product) {
+  // Seller titles can run the game name together (e.g. MarioKart).
+  // Require hardware evidence before the game, not just OLED compatibility.
+  if (/^(?:nintendo )?switch\b/i.test(title) && /\b(?:oled|console|hac[- ]?001|joy.?cons?)\b/i.test(title)) {
+    const text = norm(title), name = norm(floorVariantName(product));
+    const hardware = /\b(?:hac ?001|red blue console|with (?:[a-z]+ ){0,6}joy ?cons?|oled (?:w|with|flawless))\b/.exec(text);
+    if (hardware && name && !/\b(?:compatible|fits|for|requires?|without|no console|not included|works on|plays on|exclusive)\b/.test(text)) {
+      const after = text.slice(hardware.index + hardware[0].length).trim();
+      if (hasPhrase(after,name) || hasPhrase(after,name.replace(/^(\w+) (\w+)/,'$1$2'))) return true;
+    }
+  }
   // Some hardware offers never say "console". Require the actual equipment
   // or a system condition before "with <game>", not just a platform name.
   if (/joy[ -]?cons?\b|jungle green|\bcondition\b/i.test(title)) {
