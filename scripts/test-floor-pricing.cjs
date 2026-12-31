@@ -1101,6 +1101,19 @@ test('Quick pricing retains its own region but conflicting labels override it', 
     assert.equal(invoke('floorListingMismatch',title+' ESRB E',us),null);
   }
 });
+test('Promotional posters are not standalone game sales but may accompany a complete game', () => {
+  for (const [name,platform,title] of [
+    ['Halo: Campaign Evolved','Xbox Series X','HALO CAMPAIGN EVOLVED 2026 RARE AUST ORIG DS XBOX SERIES X PROMO GAMES POSTER'],
+    ['Tekken 4','Playstation 2','Tekken 4 PS2 Promotional Poster'],
+    ['Spyro the Dragon','Playstation','Spyro the Dragon PS1 Promo Games Poster']
+  ]) {
+    const p={'product-name':name,'console-name':platform};
+    assert.match(invoke('floorSaleListingMismatch',{title},p),/poster/i);
+    for (const extras of ['CIB with promo poster','w/Promo Poster','with original promo poster'])
+      assert.equal(invoke('floorSaleListingMismatch',{title:name+' '+platform+' '+extras},p),null);
+  }
+});
+
 test('A complete game can list included cover art without admitting bare packaging or prints', () => {
   for (const [name,platform,tag] of [
     ['Resident Evil 2','Playstation','PS1'],['Spyro the Dragon','Playstation','PS1'],
