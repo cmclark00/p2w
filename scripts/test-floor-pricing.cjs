@@ -2105,6 +2105,21 @@ test('Compact platform labels keep generations separate even when a system is pa
     assert.equal(invoke('floorQuickSales',{...cur,quickSales:cur},true)[0].odd,true,title);
   }
 });
+test('Explicit game guide bundles remain separate from manuals and missing-guide notes', () => {
+  for (const [name,platform,tag] of [['Donkey Kong 64','Nintendo 64','N64'],['Tekken 3','Playstation','PS1'],
+    ['Tekken 4','Playstation 2','PS2'],['Diddy Kong Racing DS','Nintendo DS','DS']]) {
+    const product={'product-name':name,'console-name':platform};
+    const bundles=[name+' '+tag+' CIB with Game Guide',name+' '+tag+' CIB and Game Guide'];
+    if (tag==='N64') bundles.push('Donkey Kong 64 CIB, Expansion Pak, And Game Guide. Authentic, Tested, WORKS!');
+    for (const reviewed of [false,true]) {
+      for (const title of bundles) assert.ok(invoke('floorSaleListingMismatch',{title},product,title,reviewed),title);
+      for (const note of ['Manual/Guide','without the Game Guide','with instruction manual','with Game Guide Missing']) {
+        const title=name+' '+tag+' CIB '+note;
+        assert.equal(invoke('floorSaleListingMismatch',{title},product,title,reviewed),null,title);
+      }
+    }
+  }
+});
 test('Guide books remain separate on positive title review and seller number repetitions retain the installment', () => {
   for (const [name,tag,system] of [['Metal Gear Solid 4 Guns of the Patriots','PS3','Playstation 3'],
       ['Pikmin 2','GameCube','Gamecube'],['Sonic Rush','NDS','Nintendo DS']]) {

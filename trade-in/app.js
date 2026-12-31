@@ -13487,7 +13487,11 @@ function floorPriorListingMismatch(title, product, sourceConsole = '', reviewedI
     const label = norm(title).replace(/\bplayer s guide\b/g,'players guide')
       .replace(/\b(?:no|without|missing)\s+(?:the\s+)?(?:official\s+)?(?:(?:strategy|game|walkthrough|players?)\s+)?guide\b/g,' ')
       .replace(/\bguide (?:is )?(?:missing|not included)\b/g,' ');
-    if (guide.test(label)) return 'Strategy guide or extra book';
+    // "Manual/Guide" can describe the included booklet. A separately
+    // advertised game guide adds value beyond the ordinary game.
+    if (guide.test(label) || /\b(?:and|with|w|plus|includes?) (?:a |the |bonus |extra )?game guide\b/.test(label)
+      && !/\b(?:no|without|missing) (?:the )?(?:manual|booklet|map|poster) and game guide\b/.test(label))
+      return 'Strategy guide or extra book';
   }
   const accessory = floorGameAccessoryMismatch(title, product);
   if (accessory) return accessory;
