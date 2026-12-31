@@ -13576,6 +13576,12 @@ function floorPriorListingMismatch(title, product, sourceConsole = '', reviewedI
     && /^metal gear solid$/i.test(floorVariantName(product))
     && /\bmetal gear solid (?:(?:ps1|psx|playstation 1) )?(?:v ?r missions|special missions|integral)\b/.test(norm(title)))
     return 'Different Metal Gear Solid release';
+  // The short PS2 catalog title means Sons of Liberty, including after a
+  // positive title review. Substance and The Document are separate products.
+  if (/^(?:playstation 2|ps2)$/.test(floorGamePlatform(product))
+    && /^metal gear solid 2(?: sons of liberty)?$/.test(norm(floorVariantName(product)))
+    && /\b(?:document of (?:metal gear solid (?:2|ii)|mgs ?2)|(?:metal gear solid (?:2|ii)|mgs ?2) (?:ps2 )?substance)\b/.test(norm(title)))
+    return 'Different Metal Gear Solid 2 release';
   if (floorTaikoSwitchJapan(product)) {
     if (/\b(?:rhythm festival|donderful festival|rhythmic adventure|dokodon|rpg pack|drum session)\b/i.test(title))
       return 'Different game in the Taiko no Tatsujin series';

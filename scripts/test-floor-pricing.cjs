@@ -5346,6 +5346,22 @@ test('impossible supplied dates stay visible but cannot drive pricing or count a
   assert.equal(invoke('floorEbayPageSales',{sales:[{...sale,date:'2024-02-29'}]}).length,1);
 });
 
+test('PS2 Metal Gear Solid 2 title review keeps Substance and The Document separate', () => {
+  for (const name of ['Metal Gear Solid 2','Metal Gear Solid 2: Sons of Liberty']) {
+    const p={'product-name':name,'console-name':'Playstation 2'};
+    for (const title of ['Metal Gear Solid 2 Substance PS2 CIB','The Document of Metal Gear Solid 2 PS2',
+      'Document of Metal Gear Solid 2 (PS2, 2002) CIB','Metal Gear Solid II: Substance PS2','MGS2 Substance PS2'])
+      for (const reviewed of [false,true])
+        assert.ok(invoke('floorSaleListingMismatch',{title},p,title,reviewed),title);
+    const title='Metal Gear Solid 2 Sons of Liberty PS2 CIB';
+    assert.equal(invoke('floorSaleListingMismatch',{title},p,title,true),null,title);
+  }
+  for (const name of ['Metal Gear Solid 2 Substance','The Document of Metal Gear Solid 2']) {
+    const title=name+' PS2 CIB';
+    assert.equal(invoke('floorSaleListingMismatch',{title},{'product-name':name,'console-name':'Playstation 2'},title,true),null,title);
+  }
+});
+
 test('PS1 Metal Gear Solid review preserves explicit alternate releases', () => {
   const p = {'product-name':'Metal Gear Solid','console-name':'Playstation'};
   for (const variant of ['VR Missions','Special Missions','Integral']) {
