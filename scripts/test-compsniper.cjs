@@ -495,6 +495,24 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   assert.equal(run('floorGameMediaMismatch("Kingdom Hearts PS2 CIB",cur.product)'),null);
   const post={itemId:tek.itemId,title:tek.title,endedAt:day,condition:'Pre-Owned',sellerUsername:'B',soldPrice:'52.47',shippingType:'free',shippingPrice:'0'};
   ctx.post=post;
+  // History may compress whitespace while the ranked page retains it.
+  for (const title of ['HALO CAMPAIGN EVOLVED 2026 RARE AUST ORIG DS XBOX SERIES X PROMO GAMES POSTER',
+    'Tekken 4 PS2 Complete', 'Tekken 3 PS1 Complete']) {
+    ctx.spaced={...post,title:title.replaceAll(' ','  '),itemLocation:'Australia'};
+    ctx.historyRow={title,id:post.itemId,isoDate:day,price:12900,shipping:null};
+    const card=run("compSearchCard(historyRow,spaced,'cib')");
+    assert.equal(run("floorSaleLocation(compSearchCard(historyRow,spaced,'cib'))"),'outside-north-america');
+    assert.equal(card.shipping,0);
+    assert.equal(card.price,12900);
+    assert.equal(run("compSearchCard(historyRow,spaced,'new')"),null);
+    for (const change of [{title:title+' Greatest Hits'},{title:title.replace(' ','')},
+      {endedAt:'2001-01-01'},{itemId:'123456789012'}]) {
+      ctx.different={...ctx.spaced,...change};
+      const other=run("compSearchCard(historyRow,different,'cib')");
+      assert.equal(other.shipping,null);
+      assert.equal(other.sellerCountry,undefined);
+    }
+  }
   const check=fields=>run('(()=>{const c=compSearchCard(compRows(page)[0],post,"cib");c.shipping=null;compPostage(c,{...post,'+fields+'});return c})()');
   assert.equal(check('').shipping,0);
   ctx.tek.directEbay={condition:'cib',result:{state:'ready',compHistory:true,sales:[check('itemLocation:"Canada"')]}};

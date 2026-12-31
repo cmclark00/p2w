@@ -7564,14 +7564,21 @@ async function compMeteredRequest(cur, request, route, options) {
     update();
   }
 }
+// Sold History collapses repeated spaces in some ranked titles. Preserve all
+// words, punctuation and edition markers, and keep the transaction date guard.
+function compRankedMatch(item, id, title, date) {
+  return !!item && item.itemId === id && typeof item.title === 'string' && typeof title === 'string'
+    && !!title.trim() && (item.title === title || item.title.trim().replace(/\s+/g,' ') === title.trim().replace(/\s+/g,' '))
+    && [0,86400000].includes(Date.parse(date)-Date.parse(item.endedAt));
+}
+
 function compCandidate(row, product, condition, ranked = null) {
   if (row.count !== 1 || row.inconsistent || row.title.length > 499 || !row.isoDate
       || floorSaleDateProblem(row.isoDate, floorSaleAgeWindow().today)) return false;
   const sale = {...row, directEbay:true, date:row.isoDate, url:'https://www.ebay.com/itm/'+row.id};
   // eBay often puts Brand New only in the condition field. For a history
   // result only borrow grade from the same ranked transaction, as in compSearchCard.
-  const grade = ranked && ranked.itemId===row.id && ranked.title===row.title
-    && [0,86400000].includes(Date.parse(row.isoDate)-Date.parse(ranked.endedAt))
+  const grade = compRankedMatch(ranked,row.id,row.title,row.isoDate)
     ? ranked.condition || row.grade : row.grade;
   return !floorSaleListingMismatch(sale, product)
     && !floorOdd(sale, condition, rhythmKind(product['product-name']), product)
@@ -7580,8 +7587,7 @@ function compCandidate(row, product, condition, ranked = null) {
 }
 
 function compSearchCard(row, item, condition) {
-  const match = item && item.itemId === row.id && item.title === row.title
-    && [0,86400000].includes(Date.parse(row.isoDate)-Date.parse(item.endedAt));
+  const match = compRankedMatch(item,row.id,row.title,row.isoDate);
   const grade = (match && item.condition) || row.grade || '';
   if (grade && !(condition === 'new' ? /^(Brand New|New)$/i.test(grade) : floorEbayUsedCondition(grade))) return null;
   const card = {id:row.id,url:'https://www.ebay.com/itm/'+row.id,title:row.title,date:row.isoDate,
@@ -7682,9 +7688,8 @@ async function compAfterHelper(cur, target, sale, result, stopped, signal, autom
 
 // Only a matching ranked listing can supply missing postage or origin.
 function compPostage(card, item) {
-  if (!item || item.itemId !== card.id || item.title !== card.title
-      || item.sellerUsername?.trim().toLowerCase() !== card.compSeller
-      || ![0,86400000].includes(Date.parse(card.date)-Date.parse(item.endedAt))) return;
+  if (!compRankedMatch(item,card.id,card.title,card.date)
+      || item.sellerUsername?.trim().toLowerCase() !== card.compSeller) return;
   if (typeof item.itemLocation === 'string' && item.itemLocation.trim() && item.itemLocation.length <= 160) {
     card.sellerCountry = item.itemLocation.trim();
     card.locationSource = 'ebay-located-in';
