@@ -5346,6 +5346,20 @@ test('impossible supplied dates stay visible but cannot drive pricing or count a
   assert.equal(invoke('floorEbayPageSales',{sales:[{...sale,date:'2024-02-29'}]}).length,1);
 });
 
+test('PS1 Metal Gear Solid review preserves explicit alternate releases', () => {
+  const p = {'product-name':'Metal Gear Solid','console-name':'Playstation'};
+  for (const variant of ['VR Missions','Special Missions','Integral']) {
+    const title = 'Metal Gear Solid: '+variant+' PS1 CIB';
+    for (const reviewed of [false,true])
+      assert.ok(invoke('floorSaleListingMismatch',{title},p,title,reviewed),title);
+    assert.equal(invoke('floorSaleListingMismatch',{title},{...p,'product-name':'Metal Gear Solid '+variant},title,true),null,title);
+  }
+  for (const title of ['Metal Gear Solid-Vr Missions - Sony PlayStation 1 PS1 Complete w/Manual CIB','Metal Gear Solid PS1 VR Missions'])
+    assert.ok(invoke('floorSaleListingMismatch',{title},p,title,true),title);
+  for (const title of ['Metal Gear Solid Tactical Espionage Action PS1 CIB','Metal Gear Solid PS1 Black Label Complete 2 Disc'])
+    assert.equal(invoke('floorSaleListingMismatch',{title},p,title,true),null,title);
+});
+
 test('two different game names before the selected title survive review as a lot', () => {
   for (const [name,platform,title] of [
     ['Mario Kart 8 Deluxe','Nintendo Switch','Super Mario 3D All-Stars, Super Smash Bros. Ultimate, Mario Kart 8 Deluxe'],

@@ -13570,6 +13570,12 @@ function floorPriorListingMismatch(title, product, sourceConsole = '', reviewedI
     return 'Physical PlayStation generation unconfirmed';
   const knownName = floorKnownGameTitle(product?.['product-name'], product);
   if (knownName !== product?.['product-name']) product = { ...product, 'product-name': knownName };
+  // A positive identity review cannot turn a separately named PS1 release
+  // into the original. Leave descriptions of bonus content alone.
+  if (/^(?:playstation(?: 1)?|ps1|psx)$/.test(floorGamePlatform(product))
+    && /^metal gear solid$/i.test(floorVariantName(product))
+    && /\bmetal gear solid (?:(?:ps1|psx|playstation 1) )?(?:v ?r missions|special missions|integral)\b/.test(norm(title)))
+    return 'Different Metal Gear Solid release';
   if (floorTaikoSwitchJapan(product)) {
     if (/\b(?:rhythm festival|donderful festival|rhythmic adventure|dokodon|rpg pack|drum session)\b/i.test(title))
       return 'Different game in the Taiko no Tatsujin series';
