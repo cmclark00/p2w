@@ -6540,7 +6540,7 @@ function recordSaleEvidence(cur,sale,result,v) {
     source:result.source,originalGrade:result.conditionText,originalTitle:result.title,originalPrice:result.detailPrice??result.price,
     seller:sale.compSeller,status:result.detailStatus||result.state,units:result.unitsSold??result.detailUnits,
     direct:!!sale.directEbay,confirmedUnsold:v.confirmedUnsold || result.confirmedUnsold===true,inferred:!!(v.inferredStatus || v.textSupport || v.needsComparable || v.photoIssue),
-    note:v.aiNote || v.photoIssue || FLOOR_EBAY_LABELS[v.state],photoMatched:!!v.photoMatched,
+    note:v.aiNote || v.photoIssue || floorSaleReviewLabel(v) || FLOOR_EBAY_LABELS[v.state],photoMatched:!!v.photoMatched,
     looseCartridge:!!v.looseCartridge,descriptionRead:!!result.descriptionRead,description:result.savedDescription || '',
     photos:(result.savedPhotos?.length ? result.savedPhotos : result.photos || []).filter(salePhoto).slice(0,10)};
   // The library preserves earlier proof after an inconclusive retry.
@@ -6641,7 +6641,8 @@ function saleLink(s) {
   if (!/^\d{9,15}$/.test(id)) return '';
   const info={id,date:s.date,title:s.title,price:s.itemPrice??s.price,shipping:s.shipping??null,
     advertised:s.advertised,conditionText:s.conditionText,seller:s.compSeller,sellerCountry:s.sellerCountry,
-    state:s.verification?.state || 'search',units:s.verification?.unitsSold,
+    state:s.verification?.state || 'search',units:s.verification?.unitsSold,inferredStatus:s.verification?.inferredStatus,
+    textSupport:s.verification?.textSupport,photoIssue:s.verification?.photoIssue,
     note:s.exclusion || s.mismatch || s.verification?.aiNote || s.outlier?.reason || '',
     photo:s.previewPhoto,conflict:s.savedConflict,shippingConflict:s.shippingConflict};
   return '<button type="button" class="link sale-open" data-evidence="'+esc(JSON.stringify(info))+'">View listing</button>'
@@ -6655,12 +6656,21 @@ function saleLibraryBar(cur) {
     + (b.failed ? 'Shared records unavailable' : b.writeFailed ? 'Could not save all checks' : b.loading ? 'Loading shared records…' :
       cur.compUsage?.fresh ? 'Saved prices bypassed for this test' : 'All registers · Viewing uses no credits')+'</div>';
 }
+function floorSaleReviewLabel(r) {
+  if (r?.conflict) return 'Conflicting records · review';
+  if (r?.history && !r.verified) return 'Previously verified · Reference only';
+  if (r?.state !== 'sold') return '';
+  if (Number.isSafeInteger(r.originalPrice) && r.originalPrice !== r.price) return 'Sale price differs · review';
+  if (r.inferredStatus || r.inferred || r.textSupport || r.photoIssue) return 'Indirect evidence · review sale';
+  return '';
+}
 function saleViewerHtml(r) {
   const amount=v=>Number.isSafeInteger(v)?money(v):'Unknown';
   const images=(r.photos?.length ? r.photos : [r.photo]).filter(salePhoto).slice(0,10);
   const field=(k,v)=>'<div><dt>'+esc(k)+'</dt><dd>'+esc(v || 'Unavailable')+'</dd></div>';
-  const state=r.history && !r.verified?'Previously verified · Reference only':r.conflict?'Conflicting records · review':FLOOR_EBAY_LABELS[r.state] || r.state || 'Not checked';
-  const verified=r.state==='sold' && !r.conflict && !(r.history && !r.verified);
+  const reviewLabel=floorSaleReviewLabel(r);
+  const state=reviewLabel || FLOOR_EBAY_LABELS[r.state] || r.state || 'Not checked';
+  const verified=r.state==='sold' && !reviewLabel;
   const priceLabel=r.state==='multi-sold'?'Listing price':verified?'Verified item price':'Reported item price';
   const estimate=r.state==='search' || r.state==='multi-sold';
   const total=(verified || estimate) && !r.conflict && !r.shippingConflict && Number.isSafeInteger(r.shipping)
@@ -6702,7 +6712,7 @@ function openSaleLibrary(cur,info=null) {
   else {
     const rows=[...new Map(records.slice().reverse().map(r=>[r.id,r])).values()].reverse();
     const list=()=>{content.innerHTML='<h3>'+esc(cur.product['product-name'])+' · '+esc(cur.condition.toUpperCase())+'</h3><p class="muted">All registers · Only matching verified sales within 90 days can be reused.</p>'
-      +(rows.length ? rows.map((r,i)=>'<button type="button" class="sale-entry" data-entry="'+i+'"><strong>'+money(r.price)+'</strong><span>'+esc(r.title)+'<br><small>'+esc(r.date)+' · '+esc(r.history && !r.verified?'Previously verified · Reference only':r.conflict?'Conflict':FLOOR_EBAY_LABELS[r.state]||r.state)+'</small></span></button>').join('') : '<p>No saved checks yet.</p>');};
+      +(rows.length ? rows.map((r,i)=>'<button type="button" class="sale-entry" data-entry="'+i+'"><strong>'+money(r.price)+'</strong><span>'+esc(r.title)+'<br><small>'+esc(r.date)+' · '+esc(floorSaleReviewLabel(r)||FLOOR_EBAY_LABELS[r.state]||r.state)+'</small></span></button>').join('') : '<p>No saved checks yet.</p>');};
     list();
     dialog._entries={rows,list};
   }
@@ -15112,7 +15122,7 @@ function floorHighLimitNote(s, b) {
 function floorSaleTable(rows, b, selectable = true) {
   return `<table class="floor-sales"><tbody>${rows.map(s => `<tr${selectable ? ` data-sale="${s.i}"` : ''} class="${['sale', 'pcsale'].includes(b.from) && b.sale?.i === s.i ? 'picked' : ''}${s.odd || s.outlier ? ' odd' : ''}">
     <td class="num">${s.verification?.state === 'offer' ? `<s>${money(s.price)}</s><br><small>Paid price hidden</small>` : money(s.price)}${floorHighLimitNote(s,b)}${s.pcSupport ? `<br><span class="badge info">Above PriceCharting — corroborated by eBay</span><br><small>${esc(floorHighSupportLabel(s))}</small>` : ''}${s.repeatedHigh ? '<br><small>Repeated listing details · counts once</small>' : ''}</td>
-    <td>${s.url ? `<a href="${esc(floorOriginalSaleUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.titlePhoto ? ' <span class="badge info" title="' + esc(s.titlePhoto.detail || '') + '">' + esc(s.titlePhoto.label) + '</span>' : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
+    <td>${s.url ? `<a href="${esc(floorOriginalSaleUrl(s.url))}" target="_blank" rel="noopener noreferrer">${esc(s.title || 'Sale')}</a>` : esc(s.title || 'Sale')}${s.odd || s.verification || s.exclusion ? ` <span class="badge info">${esc(s.exclusion || s.mismatch || (s.verification?.state === 'multi-sold' ? `${s.verification.unitsSold} sold · matching search price · review` : floorSaleReviewLabel(s.verification) || FLOOR_EBAY_LABELS[s.verification?.state]) || 'odd listing')}</span>` : ''}${s.titlePhoto ? ' <span class="badge info" title="' + esc(s.titlePhoto.detail || '') + '">' + esc(s.titlePhoto.label) + '</span>' : ''}${s.looseQuote ? ' <span class="badge info" title="' + esc(s.looseQuote) + '">Seller confirms loose</span>' : ''}${s.ageInfo?.retained ? ' <span class="badge info">Older sale · slow-selling evidence</span>' : ''}${s.outlier ? ' <span class="badge warn">Possible high outlier · review</span>' : ''}</td>
     <td class="muted">${saleLink(s)}${floorSaleDateHtml(s)}${s.directEbay ? `<br>${s.compRanked ? 'CompSniper ranked' : s.compHistory ? 'CompSniper Sold History' : 'Direct eBay'} · ${esc(s.verification?.confirmedGrade || s.conditionText)}${s.verification?.compDetail ? ' (CompSniper original)' : ''}${s.shipping != null ? `<br>${money(s.itemPrice)} + ${money(s.shipping)} shipping included${s.shippingRecovered ? ' · matched listing' : s.shippingConflict ? ' · conflicting shipping, check total' : ''}` : '<br>Shipping unknown · item price only'}` : ''}${s.sellerCountry ? `<br>Located in ${esc(s.sellerCountry)}` : s.directEbay ? '<br>Seller location not returned' : ''}${s.recovered ? `<br><a href="${esc(pcUrl(s.sourcePcId))}" target="_blank" rel="noopener noreferrer">Filed under ${esc(s.sourcePcName)}</a>` : ''}${s.verification?.aiNote ? `<br>${esc(s.verification.aiNote)}` : ''}</td></tr>`).join('')}</tbody></table>`;
 }
 function floorSalesHtml(cur, sales, b) {
@@ -15192,7 +15202,7 @@ function floorHistorySale(row) {
   const v = row.verification;
   const why = row.exclusion || row.mismatch || (row.outlier ? 'Price outlier' : null)
     || (row.ageInfo?.pending || row.historicalInfo?.pending ? 'Older reference only' : null)
-    || FLOOR_EBAY_LABELS[v?.state] || (row.odd ? 'Not comparable' : 'PriceCharting reference');
+    || floorSaleReviewLabel(v) || FLOOR_EBAY_LABELS[v?.state] || (row.odd ? 'Not comparable' : 'PriceCharting reference');
   const evidence = v?.photoMatched ? 'Photo matched' : v?.textSupport === 'seller' ? 'Seller text matched'
     : v?.textSupport === 'sale' ? 'Comparable sale matched' : v?.photoIssue ? 'Photo check · ' + v.photoIssue
     : /photo mismatch/i.test(v?.aiNote) ? 'Photo mismatch'

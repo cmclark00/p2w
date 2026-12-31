@@ -75,6 +75,16 @@ const register=()=>{
   assert.match(html,/i\.ebayimg\.com/);
   assert.match(html,/Verified item price<\/dt><dd>\$54\.99/);
   assert.match(html,/Delivered<\/dt><dd>\$54\.99/);
+  for (const flag of [{inferred:true},{inferredStatus:true},{textSupport:'seller'},{originalPrice:5400}]) {
+    b.ctx.flag=flag;
+    const view=b.run("saleViewerHtml({title:'Game',state:'sold',price:5499,shipping:0,...flag})");
+    assert.doesNotMatch(view,/Verified item price|Sold price verified/);
+    assert.match(view,/Delivered<\/dt><dd>Unconfirmed/);
+  }
+  b.ctx.indirect={...rows[0],verification:{state:'sold',price:5499,inferredStatus:true}};
+  assert.match(b.run('floorHistorySale(indirect).why'),/Indirect evidence/);
+  assert.match(b.run('floorSaleTable([indirect],{})'),/Indirect evidence/);
+  assert.match(b.run('saleLink(indirect)'),/inferredStatus/);
   const offer=b.run("saleViewerHtml({title:'Demon Slayer',state:'offer',price:1100,advertised:1250,shipping:786})");
   assert.match(offer,/Reported item price<\/dt><dd>\$11\.00/);
   assert.match(offer,/Ranked listing price<\/dt><dd>\$12\.50/);
