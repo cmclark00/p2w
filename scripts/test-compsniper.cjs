@@ -377,7 +377,7 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   // Two cache hits must agree on the original transaction. No paid tie-breaker.
   run('floorItemCacheAvailable=true');
   const clock=Math.floor(Date.now()/1000);
-  for (const title of [kh.title,'Cobra Kai Xbox One']) {
+  for (const title of [kh.title,'Cobra Kai Xbox One','Tekken 3 PS1 Complete']) {
     ctx.card={...ctx.orig,title};
     ctx.pairedCache=async path=>{
       if(path==='ebay/item-cache')return {now:clock,item:{...ctx.proof,title,checkedAt:clock}};
@@ -391,7 +391,8 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
       return run('floorReadOriginal(hit,null,card.url,false,false,card,hit.product)');
     };
     for (const changes of [{quantitySold:0},{quantitySold:4},{status:'ended'},{status:'active'},{price:'49.00'},
-      {condition:'Brand New'},{seller:'unrelated'}]) {
+      {condition:'Brand New'},{seller:'unrelated'},{title:title.replaceAll(' ','  '),status:'ended'},
+      {title:'  '+title+' ',price:'49.00'}]) {
       ctx.conflicting=await pair(changes);
       assert.equal(ctx.conflicting.state,'unknown');
       assert.equal(ctx.conflicting.reason,'cache-conflict');
@@ -400,7 +401,8 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
     }
     for (const changes of [{},{condition:'Very Good',seller:' A '},{condition:'New (Other)'},{seller:null},
       {condition:'New',seller:'unrelated',soldDate:'2020-01-01'},{status:'active',soldDate:null},{status:'ended',soldDate:'2020-01-01'},
-      {quantitySold:0,itemId:'123456789123'},{price:'49.00',currency:'CAD'}]) {
+      {quantitySold:0,itemId:'123456789123'},{price:'49.00',currency:'CAD'},
+      {title:title+' Limited Edition',status:'ended'},{title:title.replaceAll(' ','  '),soldDate:'2020-01-01',status:'ended'}]) {
       const shared=await pair(changes);
       assert.equal(shared.state,'sold');
       assert.equal(shared.source,'browser-helper');

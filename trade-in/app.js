@@ -7386,7 +7386,9 @@ async function replayHelper(cur,sale,read,manual=false,retry=false,product=cur?.
 // A listing ID alone can describe a later relist. Only a dated detail for
 // this same transaction can contradict a cached single-sale original.
 function compOriginalConflict(sale,item,d) {
-  if (!d || d.itemId!==item.id || d.title!==item.title || d.title!==sale.title
+  // A spacing difference must not hide a contradiction between the two
+  // cached originals. This does not grant positive proof in compDetailProof.
+  if (!d || d.itemId!==item.id || !compSameTitle(d.title,item.title) || !compSameTitle(d.title,sale.title)
       || !compDetailDayMatches(sale.date,d.soldDate)) return null;
   const price=d.currency==='USD' ? compAmountCents(d.price) : null;
   // Only compare known identities and grade families. A helper's "Very Good"
@@ -7566,9 +7568,12 @@ async function compMeteredRequest(cur, request, route, options) {
 }
 // Sold History collapses repeated spaces in some ranked titles. Preserve all
 // words, punctuation and edition markers, and keep the transaction date guard.
+function compSameTitle(a,b) {
+  return typeof a === 'string' && typeof b === 'string' && !!b.trim()
+    && (a === b || a.trim().replace(/\s+/g,' ') === b.trim().replace(/\s+/g,' '));
+}
 function compRankedMatch(item, id, title, date) {
-  return !!item && item.itemId === id && typeof item.title === 'string' && typeof title === 'string'
-    && !!title.trim() && (item.title === title || item.title.trim().replace(/\s+/g,' ') === title.trim().replace(/\s+/g,' '))
+  return !!item && item.itemId === id && compSameTitle(item.title,title)
     && [0,86400000].includes(Date.parse(date)-Date.parse(item.endedAt));
 }
 
