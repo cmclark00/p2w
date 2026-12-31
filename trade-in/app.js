@@ -11165,6 +11165,10 @@ function floorPlatformPhrase(title, product) {
 function floorOmittedGame(title,product) {
   if(!product || floorIsHardware(product) || floorToyFamily(product))return false;
   const text=String(title || '').replace(/\bnot\s+(?:missing|without)\s+/gi,' ');
+  // A trailing disclaimer excludes the game. Longer notes such as
+  // "no media damage" or "not the game of the year edition" do not.
+  const disclaimer=/\b(?:not the game|no (?:game )?media)\s*[.!\])]*$/i;
+  if(disclaimer.test(text) && !disclaimer.test(product['product-name']))return true;
   // Require a complete absence statement. "No case or disc damage" says nothing is missing.
   if(/\b(?:(?:no|missing|without|w\s*\/\s*o)\s+(?:the\s+)?(?:manual|box|case|booklet|artwork)\s*(?:and|or|&|\/)\s*|(?:does\s+not|doesn['’]?t)\s+(?:come\s+(?:w\/|with)|include)\s*)(?:the\s+)?(?:game\s+)?(?:dis[ck]s?|cart(?:ridge)?|umd|game card|game)\b(?=\s*(?:$|[.!;:,\])]|included\b))/i.test(text))return true;
   const missing=/\b(?:no|without|missing|minus|w\s*\/\s*o)\s+(?:(?:the|a)\s+)?(?:physical\s+)?(?:game\s+)?(?:dis[ck]s?|cart(?:ridge)?|umd|game card|game)\b(?=\s*(?:$|[.!;:,\])]|(?:included|only)\b|(?:w\/\s*|with\s+)(?:the\s+)?(?:manual|box|case|artwork)\b|(?:or|and|&|\/)\s*(?:game|dis[ck]s?|manual|case|box|cart(?:ridge)?|umd)\s*(?:$|[.!;:,\])]|included\b)))/i;

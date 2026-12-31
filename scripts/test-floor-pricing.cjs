@@ -1102,6 +1102,19 @@ test('Quick pricing retains its own region but conflicting labels override it', 
     assert.equal(invoke('floorListingMismatch',title+' ESRB E',us),null);
   }
 });
+test('terminal game disclaimers exclude packaging without rejecting condition notes', () => {
+  for (const [name,platform] of [['Tekken 3','Playstation'],['Metal Gear Solid 2','Playstation 2'],['Diddy Kong Racing DS','Nintendo DS']]) {
+    const product={'product-name':name,'console-name':platform};
+    for (const suffix of ['Case and Inserts No Media','Not the Game!','(No Game Media)']) {
+      const title=name+' '+suffix;
+      for (const reviewed of [false,true])
+        assert.equal(invoke('floorSaleListingMismatch',{title},product,title,reviewed),'Missing game media',title);
+    }
+    for (const suffix of ['No media damage','Not the Game of the Year Edition','Manual Included','CIB with Original Case'])
+      assert.equal(invoke('floorOmittedGame',name+' '+suffix,product),false,suffix);
+  }
+});
+
 test('print ad posters and glossy poster prints cannot verify as games', () => {
   for (const [name,platform,title] of [
     ['Ratchet: Deadlocked','Playstation 2','Ratchet: Deadlocked PS2 2006 Print Ad/Poster Official EB Games Ratchet & Clank'],
