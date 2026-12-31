@@ -1101,6 +1101,20 @@ test('Quick pricing retains its own region but conflicting labels override it', 
     assert.equal(invoke('floorListingMismatch',title+' ESRB E',us),null);
   }
 });
+test('print ad posters and glossy poster prints cannot verify as games', () => {
+  for (const [name,platform,title] of [
+    ['Ratchet: Deadlocked','Playstation 2','Ratchet: Deadlocked PS2 2006 Print Ad/Poster Official EB Games Ratchet & Clank'],
+    ['Metal Gear Solid 2 Substance','Playstation 2','Poster Metal Gear Solid 2 Substance PS2 Glossy Unframed Poster Print G0692'],
+    ['Tekken 3','Playstation','Tekken 3 PS1 Print Ad Poster']
+  ]) {
+    const p={'product-name':name,'console-name':platform};
+    for (const reviewed of [false,true])
+      assert.match(invoke('floorSaleListingMismatch',{title},p,title,reviewed),/poster/i,title);
+    for (const note of ['CIB w/ original poster','CIB with Print Ad Poster','with original print ad/poster'])
+      assert.equal(invoke('floorSaleListingMismatch',{title:name+' '+note},p),null,note);
+  }
+});
+
 test('Promotional posters are not standalone game sales but may accompany a complete game', () => {
   for (const [name,platform,title] of [
     ['Halo: Campaign Evolved','Xbox Series X','HALO CAMPAIGN EVOLVED 2026 RARE AUST ORIG DS XBOX SERIES X PROMO GAMES POSTER'],

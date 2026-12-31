@@ -11658,6 +11658,11 @@ function floorGameMediaMismatch(title, product) {
   // Merchandise can repeat the entire title, console and even the word "game".
   // A regular folded poster in a complete copy is still a valid pack-in.
   if (product && !floorIsHardware(product) && !floorToyFamily(product)
+    && /\b(?:print[ -]+ad(?:vertisement)?[ /-]+poster|(?:unframed|glossy)[ -]+poster[ -]+print)\b/i.test(title)
+    && !/\b(?:posters?|print ad)\b/i.test(product['product-name'])
+    && !/\b(?:cib|complete in box|game dis[ck])\b|(?:\b(?:with|w|includes?|bonus|plus|no|without|missing)\b\/?|[+&])\s*(?:(?:a|the|original|bonus|glossy)\s+)*(?:print[ -]+ad|unframed[ -]+poster|glossy[ -]+poster)\b/i.test(title))
+    return 'Art print or poster — game not confirmed';
+  if (product && !floorIsHardware(product) && !floorToyFamily(product)
     && /\bpromo(?:tional)?[ -]+(?:games?[ -]+)?posters?\b/i.test(title)
     && !/\bposters?\b/i.test(product['product-name'])
     && !/(?:\b(?:with|w|includes?|plus|bonus|no|without|missing)\b\/?|\+|&)\s*(?:(?:a|the|original|bonus)\s+)*promo(?:tional)?[ -]+(?:games?[ -]+)?posters?\b|\b(?:cib|complete in box|game dis[ck])\b/i.test(title))
