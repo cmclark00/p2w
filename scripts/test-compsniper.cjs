@@ -52,6 +52,26 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
     const original={...probe,state:'sold',price:probe.itemPrice,source:'browser-helper',statusText:'Sold',
       photos:['https://i.ebayimg.com/images/g/example/s-l1600.jpg']};
     ctx.cartOriginal=original;
+    const authState=run('[auth.enabled,auth.role,floorItemCacheAvailable]');
+    run("auth.enabled=true;auth.role='staff';floorItemCacheAvailable=true");
+    for(const hit of [false,true]){
+      const calls=[],now=Math.floor(Date.now()/1000);
+      ctx.api=async route=>{
+        calls.push(route);
+        if(route==='ebay/item-cache' && hit) return {item:{...original,checkedAt:now},now};
+        if(route==='floor/ai-sale') return {photo:'consistent',photosRead:true,looseCartridge:true,observation:'fixture'};
+        return {};
+      };
+      ctx.offlineScan={...c,ebayChecks:{results:Object.fromEntries(result.sales.map(s=>[s.id,{state:'unknown',skipped:true}]))}};
+      await run('runFloorTargetedEbay(offlineScan,()=>{},()=>false,null)');
+      const attempts=calls.length;
+      await run('runFloorTargetedEbay(offlineScan,()=>{},()=>false,null)');
+      assert.equal(calls.length,attempts,'no repeat on rerender');
+      assert.ok(calls.includes('ebay/item-cache') && !calls.includes('floor/compsniper'));
+      assert.equal(ctx.offlineScan.ebayChecks.results[probe.id].state,hit?'sold':'unknown');
+    }
+    ctx.cartAuth=authState;
+    run('[auth.enabled,auth.role,floorItemCacheAvailable]=cartAuth');
     for(const looseCartridge of [false,true]){
       ctx.api=async()=>({photo:'consistent',photosRead:true,looseCartridge,observation:'fixture'});
       c.ebayChecks.results[probe.id]=await run('reviewFloorEbaySale(cartScan,cartScan,cartProbe,cartOriginal)');

@@ -9421,7 +9421,10 @@ function floorLoosePhotoCandidate(cur) {
       || !sale.url || sale.searchVerification?.state !== 'search' || sale.shipping == null
       || !sale.date || sale.date < cutoff || sale.price <= best || sale.price < minimum || sale.price > cap
       || cur.ebayChecks?.results?.[key] || !floorLoosePhotoGrade(sale.conditionText)
-      || sale.compInspection && (cur.compUsage?.offline || floorNewOfferEvidence(cur,sale))
+      // A disconnected helper can still use a shared original. On a miss,
+      // floorReadOriginal stops offline and compAfterHelper skips paid detail.
+      || sale.compInspection && (floorNewOfferEvidence(cur,sale)
+        || cur.compUsage?.offline && (!auth.enabled || !auth.role || cur.compUsage.fresh || cur.directEbay.refreshPages || cur.forceRankedEbaySearch))
       || (!floorAllowsOverseasSellers(cur.product) && floorSaleLocation(sale) === 'outside-north-america')
       || !floorLoosePhotoTitle(sale.title, cur.product) || floorAiMismatch(cur, sale, false)) continue;
     const candidate = {...sale, odd:false, mismatch:null, inspectCartridge:true, verification:sale.searchVerification};
