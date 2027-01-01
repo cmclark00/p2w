@@ -1129,6 +1129,16 @@ test('terminal game disclaimers exclude packaging without rejecting condition no
   }
 });
 
+test('Collector coins bundled with the game do not price the standard copy', () => {
+  const p={'product-name':'Halo: Campaign Evolved','console-name':'Xbox Series X'};
+  const base='Halo Campaign Evolved - Xbox Series X Brand New';
+  const check=title=>invoke('floorSaleListingMismatch',{title,directEbay:true},p);
+  assert.equal(check(base),null);
+  for(const suffix of [' with Collector Coin',' w/ Collector’s Coin',' Includes Collectors Coins'])
+    assert.ok(check(base+suffix),suffix);
+  assert.equal(invoke('floorExtraMismatch',base+' with Collector Coin','Halo Campaign Evolved [Collector Coin]'),false);
+  assert.equal(invoke('floorExtraMismatch',base+' without Collector Coin',p['product-name']),false);
+});
 test('Hinokami Chronicles accepts the full franchise name without admitting the sequel or other releases', () => {
   const p={'product-name':'Demon Slayer: The Hinokami Chronicles','console-name':'Xbox Series X'};
   const check=title=>invoke('floorSaleListingMismatch',{title,directEbay:true},p);

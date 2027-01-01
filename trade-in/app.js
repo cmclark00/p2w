@@ -10132,6 +10132,7 @@ function floorRegionMismatch(title, product, sourceConsole = '') {
   return null;
 }
 const FLOOR_EXTRA_ITEMS = ['figurines?|figures?|statues?', 'sound[ -]?tracks?|music cds?', 'art ?books?', 'steel ?books?',
+  "collector(?:['’]?s)? coins?",
   'bonus discs?', 'demo discs?', 'strategy guides?|walkthrough guides?', 'amiibo', 'controllers?', 'memory cards?', '(?:light )?guns?|guncons?', 'sensors?', 'another game|extra games?'];
 // Ordinary box contents are not a seller-added bundle. Remove only the connector
 // and the named paper/packaging item when testing bundle wording; leave every
