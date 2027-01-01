@@ -3682,6 +3682,22 @@ test('shared title matcher rejects other games containing the selected name, inc
   assert.equal(invoke('floorListingMismatch',wrong[0],{...product,'product-name':'Nightmare Creatures'}),null,'The full selected title still matches');
 });
 
+test('Joined Greatest Hits platform text identifies only the reprint', () => {
+  for (const [name,system,suffix] of [['Ratchet Deadlocked','Playstation 2','Sony PlayStation 2 Tested CIB PS2'],
+    ['Tekken 3','Playstation','PS1 Complete CIB']]) {
+    const p={...item,'product-name':name,'console-name':system};
+    const gh={...p,'product-name':name+' [Greatest Hits]'};
+    const title=name+' Greatest Hits'+suffix;
+    const row={title,id:'123456789012',isoDate:invoke('floorSaleAgeWindow').today,count:1,price:1400,directEbay:true};
+    assert.ok(invoke('compCandidate',row,gh,'cib'),title);
+    for(const review of [false,true]){
+      assert.ok(invoke('floorSaleListingMismatch',row,p,title,review));
+      assert.equal(invoke('floorSaleListingMismatch',row,gh,title,review),null);
+      assert.ok(invoke('floorSaleListingMismatch',row,gh,title.replace('Hits','Hitsville '),review));
+    }
+  }
+});
+
 test('Bethesda credits and a trailing RPG metadata list preserve the selected Elder Scrolls release', () => {
   const p={...item,'product-name':'Elder Scrolls Online: Morrowind','console-name':'Xbox One'};
   const title='Bethesda The Elder Scrolls Online: Morrowind for Xbox One, M, RPG, Online MP';

@@ -12258,6 +12258,10 @@ function floorReleaseWording(title,p) {
    if (/^final fantasy\b/i.test(name))
      title=title.replace(/\bSQE(?=\s*-\s*Sony PlayStation\b)/i,' ');
  }
+ // Some titles join the print label directly to the console metadata.
+ // Restore the word boundary before both standard and reprint checks.
+ if (/^(?:playstation(?: [123]| portable)?|ps[123]|psx|psp)$/.test(system))
+   title=title.replace(/\b(greatest hits)(?=(?:sony\s+)?(?:playstation|ps[123px]|psp)\b)/gi,'$1 ');
  // PlayStation budget-print shorthand needs a release or condition anchor.
  if (/^(?:playstation(?: [123]| portable)?|ps[123]|psx|psp)$/.test(system)
      && !/\b(?:gh|guitar hero)\b/i.test(p['product-name']) && !/\bguitar hero\b/i.test(title)) {
