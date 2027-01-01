@@ -7643,10 +7643,13 @@ function compCandidate(row, product, condition, ranked = null) {
     && (condition !== 'new' || SEALED_RE.test(row.title) || /^(?:Brand New|New)$/i.test(grade));
 }
 
+function compGradeEligible(grade, condition) {
+  return !grade || (condition === 'new' ? /^(Brand New|New)$/i.test(grade) : floorEbayUsedCondition(grade));
+}
 function compSearchCard(row, item, condition) {
   const match = compRankedMatch(item,row.id,row.title,row.isoDate);
   const grade = (match && item.condition) || row.grade || '';
-  if (grade && !(condition === 'new' ? /^(Brand New|New)$/i.test(grade) : floorEbayUsedCondition(grade))) return null;
+  if (!compGradeEligible(grade,condition)) return null;
   const card = {id:row.id,url:'https://www.ebay.com/itm/'+row.id,title:row.title,date:row.isoDate,
     price:row.price,shipping:row.shipping,state:'sold',conditionText:grade || 'Grade pending',
     compHistory:true,compPending:grade ? null : condition,compSeller:match ? item.sellerUsername?.trim().toLowerCase() : ''};
@@ -7896,7 +7899,9 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   const ranked = [];
   for (const item of listings.values()) {
     const row = {id:item.itemId,title:item.title,count:1,isoDate:item.endedAt,price:Math.round(item.soldPrice*100)};
-    if (!compCandidate(row,product,condition,item)) continue;
+    // Reject wrong grades before running the full title matcher. The raw
+    // listing still supplies negative evidence and history comparisons.
+    if (!compGradeEligible(item.condition,condition) || !compCandidate(row,product,condition,item)) continue;
     const card = compSearchCard(row,item,condition);
     if (!eligible(card)) continue;
     if (item.bestOfferAccepted === true) {

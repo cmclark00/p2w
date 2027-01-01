@@ -46,6 +46,15 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
         {source:'ebay_sold_history',displayCurrency:'USD',results:body.backup?backup:history}});
       return run("compSearch(edgeProduct,'"+grade+"',()=>false,null,edgeRead)");
     };
+    const originalCandidate=run('compCandidate');
+    let candidateCalls=0;
+    ctx.compCandidate=(...args)=>{candidateCalls++;return originalCandidate(...args)};
+    try {
+      assert.equal(await lookup({endedAt:single.lastSoldDate,condition:'Brand New'},[]),null);
+      assert.equal(candidateCalls,0,'wrong ranked grade skips title matching');
+      assert.ok(await lookup({endedAt:single.lastSoldDate,condition:''},[]),'missing grade remains eligible for original review');
+      assert.ok(candidateCalls>0);
+    } finally { ctx.compCandidate=originalCandidate; }
     const matched=await lookup();
     assert.equal(matched.sales[0].shipping,0);
     assert.equal(matched.sales[0].sellerCountry,'United States');
