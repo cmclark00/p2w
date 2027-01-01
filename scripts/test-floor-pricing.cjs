@@ -2043,7 +2043,8 @@ test('Portable platform words confirm the game system but do not turn a manual i
 test('Multi-disc loose copies stay apart from boxed catalog rows and individual replacement discs', () => {
   for (const name of ['Parasite Eve','Metal Gear Solid','Resident Evil 2']) {
     const product={'product-name':name,'console-name':'Playstation'};
-    for (const suffix of ['PS1 Discs Only','PlayStation One Disks 1 and 2 Only','PS1 Disc 1 & 2 Only','PS1 2-Discs Only']) {
+    assert.ok(invoke('floorSaleListingMismatch',{title:name+' PS1 Disc 1 + 2 Only + Extra Game'},product));
+    for (const suffix of ['PS1 Disc 1 + 2 Only','PS1 Discs 1, 2 Only','PS1 Discs Only','PlayStation One Disks 1 and 2 Only','PS1 Disc 1 & 2 Only','PS1 2-Discs Only']) {
       const title=name+' '+suffix, sale={title,price:6000};
       for (const condition of ['loose','cib']) {
         const cur={product,condition,sales:{[condition]:[sale]}};

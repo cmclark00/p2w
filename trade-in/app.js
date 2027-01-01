@@ -4200,7 +4200,7 @@ const FLOOR_MEDIA_ALONE = /\b(?:only|just) (?:the )?(?:dis[ck]s?|umd|cart|cartri
 const NOT_COMPLETE_RE = /\b(?:dis[ck]s?|cart|cartridge|game|umd)[\s-]+only\b/i;
 // "Disc 1 & 2 only" is a loose set. Require an explicit pair/range
 // and "only", never infer missing packaging just from a disc count.
-const FLOOR_LOOSE_DISC_SET = /\bdis[ck]s?\s*#?(?:[1-9]|one|two|three|four|five|six)\s*(?:[&+\/-]|and|through|to)\s*(?:dis[ck]\s*)?#?(?:[1-9]|one|two|three|four|five|six)\s+only\b(?!\s+(?:has|have|shows?|needs?|missing|with|light|minor)\b)/i;
+const FLOOR_LOOSE_DISC_SET = /\bdis[ck]s?\s*#?(?:[1-9]|one|two|three|four|five|six)\s*(?:[,&+\/-]|and|through|to)\s*(?:dis[ck]\s*)?#?(?:[1-9]|one|two|three|four|five|six)\s+only\b(?!\s+(?:has|have|shows?|needs?|missing|with|light|minor)\b)/i;
 // Sellers also list three or four numbers, with commas or spaces.
 const FLOOR_LOOSE_DISC_LIST = /\bdis[ck]s?\s*#?[1-9](?:\s*(?:,|&|\+|\/|\band\b|\s)\s*(?:dis[ck]\s*#?)?[1-9]){2,5}\s+only\b(?!\s+(?:has|have|shows?|needs?|missing|with|light|minor)\b)/i;
 // A loose game sold with the accessory it shipped with (Hey You Pikachu's VRU/mic, HeartGold's Pokewalker,
@@ -10125,6 +10125,9 @@ const FLOOR_EXTRA_ITEMS = ['figurines?|figures?|statues?', 'sound[ -]?tracks?|mu
 const FLOOR_PACK_IN = String.raw`(?:(?:original|included|pack[ -]?in|factory|fold[ -]?out)\s+)*(?:(?:registration|reg\.?|warranty)\s+cards?|registration|reg|instructions?(?:\s+(?:manuals?|booklets?))?|manuals?|(?:instruction|warranty)\s+booklets?|(?:paper|advertising|safety|warranty)\s+inserts?|inserts?|posters?|maps?|foam(?:\s+(?:inserts?|blocks?))?)\b`;
 const FLOOR_GAME_CONTENTS = String.raw`(?:(?:original|included|factory)\s+)*(?:(?:jewel\s+|game\s+)?cases?|box(?:es)?|packaging|(?:game\s+)?(?:discs?|disks?|cartridges?|carts?))\b`;
 function floorBundleTitle(title, gameContents = false) {
+  // "Disc 1 + 2 only" lists the play discs. Preserve any additional "+".
+  if (gameContents && FLOOR_LOOSE_DISC_SET.test(title))
+    title = title.replace(/\b(dis[ck]s?\s*#?1)\s+\+\s+(?=(?:dis[ck]\s*)?#?2\s+only\b)/i, '$1 & ');
   // An exhausted DLC code isn't a second item. Keep live extras and
   // unrelated games behind their own separators.
   if (gameContents && /\b(?:cib|complete|disc|cartridge)\b/i.test(title))
