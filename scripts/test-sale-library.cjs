@@ -167,6 +167,14 @@ const register=()=>{
   assert.ok(b.run("floorSales({...probe,directEbay:{result:{state:'ready',sales:[{...plainCard,price:5499}]}}})[0].odd"));
   assert.equal((await searchOffer({soldPrice:'69.99'}))[0].savedProof.state,'sold');
   assert.equal((await searchOffer({endedAt:'2024-01-01'}))[0].savedProof.state,'sold');
+  const resolved={soldPrice:'69.99',acceptedOfferPriceStatus:'found',acceptedOfferPriceCurrency:'USD',acceptedOfferPrice:'44.00'};
+  await searchOffer(resolved);
+  assert.equal(b.run('saleBookMerge({...probe,directEbay:null},[]).length'),0,'resolved offer contradicts a saved price even off shortlist');
+  for(const changes of [{acceptedOfferPrice:'54.99'},{acceptedOfferPriceCurrency:'CAD'},{acceptedOfferPrice:'69.99'},
+      {acceptedOfferPriceStatus:'unknown'},{endedAt:'2024-01-01'}]){
+    await searchOffer({...resolved,...changes});
+    assert.ok(b.run('saleBookMerge({...probe,directEbay:null},[])[0].savedProof'));
+  }
   // A filtered row can still contradict the original even when the entire
   // provider search falls back. Never resurrect it from the saved library.
   for(const change of [{condition:'Brand New'},{itemLocation:'Australia'},{title:'Tekken 5 PS2 CIB'}]){

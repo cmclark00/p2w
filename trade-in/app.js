@@ -7767,6 +7767,15 @@ function compPostage(card, item) {
 // even when that card never makes the shortlist. Key by item, day and
 // item-only cents so a different transaction or actual offer can still pass.
 const compOfferKey = (id,date,price) => id+'|'+date+'|'+price;
+// Keep a resolved offer as contrary evidence even when the ranked card
+// misses the shortlist. A repeated asking price cannot establish payment.
+function compResolvedOffer(item) {
+  if (item.bestOfferAccepted !== true || item.acceptedOfferPriceStatus !== 'found'
+      || item.acceptedOfferPriceCurrency !== 'USD') return null;
+  const paid = compAmountCents(item.acceptedOfferPrice);
+  return paid > 0 && paid !== compAmountCents(item.soldPrice) ? paid : null;
+}
+
 async function compSearch(product, condition, stopped, signal, request = api, activity = ()=>{}, onBackup = ()=>{}, struck = new Set(), evidence) {
   const remember=(id,row)=>{
     if (!evidence) return;
@@ -7815,7 +7824,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
         if (ambiguous) malformed=true;
         if (item.endedAt>=priorDay) remember(item.itemId,{date:item.endedAt,title:item.title,grade:item.condition,
           seller:item.sellerUsername?.trim().toLowerCase(),sellerCountry:item.itemLocation,locationSource:'ebay-located-in',
-          price:ambiguous || item.bestOfferAccepted===true ? null : compAmountCents(item.soldPrice)});
+          price:ambiguous || item.bestOfferAccepted===true ? compResolvedOffer(item) : compAmountCents(item.soldPrice)});
         if (ambiguous || item.bestOfferAccepted === true) {
           const ask = Math.round(Number(item.soldPrice)*100);
           struck.add(compOfferKey(item.itemId,item.endedAt,ask));
@@ -7891,12 +7900,9 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     const card = compSearchCard(row,item,condition);
     if (!eligible(card)) continue;
     if (item.bestOfferAccepted === true) {
-      if (item.acceptedOfferPriceStatus !== 'found' || item.acceptedOfferPriceCurrency !== 'USD'
-          || !(compAmountCents(item.acceptedOfferPrice)>0)) {
-        card.unpricedOffer = true;
-      } else {
-        card.price = Math.round(Number(item.acceptedOfferPrice)*100);
-      }
+      const paid = compResolvedOffer(item);
+      if (paid) card.price = paid;
+      else card.unpricedOffer = true;
     }
     card.compRanked = true;
     if (struck.has(compOfferKey(card.id,card.date,card.price))) card.unpricedOffer = true;
