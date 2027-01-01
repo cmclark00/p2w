@@ -987,6 +987,7 @@ function tradeNoManualValue(line) {
 }
 
 function autoBase(line, rule, s = settings) {
+  if (line.source === 'sealed') return line.sealed.market;
   if (line.source === 'bulk') return line.bulkTotal ?? null;
   if (isCaseManualLine(line)) {
     const gap = caseManualValue(line);
@@ -1043,7 +1044,7 @@ function autoBase(line, rule, s = settings) {
 const isPartsLine = (line) => (line.source === 'hw' || line.source === 'pc') && line.condition === 'parts';
 // Custom items: the typed cash is the final offer, so there's nothing for a deduction to come off.
 // Case only lines are a flat case price too.
-const takesDeductions = (line) => !isPartsLine(line) && !isCaseLine(line) && !isManualLine(line) && !isCaseManualLine(line) && line.source !== 'bulk' && line.source !== 'custom';
+const takesDeductions = (line) => !isPartsLine(line) && !isCaseLine(line) && !isManualLine(line) && !isCaseManualLine(line) && line.source !== 'bulk' && line.source !== 'sealed' && line.source !== 'custom';
 
 function lineDeductions(line, s = settings) {
   if (!takesDeductions(line)) return []; // kept on the line in case it's switched back from Parts
@@ -1114,6 +1115,7 @@ function normalCreditBonus(line, s = settings) {
 const pcHardwareCreditBasis = line => HW_CATEGORIES.includes(line.category) && line.condition !== 'parts'
   && (line.source === 'pc' || (line.source === 'hw' && isPcCondition(offerCondition(line))));
 function tradeOfferRule(line, s = settings) {
+  if (line.source === 'sealed') return line.sealed;
   if (isManualLine(line)) return { basis: 'market', cashPct: 30, creditPct: 45 };
   const rule = s.rules[line.category] || s.rules.other;
   return pcHardwareCreditBasis(line) ? { ...rule, cashPct: 100 / 1.2, creditPct: 100 } : rule;
@@ -1701,6 +1703,9 @@ function rowHtml(line) {
       <button type="button" class="link" data-action="editbulk">Edit counts</button>`;
     typeCell = '<span class="muted">TCG bulk</span>';
     qtyCell = '<span class="muted">—</span>';
+  } else if (line.source === 'sealed') {
+    item = `<div class="item-name">${esc(line.name)}</div><div class="sub">${esc(sealedRateText(line))}</div>`;
+    typeCell = '<span class="muted">Sealed Pokémon</span>';
   } else if (line.source === 'custom') {
     item = `<input type="text" class="name-input" data-field="name" value="${esc(line.name)}" placeholder="Describe the item">
       <div class="sub">Type the cash offer in the Cash column</div>`;
@@ -2028,7 +2033,9 @@ function onLineChange(e) {
     return;
   }
   if (field === 'qty') {
-    line.qty = Math.max(1, parseInt(v, 10) || 1);
+    if (line.source === 'sealed' && (!Number.isInteger(Number(v)) || Number(v) < 1 || Number(v) > 9999)) {
+      toast('Enter a whole quantity from 1 to 9,999.', 'error');
+    } else line.qty = Math.max(1, parseInt(v, 10) || 1);
     e.target.value = line.qty;
   } else if (field === 'manualCost' && tradeNoManual(line)) {
     const cents = parseMoney(v);
@@ -2036,7 +2043,7 @@ function onLineChange(e) {
     else line.manualCost = cents;
   } else if (field === 'value') {
     const auto = autoBase(line, settings.rules[line.category] || settings.rules.other);
-    const cents = parseMoney(v);
+    const cents = line.source === 'sealed' && v.trim() ? (floorEntryCents(v) ?? NaN) : parseMoney(v);
     if (Number.isNaN(cents)) toast('Enter a price like 12.50', 'error');
     else line.override = cents == null || cents === auto ? null : cents;
     e.target.value = plain(line.override ?? auto);
@@ -2923,6 +2930,7 @@ function tradeItems() {
       creditBonus: p.customCredit ? l.creditBonus : undefined,
       cashEdited: p.cashEdited || undefined,
       ...(p.noManual ? { noManualPricing: { ...p.noManual, staffCashOverride: !!p.cashEdited }, note: [p.guide?.note, tradeManualNote(p)].filter(Boolean).join(' · ') } : {}),
+      ...(l.source === 'sealed' ? { type: 'Sealed Pokémon', note: `${sealedRateText(l)} · Market ${money(p.base)} each` } : {}),
       ...(l.source === 'bulk' ? { type: 'TCG bulk', condition: '', detail: bulkBreakdown(l.bulkItems) } : {}),
     };
   });
@@ -3005,6 +3013,7 @@ function renderSplit(t) {
 const SERIAL_CATEGORIES = ['console', 'handheld'];
 
 function tradeSerialRequired(line) {
+  if (line.source === 'sealed') return false;
   // Older saved trades may have imported a special-edition system as a game.
   // Recognize it for ID/serial checks without rewriting its agreed payout/category.
   const category = ['game', 'pokemon', 'other'].includes(line.category)
@@ -3287,6 +3296,7 @@ async function saveCompleted(print) {
 
 // New trade: empty list, and the staff and customer names start blank again.
 function resetTrade() {
+  clearSealed();
   Object.assign(trade, { lines: [], customer: '', staff: '', split: null, cashTotal: null, creditTotal: null, bulk: { counts: {}, lineId: null } });
   $('#customerName').value = '';
   commit();
@@ -3320,6 +3330,7 @@ function resumeHeld(id) {
   const [h] = heldTrades.splice(i, 1);
   if (trade.lines.length) heldTrades.unshift(heldEntry()); // swap: the open trade goes on hold instead
   store.set(HELD_KEY, heldTrades);
+  clearSealed();
   Object.assign(trade, { customer: '', staff: '', split: null, cashTotal: null, creditTotal: null, bulk: { counts: {}, lineId: null } }, h.trade);
   $('#customerName').value = trade.customer || '';
   commit();
@@ -3650,6 +3661,199 @@ function onLogClick(e) {
 }
 
 /* ================================================================== views + init */
+
+/* ================================================================== sealed Pokémon */
+
+// Play2Win Pokémon Sealed Buy List, Jan 1, 2027. Keep the set and tier together.
+// The shop-PC updater already copies app.js, so this works offline too.
+const SEALED_SETS = Object.entries({
+  "Mega Evolution": [
+    ["Mega Evolution", 'Other'],
+    ["Phantasmal Flames", 'Other'],
+    ["Ascended Heroes", 'Preferred'],
+    ["Perfect Order", 'Other'],
+    ["Chaos Rising", 'Other'],
+    ["Pitch Black", 'Other'],
+    ["30th Celebration", 'Preferred'],
+    ["Delta Reign", 'Other'],
+    ["Flowing Fists", 'Upcoming'],
+  ],
+  "Scarlet & Violet": [
+    ["Scarlet & Violet", 'Other'],
+    ["Paldea Evolved", 'Other'],
+    ["Obsidian Flames", 'Other'],
+    ["151", 'Preferred'],
+    ["Paradox Rift", 'Other'],
+    ["Paldean Fates", 'Preferred'],
+    ["Temporal Forces", 'Other'],
+    ["Twilight Masquerade", 'Other'],
+    ["Shrouded Fable", 'Preferred'],
+    ["Stellar Crown", 'Other'],
+    ["Surging Sparks", 'Other'],
+    ["Prismatic Evolutions", 'Preferred'],
+    ["Journey Together", 'Other'],
+    ["Destined Rivals", 'Preferred'],
+    ["Black Bolt", 'Preferred'],
+    ["White Flare", 'Preferred'],
+  ],
+  "Sword & Shield": [
+    ["Sword & Shield", 'Other'],
+    ["Rebel Clash", 'Other'],
+    ["Darkness Ablaze", 'Other'],
+    ["Champion's Path", 'Other'],
+    ["Vivid Voltage", 'Other'],
+    ["Shining Fates", 'Other'],
+    ["Battle Styles", 'Other'],
+    ["Chilling Reign", 'Other'],
+    ["Evolving Skies", 'Preferred'],
+    ["Celebrations", 'Preferred'],
+    ["Fusion Strike", 'Other'],
+    ["Brilliant Stars", 'Other'],
+    ["Astral Radiance", 'Other'],
+    ["Pokémon GO", 'Other'],
+    ["Lost Origin", 'Other'],
+    ["Silver Tempest", 'Other'],
+    ["Crown Zenith", 'Preferred'],
+  ],
+  "Sun & Moon": [
+    ["Sun & Moon", 'Other'],
+    ["Guardians Rising", 'Other'],
+    ["Burning Shadows", 'Other'],
+    ["Shining Legends", 'Other'],
+    ["Crimson Invasion", 'Other'],
+    ["Ultra Prism", 'Other'],
+    ["Forbidden Light", 'Other'],
+    ["Celestial Storm", 'Other'],
+    ["Dragon Majesty", 'Other'],
+    ["Lost Thunder", 'Other'],
+    ["Team Up", 'Other'],
+    ["Detective Pikachu", 'Other'],
+    ["Unbroken Bonds", 'Other'],
+    ["Unified Minds", 'Other'],
+    ["Hidden Fates", 'Other'],
+    ["Cosmic Eclipse", 'Other'],
+  ],
+}).flatMap(([series, sets]) => sets.map(([name, tier]) => ({ series, name, tier })));
+
+// Preferred cash rates, by workbook row. Keep distinct packages on their own trade lines.
+const SEALED_PRODUCTS = [
+  [45, 'Play Deck'],
+  [50, 'Loose Booster Pack'],
+  [55, 'Blister', 'Multi-pack Blister', 'Mini Tin'],
+  [60, 'Booster Bundle', 'Full-Size Tin'],
+  [65, 'UPC', 'SPC'],
+  [70, 'Elite Trainer Box'],
+  [65, 'EX Box'],
+  [65, 'Booster Box'],
+].flatMap(([preferred, ...names]) => names.map(name => ({ name, preferred })));
+
+function sealedRates(setName, productName) {
+  const set = SEALED_SETS.find(s => s.name === setName);
+  const product = SEALED_PRODUCTS.find(p => p.name === productName);
+  if (!product || !set || !['Preferred', 'Other'].includes(set.tier)) return null;
+  // Both percentages are of market, never a 10% multiplier on the cash offer.
+  const cashPct = product.preferred - (set.tier === 'Preferred' ? 0 : 5);
+  return { tier: set.tier, cashPct, creditPct: cashPct + 10 };
+}
+
+function sealedLine(setName, productName, market, qty, variant) {
+  const rates = sealedRates(setName, productName);
+  if (!rates || !Number.isSafeInteger(market) || market <= 0 || !Number.isInteger(qty) || qty < 1 || qty > 9999) return null;
+  return {
+    source: 'sealed', category: 'other', qty, deductions: [], override: null,
+    name: `${setName.startsWith('Pokémon ') ? '' : 'Pokémon '}${setName} – ${productName}${variant ? ' · ' + variant : ''}`,
+    sealed: { market, ...rates },
+  };
+}
+
+function sealedRateText(line) {
+  const { tier, cashPct, creditPct } = line.sealed;
+  return `${tier} · Buy list ${cashPct}% cash / ${creditPct}% credit`;
+}
+
+function renderSealedSets() {
+  const query = norm($('#sealedSearch').value).replace(/ /g, '');
+  const preferred = $('#sealedPreferred').checked;
+  let lastSeries = '';
+  $('#sealedSets').innerHTML = SEALED_SETS.filter(set =>
+    (!preferred || set.tier === 'Preferred') && [set.name, set.series].some(s => norm(s).replace(/ /g, '').includes(query))
+  ).map(({ series, name, tier }) => {
+    const heading = series === lastSeries ? '' : `<div class="eyebrow">${esc(series)}</div>`;
+    lastSeries = series;
+    if (tier === 'Upcoming') return `${heading}<div class="sealed-upcoming">${esc(name)} · Upcoming, planning only</div>`;
+    return `${heading}<label><input type="radio" name="sealedSet" value="${esc(name)}">
+      <span>${esc(name)}</span>${tier === 'Preferred' ? '<small>Preferred</small>' : ''}</label>`;
+  }).join('') || '<p class="muted">No matching sets. Check the spelling or filters.</p>';
+  $('#sealedSets').scrollTop = 0;
+  const matches = $$('#sealedSets input');
+  if (query && matches.length === 1 && !$('#sealedSets .sealed-upcoming')) matches[0].checked = true;
+}
+
+function updateSealedOffer() {
+  const name = $('#sealedSets input:checked')?.value;
+  const set = SEALED_SETS.find(s => s.name === name);
+  const product = $('#sealedProducts input:checked')?.value;
+  const market = $('#sealedMarket'), qty = $('#sealedQty');
+  const cents = floorEntryCents(market.value);
+  const error = market.value && !cents ? 'Enter a positive price like 24.99.'
+    : !qty.validity.valid ? 'Enter a whole quantity from 1 to 9,999.' : '';
+  $('#sealedError').textContent = error;
+  $('#sealedError').hidden = !error;
+  $('#sealedName').textContent = name || 'Choose a set';
+  $('#sealedTier').textContent = set ? set.tier + ' set' : '';
+  const line = sealedLine(name, product, cents, qty.valueAsNumber, $('#sealedVariant').value.trim());
+  const rates = line?.sealed || sealedRates(name, product);
+  const offer = line && priceLine(line);
+  for (const kind of ['Cash', 'Credit']) {
+    const each = offer?.[kind.toLowerCase()];
+    const id = '#sealed' + kind;
+    $(id).textContent = line ? money(each * line.qty) : '—';
+    $(id + 'Each').textContent = line?.qty > 1 ? `${line.qty} × ${money(each)}` : '';
+    $(id + 'Rate').textContent = rates ? rates[kind.toLowerCase() + 'Pct'] + '%' : '';
+  }
+  $('#sealedAdd').disabled = $('#sealedNext').disabled = !line || !!error;
+  return error ? null : line;
+}
+
+function clearSealed() {
+  const form = $('#sealedForm');
+  if (!form?.reset) return;
+  form.reset();
+  renderSealedSets();
+  updateSealedOffer();
+}
+
+function wireSealed() {
+  const form = $('#sealedForm');
+  if (!form) return;
+  $('#sealedProducts').innerHTML = SEALED_PRODUCTS.map(({ name }) =>
+    `<label><input type="radio" name="sealedProduct" value="${esc(name)}"><span>${esc(name)}</span></label>`
+  ).join('');
+  renderSealedSets();
+  form.addEventListener('input', e => {
+    if (e.target.matches('#sealedSearch, #sealedPreferred')) renderSealedSets();
+    updateSealedOffer();
+  });
+  $('#sealedSearch').addEventListener('keydown', e => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    ($('#sealedSets input:checked') ? ($('#sealedProducts input:checked') || $('#sealedProducts input')) : $('#sealedSets input'))?.focus();
+  });
+  $('#sealedClear').addEventListener('click', () => { clearSealed(); $('#sealedSearch').focus(); });
+  form.addEventListener('submit', e => {
+    e.preventDefault();
+    const line = updateSealedOffer();
+    if (!line) return;
+    line.id = uid();
+    placeLine(line);
+    commit();
+    const next = e.submitter === $('#sealedNext');
+    clearSealed();
+    showView(next ? 'sealed' : 'trade');
+    if (!next) flash(line.id);
+    toast(`Added ${line.qty} × ${line.name}`);
+  });
+}
 
 /* ================================================================== TCG bulk tab */
 
@@ -15490,8 +15694,7 @@ async function loadFloorHistory() {
 }
 
 
-// Only the Floor Pricing editor accepts this syntax. Other money fields keep
-// their existing semantics. The current draft is never an automatic basis.
+// Strict positive dollar entry for Floor Pricing and sealed Pokémon market values.
 function floorEntryCents(value) {
   const text = String(value ?? '').trim();
   if (!/^\$?\s*(?:(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d{0,2})?|\.\d{1,2})$/.test(text)) return null;
@@ -16717,7 +16920,7 @@ function wireFloor() {
   $('#floorUseAll').addEventListener('click', useAllRechecks);
 }
 
-const VIEWS = ['trade', 'bulk', 'floor', 'sky', 'dead', 'log', 'hardware', 'settings'];
+const VIEWS = ['trade', 'bulk', 'sealed', 'floor', 'sky', 'dead', 'log', 'hardware', 'settings'];
 
 function showView(name) {
   if (name === 'dead' && !$('#view-dead')) { toast('Update the shop-PC HTML and register together before opening Dead Games.', 'error'); return; }
@@ -16733,6 +16936,11 @@ function showView(name) {
     if (settingsDirty) { renderTokenStatus(); renderAmazonStatus(); } else fillSettingsForm(); // keep unsaved edits
   }
   if (name === 'bulk') showBulk();
+  if (name === 'sealed') {
+    $('#sealedViewTrade').textContent = `View trade (${tradeTotals().count})`;
+    updateSealedOffer();
+    $('#sealedSearch').focus();
+  }
   if (name === 'floor') showFloor();
   if (name === 'dead') showDeadGames();
   if (name === 'trade') { renderLines(); focusScan(); }
@@ -16795,6 +17003,8 @@ function wireEvents() {
     if (trade.lines.length && !confirm('Clear this trade and start a new one?')) return;
     resetTrade();
   });
+
+  wireSealed();
 
   // TCG bulk tab
   const bulkBox = $('#bulkGroups');

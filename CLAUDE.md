@@ -1964,6 +1964,15 @@ The site's **only server-side code**. Everything else is static.
     `floor-sessions` routes, so offline the tab shows the PriceCharting
     link instead of sales and can't save sessions. Add the routes there
     if the shop wants them offline.
+- **Sealed Pokémon tab** (`#view-sealed`, both roles). The Jan 1, 2027 sealed
+  buy list is in `SEALED_SETS` and `SEALED_PRODUCTS` in `trade-in/app.js`.
+  Only Preferred and Other sets can be added. Staff verify market per item.
+  Other cash is five percentage points below Preferred. Credit is ten
+  percentage points of **market** above cash for both tiers. This specific
+  buy list takes precedence over the general TCG credit wording below.
+  The `sealed` line snapshots market and both rates, uses ordinary trade
+  rounding and overrides, and skips game deductions and serial checks.
+  Keep product and tier tests in `scripts/test-trade-sealed.cjs` current.
 - **TCG Bulk tab** (`#view-bulk`, both roles): loads
   `../assets/bulk-rates.json` (same file as the public Bulk Rates page).
   Staff type card counts per rate item. Each row pays count × price ÷

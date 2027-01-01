@@ -7,7 +7,7 @@
   <title>Trade-In Calculator · Play2Win</title>
   <!-- ../ paths resolve to the site's /assets online and to /assets on the shop PC's local server -->
   <link rel="icon" href="../favicon-32.png">
-  <link rel="stylesheet" href="styles.css?v=20261228-listing-tools">
+  <link rel="stylesheet" href="styles.css?v=20270101-sealed">
 </head>
 <body>
   <header class="topbar">
@@ -18,6 +18,7 @@
     <nav class="tabs" aria-label="Sections" hidden>
       <button type="button" data-view="trade" class="active">Trade-In</button>
       <button type="button" data-view="bulk">TCG Bulk</button>
+      <button type="button" data-view="sealed">Sealed Pokémon</button>
       <button type="button" data-view="floor">Floor Pricing</button>
       <button type="button" data-view="sky" hidden>Toys To Life</button>
       <button type="button" data-view="dead">Dead Games</button>
@@ -214,6 +215,58 @@
         </div>
         <button id="bulkAdd" type="button" class="btn primary" disabled>Add to trade</button>
       </div>
+    </section>
+
+    <!-- ============================================================ SEALED POKÉMON -->
+    <section id="view-sealed" class="view" hidden aria-labelledby="sealedTitle">
+      <div class="section-head">
+        <div>
+          <h1 id="sealedTitle">Sealed Pokémon</h1>
+          <p class="muted">Inspect seals and loose packs. Verify the market price for the exact product.</p>
+        </div>
+        <button class="btn" type="button" data-goto="trade" id="sealedViewTrade">View trade</button>
+      </div>
+      <form id="sealedForm" autocomplete="off">
+        <div class="panel sealed-picker">
+          <label for="sealedSearch" class="eyebrow">1 · Find a set</label>
+          <input type="search" id="sealedSearch" placeholder="Search by set or series…" aria-controls="sealedSets">
+          <label class="sealed-filter"><input id="sealedPreferred" type="checkbox"> Preferred sets only</label>
+          <div id="sealedSets" role="radiogroup" aria-label="Pokémon sets"></div>
+        </div>
+        <div class="panel sealed-entry">
+          <div class="sealed-selection" aria-live="polite">
+            <strong id="sealedName">Choose a set</strong>
+            <span id="sealedTier"></span>
+          </div>
+          <fieldset>
+            <legend class="eyebrow">2 · Choose the product</legend>
+            <div id="sealedProducts"></div>
+          </fieldset>
+          <div class="sealed-fields">
+            <label>Market price each ($)
+              <input type="text" id="sealedMarket" inputmode="decimal" placeholder="0.00" required>
+            </label>
+            <label>Qty
+              <input type="number" id="sealedQty" inputmode="numeric" min="1" max="9999" step="1" value="1" required>
+            </label>
+            <label>Variant (optional)
+              <input type="text" id="sealedVariant" maxlength="80" placeholder="e.g. Pokémon Center">
+            </label>
+          </div>
+          <p id="sealedError" role="alert" hidden></p>
+          <div class="sealed-offer" aria-live="polite">
+            <div><span class="eyebrow">Cash <span id="sealedCashRate"></span></span>
+              <strong id="sealedCash">—</strong><small id="sealedCashEach"></small></div>
+            <div><span class="eyebrow">Store credit <span id="sealedCreditRate"></span></span>
+              <strong id="sealedCredit">—</strong><small id="sealedCreditEach"></small></div>
+          </div>
+          <div class="sealed-actions">
+            <button type="button" class="link" id="sealedClear">Clear</button>
+            <button type="submit" class="btn" id="sealedNext" disabled>Add &amp; price another</button>
+            <button type="submit" class="btn primary" id="sealedAdd" disabled>Add to trade</button>
+          </div>
+        </div>
+      </form>
     </section>
 
     <!-- ============================================================ CONSOLE PLAYABILITY REGISTER -->
@@ -794,6 +847,6 @@
   <script src="stock-helper-client.js?v=20261214-helper121"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20270101-saved-postage"></script>
+  <script src="app.js?v=20270101-sealed"></script>
 </body>
 </html>

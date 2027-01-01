@@ -597,6 +597,18 @@ record to read or print it. Multiple visits for the same console appear
 separately. Tap **Start new intake** for the next console. Earlier PDF-only
 inspections remain in the files where employees saved them.
 
+**Sealed Pokémon** is available to staff and managers.
+
+1. Inspect the seal and check loose packs for tampering. Search for the set
+   and confirm the name. The tab picks the rate. Upcoming sets are for planning only.
+2. Choose the exact product. Mini tins use blister rates, and full-size tins
+   use booster bundle rates. Enter the verified **market price for one item**
+   and the quantity. Add a variant if needed to identify the product.
+3. Check the cash and credit offers. For example, a $100 Pokémon 151 Elite
+   Trainer Box pays $70 cash or $80 credit. Choose **Add & price another**
+   to keep going or **Add to trade** to review and finish the trade.
+   The final trade totals round to whole dollars as usual.
+
 **Dead Games tab:** available to staff and managers. Search a game and filter
 by console and classification. **Both Trade-In and Pricing** prominently flag
 confirmed unplayable and unofficial/special-setup editions: **do not buy or
