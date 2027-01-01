@@ -4380,6 +4380,11 @@ function floorXboxDiscLabel(title, product) {
 }
 function floorMediaLabel(title, product) {
   let text = String(title || '').replace(/\b(?:cartrige|catridge|cartrigde|cartrifge|cartridge)[ -]+only\b/gi,'cartridge only');
+  // The hinged flap is part of the Sonic & Knuckles cartridge. A missing
+  // space after "with flap" shouldn't hide an explicit cartridge-only sale.
+  if (/\bwith flapcartridge[ -]+only\b/i.test(text) && floorGamePlatform(product)==='sega genesis'
+      && /^sonic (?:and )?knuckles$/.test(norm(product?.['product-name'])))
+    text = text.replace(/\bwith flapcartridge[ -]+only\b/gi,'with flap cartridge only');
   // "Game (Only Played Once)" describes usage. Keep "Game Only,
   // Played Once" and other explicit loose-media claims intact.
   text = text.replace(/\b(game|cart|cartridge|card|dis[ck]s?|umd|cd)\s+\(?only(?=\s+(?:played|opened|tested|used)\s+(?:once|twice|(?:one|two|a few|\d+) times?)\b)/gi,'$1 ');

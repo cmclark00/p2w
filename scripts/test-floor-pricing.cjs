@@ -2034,6 +2034,19 @@ test('A lone manual remains unconfirmed with rating and region labels, but game 
     }
   }
 });
+test('Sonic and Knuckles flap wording preserves an attached cartridge-only label', () => {
+  const p={'product-name':'Sonic & Knuckles','console-name':'Sega Genesis'};
+  const title='Sonic and Knuckles (Sega Genesis, 1994) With FlapCartridge Only Authentic Tested';
+  const sale={title,conditionText:'Pre-Owned',price:3600};
+  assert.equal(invoke('floorDirectCondition',sale,p),'loose');
+  assert.equal(invoke('floorOdd',sale,'cib',null,p),true);
+  assert.equal(invoke('floorLooseConditionMismatch',title.replace('FlapC','Flap C'),'loose',p),null);
+  for(const extra of [' With Box',' With Manual'])
+    assert.ok(invoke('floorLooseConditionMismatch',title+extra,'loose',p));
+  for(const extra of [' + Sonic 3',' + Controller'])
+    assert.ok(invoke('floorSaleListingMismatch',{...sale,title:title+extra,directEbay:true},p));
+  assert.ok(invoke('floorLooseConditionMismatch',title.split('Cartridge')[0],'loose',p));
+});
 test('Publisher and genre tags do not establish game contents in PlayStation manual listings', () => {
   for(const [name,platform,title] of [
     ['Blood Omen: Legacy of Kain','Playstation','Activision Blood Omen: Legacy of Kain PS1 Action-Adventure Manual NTSC-U/C 1996'],
