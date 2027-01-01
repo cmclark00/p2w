@@ -4481,12 +4481,18 @@ function floorPackLabel(title,product) {
   if (!pack || !title) return title;
   const label=pack==='deep freeze' ? /\b(deep[\s-]+freeze)[\s:-]+bundle\b/i : /\b(darkfire)[\s:-]+bundle\b/i;
   return title.replace(label,'$1')
+    .replace(/^epic games\s+(?=(?:warner bros\.?\s+)?fortnite\b)/i,'')
+    .replace(/\b(xbox one)\s+(?:multiplayer enhanced|shooter battle royale t)\s*$/i,'$1')
+    .replace(/\bcodes\s+(?:(?:are|have been|already)\s+)?(used|redeemed|missing|not included|expired)\b/gi,'code $1')
+    .replace(/\b(code (?:used|redeemed|expired)),\s*collectible item,\s*read please[.! ]*$/i,'$1, Read Please')
     .replace(/\b(?:dlc\s+)?codes?\s+(?:is\s+)?(?:untested|not tested)\b/gi,'code')
     .replace(/\bdisc\s*&\s*case\b/gi,'disc and case')
     .replace(/\b4k,?\s+live\s+mp\b/gi,'4K');
 }
 function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging = true) {
   const packTitle=floorPackLabel(sale.title,product);
+  if (condition==='new' && floorFortnitePack(product)
+      && /\b(?:codes? (?:(?:is|are|already|has been|have been) )?(?:redeemed|used|missing|not included)|(?:redeemed|no|missing|without) (?:dlc )?codes?)\b/.test(norm(packTitle))) return true;
   if (packTitle!==sale.title) sale={...sale,title:packTitle};
   const toy = floorToyFamily(product);
   if (checkPackaging && condition !== 'loose' && floorPs1Game(product) && FLOOR_LONG_BOX.test(product['product-name'])
@@ -11769,7 +11775,7 @@ function floorGameMediaMismatch(title, product) {
     const text=norm(title);
     if (/\b(?:digital delivery|delivery by email|instant delivery|email delivery|emailed|sent via|no physical|account only|code only|only code|voucher only|codes only)\b/.test(text))
       return 'Digital code or voucher, physical game unconfirmed';
-    const codeNote=/\b(?:(?:no|without|missing|used|redeemed|expired|untested|with|w) (?:(?:dlc|digital|download) )?codes?|codes? (?:(?:has been|is|already) )?(?:used|redeemed|missing|not included|expired|unknown|untested|not tested)|(?:dont|don t) know if codes? works?)\b/.test(text);
+    const codeNote=/\b(?:(?:no|without|missing|used|redeemed|expired|untested|with|w) (?:(?:dlc|digital|download) )?codes?|codes? (?:(?:has been|have been|is|are|already) )?(?:used|redeemed|missing|not included|expired|unknown|untested|not tested)|(?:dont|don t) know if codes? works?)\b/.test(text);
     if (/\b(?:codes?|voucher|key)\b/.test(text) && !codeNote
         && !/\b(?:dis[ck]|case|cib|complete|boxed|box|physical|sealed)\b/.test(text))
       return 'Digital code or voucher, physical game unconfirmed';

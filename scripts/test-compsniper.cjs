@@ -326,8 +326,15 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
     ctx.pack={...game('Fortnite: '+pack),product:{id:'10101','product-name':'Fortnite: '+pack,
       'console-name':'Xbox One','cib-price':1055},researchRequested:true};
     const good=['Open Box No Code','CIB Code Untested','Disc & Case Code Redeemed','Tested No DLC Code','Game Disc and Case'];
+    for(const title of ['Epic Games Warner Bros '+base+' Multiplayer Enhanced','Epic Games '+base+' 4K UHD Xbox One X Enhanced',
+      'Warner Bros. '+base+' Shooter Battle Royale T',base+' Codes are used, Collectible item, Read Please',base+' Codes have been redeemed']){
+      ctx.packTest={title,count:1,id:'123456789012',price:1452,isoDate:day,grade:'Pre-Owned'};
+      assert.ok(run("compCandidate(packTest,pack.product,'cib')"),title);
+      if(title.includes('Codes')) assert.ok(!run("compCandidate({...packTest,grade:'Brand New'},pack.product,'new')"),title);
+    }
     const bad=['Sealed Brand New','Code Only','Digital Delivery','Empty Case','No Disc','Case Only No Code',
-      'Disc Untested Code Used','Console 1TB','+ Controller','+ Minecraft','Lot of 3','Skin Code'];
+      'Disc Untested Code Used','Console 1TB','+ Controller','+ Minecraft','Lot of 3','Skin Code',
+      'Codes are used Case Only','Codes have been redeemed Digital Delivery','Codes are used No Game','Codes are used + Minecraft'];
     const items=[...good,...bad].map((suffix,i)=>({itemId:String(100000000000+i),title:base+' '+suffix,
       condition:i===0?'Open box':'Pre-Owned',sellerUsername:'seller'+i,itemLocation:'United States',
       endedAt:day,soldPrice:i<good.length?'15.00':'99.00',shippingPrice:'0',shippingType:'free'}));
