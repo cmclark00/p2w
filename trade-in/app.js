@@ -6589,7 +6589,7 @@ function saleBookContradicted(cur,r) {
     const delta=Date.parse(r.date)-Date.parse(row.date);
     if (delta!==0 && delta!==(row.history ? -86400000 : 86400000)) return false;
     return row.grouped || row.title!==r.title || row.grade && row.grade!==r.conditionText && row.grade!==r.originalGrade
-      || row.seller && r.seller && row.seller!==r.seller
+      || row.seller && r.seller && floorSellerName(row.seller)!==floorSellerName(r.seller)
       || row.price!=null && row.price!==r.price
       || row.sellerCountry && floorSaleLocation(row)!=='unknown' && floorOriginCountry(row)!==floorOriginCountry(r);
   });
@@ -6620,7 +6620,7 @@ function saleBookMerge(cur,rows,quickBackup=false) {
         || existing.searchVerification?.state==='offer' || existing.shippingConflict
         || (existing.itemPrice??existing.price)!==r.price || existing.shipping!=null && existing.shipping!==r.shipping
         || existing.conditionText && existing.conditionText!==r.conditionText
-        || existing.compSeller && r.seller && existing.compSeller!==r.seller
+        || existing.compSeller && r.seller && floorSellerKey(existing)!==floorSellerName(r.seller)
         || floorSaleLocation(existing)!=='unknown' && floorOriginCountry(existing)!==floorOriginCountry(base))) {
       output[i]={...existing,savedConflict:true};
       continue;
@@ -6630,7 +6630,7 @@ function saleBookMerge(cur,rows,quickBackup=false) {
     if (proof.state!=='sold') continue;
     Object.assign(proof,{savedAt:r.at,photoMatched:r.photoMatched,looseCartridge:r.looseCartridge,aiNote:r.note});
     // Keep same-seller sales grouped even when this register has no ranked card.
-    const merged={...existing,...base,compSeller:existing?.compSeller || r.seller,savedProof:proof};
+    const merged={...existing,...base,compSeller:floorSellerName(existing?.compSeller || r.seller),savedProof:proof};
     if (existing) output[i]=merged; else output.push(merged);
   }
   return output;
@@ -9392,8 +9392,11 @@ function floorLoosePhotoCandidate(cur) {
   return null;
 }
 // Imported and ranked rows can spell the same username differently.
+function floorSellerName(value) {
+  return typeof value === 'string' ? value.trim().toLowerCase() : '';
+}
 function floorSellerKey(row) {
-  return typeof row.compSeller === 'string' ? row.compSeller.trim().toLowerCase() : '';
+  return floorSellerName(row.compSeller);
 }
 // The helper supplies listing IDs and locations, not seller account IDs.
 // Treat repeated listing details as one source for the high-price exception.

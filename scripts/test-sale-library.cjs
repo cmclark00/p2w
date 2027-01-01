@@ -142,6 +142,13 @@ const register=()=>{
   b.ctx.plainCard={...rows[0],savedProof:null};
   assert.equal(rows[0].compSeller,stored[0].seller);
   assert.equal(b.run("saleBookMerge(cur,[{...plainCard,compSeller:'other'}])[0].savedConflict"),true);
+  b.run("var imported={...cur,saleBook:{...cur.saleBook,rows:[{...cur.saleBook.rows[0],seller:' ABC '}]}}");
+  assert.ok(b.run("saleBookMerge(imported,[plainCard])[0].savedProof"));
+  assert.equal(b.run("saleBookMerge(imported,[])[0].compSeller"),'abc');
+  b.run("imported.compEvidence=new Map([[plainCard.id,[{date:plainCard.date,title:plainCard.title,seller:'abc'}]]])");
+  assert.ok(b.run("saleBookMerge(imported,[])[0].savedProof"));
+  b.run("imported.compEvidence.get(plainCard.id)[0].seller='another'");
+  assert.equal(b.run("saleBookMerge(imported,[]).length"),0);
   assert.equal(b.run("saleBookMerge({...cur,saleBook:{...cur.saleBook,rows:[{...cur.saleBook.rows[0],seller:''}]}},[plainCard])[0].compSeller"),stored[0].seller);
   assert.equal(b.run("floorSaleKey(plainCard)"),stored[0].id);
   for(const change of ["price:6000,itemPrice:6000","shipping:799","state:'offer'","date:'2023-01-01'","title:'Tekken 5'"]) {
