@@ -599,11 +599,16 @@ inspections remain in the files where employees saved them.
 
 **Sealed Pokémon** is available to staff and managers.
 
-1. Inspect the seal and check loose packs for tampering. Search for the set
-   and confirm the name. The tab picks the rate. Upcoming sets are for planning only.
-2. Choose the exact product. Mini tins use blister rates, and full-size tins
-   use booster bundle rates. Enter the verified **market price for one item**
-   and the quantity. Add a variant if needed to identify the product.
+1. Inspect seals and loose packs for tampering. On the website, scan the
+   barcode in **Sealed Pokémon**. Verify the exact package, set and variant.
+   Pick the matching item if the barcode covers several products. The price
+   comes from TCGplayer Market via TCGCSV and refreshes daily.
+2. If a code is missing, type a product name such as **151 ETB** in the scan
+   box. Choose the exact match. Use **Remember** only for a unique barcode.
+   The link stays on this register. Scan again and choose **Forget barcode**
+   to remove it. For missing prices or the offline copy, use manual entry.
+   Select the set and product, then enter the verified market price for one
+   item. Upcoming sets are for planning only. Check quantity before adding.
 3. Check the cash and credit offers. For example, a $100 Pokémon 151 Elite
    Trainer Box pays $70 cash or $80 credit. Choose **Add & price another**
    to keep going or **Add to trade** to review and finish the trade.

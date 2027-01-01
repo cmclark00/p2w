@@ -1973,6 +1973,16 @@ The site's **only server-side code**. Everything else is static.
   The `sealed` line snapshots market and both rates, uses ordinary trade
   rounding and overrides, and skips game deductions and serial checks.
   Keep product and tier tests in `scripts/test-trade-sealed.cjs` current.
+  Website scanner reads staff-only GET `sealed/market`. During deploy
+  (including nightly calendar sync), `scripts/sync-sealed-market.py`
+  compares TCGCSV's timestamp to the Actions cache, joins category 3
+  products to Normal marketPrice by ID, and stages `sealed-market.php`
+  with a non-serving PHP prefix. The last complete export is retained on
+  upstream failure. Never call TCGCSV per scan. No automatic quotes past
+  72 hours. Update GROUPS with the buy list and bump the deploy cache key
+  version when mappings change. Shared codes require selection. Optional
+  missing-code links are register-local and never override catalog matches.
+  Offline PowerShell remains manual. See `scripts/test-sealed-market.py`.
 - **TCG Bulk tab** (`#view-bulk`, both roles): loads
   `../assets/bulk-rates.json` (same file as the public Bulk Rates page).
   Staff type card counts per rate item. Each row pays count × price ÷

@@ -55,3 +55,20 @@ assert.equal(priceLine({ ...saved, override: 5000 }).credit, 4000);
 assert.equal(priceLine({ ...saved, cashOverride: 3500 }).credit, 4000);
 assert.equal(priceLine({ ...saved, cashOverride: 3500, creditBonus: 20 }).credit, 4200);
 console.log('Sealed Pokémon tiers, packages, quantities, overrides, mixed trades and snapshots passed.');
+
+const { sealedBarcode, sealedMatches, sealedFresh } = run('({sealedBarcode, sealedMatches, sealedFresh})');
+assert.equal(sealedBarcode('0820650853159'), '820650853159');
+assert.equal(sealedBarcode('00820650853159'), '820650853159');
+assert.equal(sealedBarcode('820650853158'), '');
+assert.equal(sealedBarcode('000000000000'), '');
+assert.equal(sealedFresh(1000, 1000 + 73 * 3600), false);
+assert.equal(sealedFresh(1000, 1500), true);
+const etb = { id: 503313, set: '151', name: '151 Elite Trainer Box', product: 'Elite Trainer Box',
+  market: 5000, codes: ['820650853159'] };
+const other = { ...etb, id: 1234, name: 'Shared code', market: null };
+assert.equal(sealedMatches([etb, other], '', '820650853159', etb.id).length, 2);
+assert.equal(sealedMatches([etb], '151 ETB', '', null)[0], etb);
+assert.equal(sealedMatches([etb], '', '123456789012', etb.id)[0], etb);
+assert.equal(sealedMatches([etb], '', '123456789012', null).length, 0);
+assert.equal(sealedMatches([other], '', '123456789012', other.id).length, 0);
+console.log('Sealed barcode checksums, shared codes, register fallback, search and freshness passed.');

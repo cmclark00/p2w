@@ -81,6 +81,15 @@ jobs:
             ./ _site/
           echo "Files staged for upload:"; find _site -type f | wc -l
 
+      # Reuse the last complete market across pushes and nightly calendar deployments.
+      - uses: actions/cache@v4
+        with:
+          path: .github/sealed-cache
+          key: sealed-market-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: sealed-market-v1-
+      - name: Stage daily sealed Pokémon market
+        run: python3 scripts/sync-sealed-market.py
+
       - name: Deploy via lftp mirror
         env:
           FTP_HOST: ${{ secrets.GODADDY_FTP_HOST }}

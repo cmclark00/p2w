@@ -3768,7 +3768,188 @@ function sealedLine(setName, productName, market, qty, variant) {
 
 function sealedRateText(line) {
   const { tier, cashPct, creditPct } = line.sealed;
-  return `${tier} · Buy list ${cashPct}% cash / ${creditPct}% credit`;
+  const { tcgId, updated } = line.sealed;
+  const source = tcgId ? ` · TCGplayer #${tcgId} via TCGCSV ${new Date(updated * 1000).toISOString().slice(0, 10)}${line.override != null ? ' · Market edited' : ''}` : '';
+  return `${tier} · Buy list ${cashPct}% cash / ${creditPct}% credit${source}`;
+}
+
+// Sealed scans use the latest complete daily TCGplayer export. Never use a listing price.
+const SEALED_MAX_AGE = 72 * 3600;
+const sealedScan = { revision: 0, timer: null, cache: null, selected: null, unmatched: '', choices: [] };
+
+function sealedBarcode(text) {
+  const digits = text.replace(/[\s-]/g, '');
+  if (!/^\d{12,14}$/.test(digits) || !Number(digits)) return '';
+  const sum = [...digits].reverse().reduce((n, digit, i) => n + Number(digit) * (i % 2 ? 3 : 1), 0);
+  return sum % 10 ? '' : digits.replace(/^0+/, '').padStart(12, '0');
+}
+
+function sealedFresh(updated, now = Date.now() / 1000) {
+  return Number.isSafeInteger(updated) && updated <= now + 3600 && now - updated <= SEALED_MAX_AGE;
+}
+
+async function sealedCatalog() {
+  if (sealedScan.cache?.expires > Date.now() && sealedFresh(sealedScan.cache.updated)) return sealedScan.cache;
+  const data = await api('sealed/market');
+  if (!sealedFresh(data?.updated) || !Array.isArray(data.items) || !data.items.length) {
+    throw new Error('The daily TCGplayer data is missing or out of date.');
+  }
+  sealedScan.cache = { ...data, expires: Date.now() + 15 * 60000 };
+  return sealedScan.cache;
+}
+
+function sealedPriced(row) {
+  return Number.isSafeInteger(row.id) && row.id > 0 && Number.isSafeInteger(row.market)
+    && row.market > 0 && row.market <= 100000000 && !!sealedRates(row.set, row.product);
+}
+
+function sealedMatches(items, text, code, savedId) {
+  if (code) {
+    const exact = items.filter(item => item.codes.includes(code));
+    // A new catalog assignment takes precedence over a register's old manual link.
+    return exact.length ? exact : items.filter(item => item.id === savedId && sealedPriced(item));
+  }
+  const words = norm(text).replace(/\betb\b/g, 'elite trainer box').split(' ').filter(Boolean);
+  if (!words.length) return [];
+  return items.filter(item => {
+    const title = norm(`${item.set} ${item.name} ${item.product || ''}`);
+    return item.product && words.every(word => title.includes(word));
+  });
+}
+
+function resetSealedLookup(clearText = true) {
+  sealedScan.revision++;
+  clearTimeout(sealedScan.timer);
+  Object.assign(sealedScan, { selected: null, unmatched: '', choices: [] });
+  if (!$('#sealedScan')) return;
+  $('#sealedForm').classList.remove('sealed-matched');
+  if (clearText) $('#sealedScan').value = '';
+  $('#sealedMatches').textContent = '';
+  $('#sealedLookupStatus').textContent = 'TCGplayer Market via TCGCSV · Updated daily. Check the exact package before adding.';
+}
+
+function selectSealedMatch(row, code, updated) {
+  if (!sealedPriced(row) || !sealedFresh(updated)) {
+    resetSealedLookup();
+    $('#sealedLookupStatus').textContent = 'No current market price. Verify manually or scan again.';
+    return;
+  }
+  const linked = code && !row.codes.includes(code);
+  const unmatched = sealedScan.unmatched;
+  resetSealedLookup(false);
+  const selection = { row, code, updated };
+  sealedScan.selected = selection;
+  $('#sealedForm').classList.add('sealed-matched');
+  $('#sealedPreferred').checked = false;
+  $('#sealedSearch').value = row.set;
+  renderSealedSets();
+  const setInput = $$('#sealedSets input').find(input => input.value === row.set);
+  setInput.checked = true;
+  $('#sealedForm').elements.sealedProduct.value = row.product;
+  $('#sealedMarket').value = plain(row.market);
+  $('#sealedQty').value = 1;
+  $('#sealedVariant').value = '';
+  $('#sealedMatches').textContent = '';
+  const status = $('#sealedLookupStatus');
+  const day = new Date(updated * 1000).toLocaleDateString('en-US', { timeZone: 'America/New_York' });
+  status.innerHTML = `<a href="https://www.tcgplayer.com/product/${row.id}" target="_blank" rel="noopener noreferrer">${esc(row.name)}</a>
+    · <strong>${money(row.market)}</strong> TCGplayer Market via TCGCSV · ${day}${linked ? ' · Saved on this register' : ''}. Confirm the package.`;
+  if (linked || unmatched) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'link';
+    button.textContent = linked ? 'Forget barcode' : `Remember ${unmatched} on this register`;
+    button.onclick = () => {
+      const links = store.get('p2w-sealed-codes', {});
+      if (linked) delete links[code];
+      else links[unmatched] = row.id;
+      store.set('p2w-sealed-codes', links);
+      if (store.get('p2w-sealed-codes', {})[code || unmatched] !== links[code || unmatched]) {
+        toast('Barcode change could not be saved on this register.', 'error');
+        return;
+      }
+      selection.code = linked ? '' : unmatched;
+      button.remove();
+      status.append(linked ? ' Barcode forgotten.' : ' Barcode saved.');
+    };
+    status.append(button);
+  }
+  updateSealedOffer();
+  if (currentView === 'sealed') $('#sealedScan').select();
+}
+
+async function lookupSealed() {
+  clearTimeout(sealedScan.timer);
+  const input = $('#sealedScan');
+  const text = input.value.trim();
+  if (!text) return;
+  const revision = ++sealedScan.revision;
+  const status = $('#sealedLookupStatus');
+  const numeric = /^[\d\s-]+$/.test(text) && text.replace(/\D/g, '').length >= 8;
+  const code = numeric ? sealedBarcode(text) : '';
+  if (numeric && !code) {
+    status.textContent = 'Invalid UPC or EAN. Check the digits and rescan.';
+    input.select();
+    return;
+  }
+  status.textContent = 'Looking up TCGplayer Market…';
+  try {
+    const { items, updated } = await sealedCatalog();
+    if (revision !== sealedScan.revision) return;
+    const rows = sealedMatches(items, text, code, store.get('p2w-sealed-codes', {})[code]);
+    if (code && rows.length === 1 && sealedPriced(rows[0])) {
+      selectSealedMatch(rows[0], code, updated);
+      return;
+    }
+    if (code) {
+      input.select();
+      if (!rows.length) {
+        sealedScan.unmatched = code;
+        status.textContent = `No match for ${code}. Type the product name here to find it and remember the barcode.`;
+        return;
+      }
+    }
+    if (!rows.length) {
+      status.textContent = 'No matching product. Try fewer words or enter the verified market manually.';
+      return;
+    }
+    status.textContent = code ? 'Check the package and choose the exact match. Unpriced products require manual review.'
+      : `Choose a TCGplayer product${sealedScan.unmatched ? ' for ' + sealedScan.unmatched : ''}.${rows.length > 40 ? ' Showing the first 40. Type more to narrow the list.' : ''}`;
+    sealedScan.choices = rows.slice(0, 40).map(row => ({ row, code, updated }));
+    $('#sealedMatches').innerHTML = sealedScan.choices.map(({ row }, i) =>
+      `<button type="button" class="btn" data-match="${i}" ${sealedPriced(row) ? '' : 'disabled'}>
+        ${esc(row.name)} <span>${!row.product ? 'No rate' : sealedPriced(row) ? money(row.market) : 'No market'}</span></button>`
+    ).join('');
+  } catch (err) {
+    if (revision !== sealedScan.revision) return;
+    status.textContent = 'TCGplayer prices unavailable or out of date. Retry or enter a verified price manually.';
+    input.select();
+  }
+}
+
+function wireSealedScan() {
+  const input = $('#sealedScan');
+  if (!input) return;
+  input.addEventListener('input', () => {
+    const text = input.value;
+    const pending = sealedScan.unmatched;
+    if (sealedScan.selected || $('#sealedMarket').value || $('#sealedForm input:checked')) clearSealed(false);
+    else resetSealedLookup(false);
+    if (text && !/^\d{8}/.test(text)) sealedScan.unmatched = pending;
+    if (text.trim().length >= 2) sealedScan.timer = setTimeout(lookupSealed, 280);
+  });
+  $('#sealedScanForm').addEventListener('submit', e => {
+    e.preventDefault();
+    if (sealedScan.selected) clearSealed(false);
+    lookupSealed();
+  });
+  $('#sealedMatches').addEventListener('click', e => {
+    const button = e.target.closest('[data-match]');
+    if (!button) return;
+    const { row, code, updated } = sealedScan.choices[button.dataset.match];
+    selectSealedMatch(row, code, updated);
+  });
+  $('#sealedManual').addEventListener('click', () => { clearSealed(); $('#sealedSearch').focus(); });
 }
 
 function renderSealedSets() {
@@ -3795,13 +3976,24 @@ function updateSealedOffer() {
   const product = $('#sealedProducts input:checked')?.value;
   const market = $('#sealedMarket'), qty = $('#sealedQty');
   const cents = floorEntryCents(market.value);
-  const error = market.value && !cents ? 'Enter a positive price like 24.99.'
+  const match = sealedScan.selected;
+  const error = match && !sealedFresh(match.updated) ? 'This price is out of date. Scan again or enter a verified price.'
+    : market.value && !cents ? 'Enter a positive price like 24.99.'
     : !qty.validity.valid ? 'Enter a whole quantity from 1 to 9,999.' : '';
   $('#sealedError').textContent = error;
   $('#sealedError').hidden = !error;
   $('#sealedName').textContent = name || 'Choose a set';
-  $('#sealedTier').textContent = set ? set.tier + ' set' : '';
-  const line = sealedLine(name, product, cents, qty.valueAsNumber, $('#sealedVariant').value.trim());
+  $('#sealedTier').textContent = set ? set.tier + ' set' + (match ? ' · ' + product : '') : '';
+  const variant = $('#sealedVariant').value.trim();
+  const line = sealedLine(name, product, cents, qty.valueAsNumber, variant);
+  if (line && match && match.row.set === name && match.row.product === product && match.row.market === cents) {
+    const { row, code, updated } = match;
+    const title = /^pok[eé]mon /i.test(row.name) ? row.name : 'Pokémon ' + row.name;
+    line.name = title + (variant ? ' · ' + variant : '');
+    line.upc = code;
+    line.sealed.tcgId = row.id;
+    line.sealed.updated = updated;
+  }
   const rates = line?.sealed || sealedRates(name, product);
   const offer = line && priceLine(line);
   for (const kind of ['Cash', 'Credit']) {
@@ -3815,9 +4007,10 @@ function updateSealedOffer() {
   return error ? null : line;
 }
 
-function clearSealed() {
+function clearSealed(clearText = true) {
   const form = $('#sealedForm');
   if (!form?.reset) return;
+  resetSealedLookup(clearText);
   form.reset();
   renderSealedSets();
   updateSealedOffer();
@@ -3826,11 +4019,16 @@ function clearSealed() {
 function wireSealed() {
   const form = $('#sealedForm');
   if (!form) return;
+  wireSealedScan();
   $('#sealedProducts').innerHTML = SEALED_PRODUCTS.map(({ name }) =>
     `<label><input type="radio" name="sealedProduct" value="${esc(name)}"><span>${esc(name)}</span></label>`
   ).join('');
   renderSealedSets();
   form.addEventListener('input', e => {
+    if (!sealedScan.selected || !e.target.matches('#sealedQty, #sealedVariant')) {
+      if (sealedScan.selected && e.target.id !== 'sealedMarket') $('#sealedMarket').value = '';
+      resetSealedLookup();
+    }
     if (e.target.matches('#sealedSearch, #sealedPreferred')) renderSealedSets();
     updateSealedOffer();
   });
@@ -3839,7 +4037,7 @@ function wireSealed() {
     e.preventDefault();
     ($('#sealedSets input:checked') ? ($('#sealedProducts input:checked') || $('#sealedProducts input')) : $('#sealedSets input'))?.focus();
   });
-  $('#sealedClear').addEventListener('click', () => { clearSealed(); $('#sealedSearch').focus(); });
+  $('#sealedClear').addEventListener('click', () => { clearSealed(); $(auth.enabled ? '#sealedScan' : '#sealedSearch').focus(); });
   form.addEventListener('submit', e => {
     e.preventDefault();
     const line = updateSealedOffer();
@@ -16938,8 +17136,9 @@ function showView(name) {
   if (name === 'bulk') showBulk();
   if (name === 'sealed') {
     $('#sealedViewTrade').textContent = `View trade (${tradeTotals().count})`;
+    $('#sealedLookup').hidden = !auth.enabled;
     updateSealedOffer();
-    $('#sealedSearch').focus();
+    $(auth.enabled ? '#sealedScan' : '#sealedSearch').focus();
   }
   if (name === 'floor') showFloor();
   if (name === 'dead') showDeadGames();
@@ -17360,6 +17559,8 @@ function wireDeadGames() {
 /* ================================================================== login (website only) */
 
 function showAuth(mode) {
+  clearSealed();
+  sealedScan.cache = null;
   $('#saleViewer')?.close?.();
   archiveRequest++;
   if ($('#saleArchive')) {

@@ -368,7 +368,19 @@ tr.flash td { animation: flash 1.2s ease-out; }
 .toolbar input { width: 200px; }
 /* Sealed Pokémon */
 #view-sealed { max-width: 1120px; }
+#sealedLookup { padding: 14px 20px; }
+#sealedScanForm { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; }
+#sealedScanForm label { flex: 1 1 340px; color: var(--paper); min-width: 0; font-weight: 600; }
+#sealedScan { font-weight: 400; }
+#sealedLookupStatus { margin-top: 8px; font-size: .9rem; }
+#sealedLookupStatus strong, #sealedLookupStatus a { color: var(--gold); }
+#sealedLookupStatus .link { margin-left: 6px; }
+#sealedMatches { max-height: 260px; overflow-y: auto; }
+#sealedMatches button { width: 100%; margin-top: 6px; white-space: normal; display: flex; align-items: center; justify-content: space-between; text-align: left; gap: 10px; }
+#sealedMatches span { white-space: nowrap; color: var(--gold); }
 #sealedForm { display: grid; grid-template-columns: minmax(265px, 1fr) 2.2fr; gap: 16px; }
+#sealedForm.sealed-matched { display: block; }
+#sealedForm.sealed-matched .sealed-picker, #sealedForm.sealed-matched fieldset { display: none; }
 #sealedForm .panel { margin: 0; min-width: 0; padding: clamp(14px, 2vw, 22px); }
 .sealed-picker { display: flex; flex-direction: column; }
 #sealedSearch { width: 100%; }

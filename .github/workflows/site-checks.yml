@@ -46,6 +46,7 @@ jobs:
           node scripts/test-trade-serials.cjs
           node scripts/test-trade-credit.cjs
           node scripts/test-trade-sealed.cjs
+          python scripts/test-sealed-market.py
           node scripts/test-trade-console-cib.cjs
           node scripts/test-trade-no-manual.cjs
           node scripts/test-trade-components.cjs

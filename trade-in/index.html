@@ -7,7 +7,7 @@
   <title>Trade-In Calculator · Play2Win</title>
   <!-- ../ paths resolve to the site's /assets online and to /assets on the shop PC's local server -->
   <link rel="icon" href="../favicon-32.png">
-  <link rel="stylesheet" href="styles.css?v=20270101-sealed">
+  <link rel="stylesheet" href="styles.css?v=20270101-sealed-scan">
 </head>
 <body>
   <header class="topbar">
@@ -225,6 +225,17 @@
           <p class="muted">Inspect seals and loose packs. Verify the market price for the exact product.</p>
         </div>
         <button class="btn" type="button" data-goto="trade" id="sealedViewTrade">View trade</button>
+      </div>
+      <div class="panel sealed-lookup" id="sealedLookup" hidden>
+        <form id="sealedScanForm" autocomplete="off">
+          <label for="sealedScan">Scan a barcode or find a TCGplayer product
+            <input id="sealedScan" type="search" placeholder="Scan UPC / EAN or type a name, e.g. 151 ETB" maxlength="100" aria-describedby="sealedLookupStatus">
+          </label>
+          <button class="btn" type="submit">Look up</button>
+          <button class="btn" type="button" id="sealedManual">Manual entry</button>
+        </form>
+        <div id="sealedLookupStatus" role="status" class="muted"></div>
+        <div id="sealedMatches"></div>
       </div>
       <form id="sealedForm" autocomplete="off">
         <div class="panel sealed-picker">
@@ -847,6 +858,6 @@
   <script src="stock-helper-client.js?v=20261214-helper121"></script>
   <script src="dead-games.js?v=20261019-normal-play-2"></script>
   <script src="skylanders.js?v=20261212-multiportal"></script>
-  <script src="app.js?v=20270101-sealed"></script>
+  <script src="app.js?v=20270101-sealed-scan"></script>
 </body>
 </html>

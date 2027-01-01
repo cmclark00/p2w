@@ -17,6 +17,7 @@
  *   POST setup                   one-time: setup code + passwords (+ token)
  *   POST login / logout
  *   GET  settings | hardware     any logged-in user
+ *   GET  sealed/market           daily TCGplayer sealed Pokémon snapshot (staff)
  *   PUT  settings | hardware     manager
  *   PUT  token | passwords       manager
  *   GET  pc/product (id|upc|q), pc/products (q)   any logged-in user
@@ -1303,6 +1304,17 @@ switch ("$method $route") {
   case 'POST pc/guide-sync':
     require_role('staff');
     respond(200,pc_guide_sync());
+
+  case 'GET sealed/market':
+    require_role('staff');
+    $file = __DIR__ . '/sealed-market.php';
+    $snapshot = @fopen($file, 'rb');
+    if (!$snapshot || trim((string)fgets($snapshot)) !== '<?php exit; __halt_compiler();') {
+      fail(503, 'Sealed market unavailable. Verify the market price manually.');
+    }
+    fpassthru($snapshot);
+    fclose($snapshot);
+    exit;
 
   case 'GET pc/product':
     require_role('staff');
