@@ -11833,12 +11833,16 @@ function floorGameMediaMismatch(title, product) {
       const name = norm(floorVariantName(product));
       const label = ' ' + norm(floorWithoutHandheldCode(title, product)) + ' ';
       if (name && label.includes(' ' + name + ' ')) {
-        let rest = label.replace(' ' + name + ' ', ' ');
+        // A publisher credit and catalog genre don't establish that the
+        // game accompanies a manual. Keep explicit media and inclusion cues.
+        const publisher = /\b(?:ubisoft|namco|konami|activision|crystal dynamics)\s+$/;
+        const at = label.indexOf(' ' + name + ' ');
+        let rest = label.slice(0,at+1).replace(publisher,' ') + label.slice(at+1+name.length);
         for (const re of FLOOR_PLATFORMS) if (re.test(floorGamePlatform(product))) rest = rest.replace(new RegExp(re.source, 'g'), ' ');
         rest = rest.replace(/\b(?:sega|nintendo|microsoft|sony|original|authentic|oem|19\d\d|20\d\d)\b/g, ' ').trim();
         // Rating and region fields don't supply a game. Keep "game + manual"
         // distinct from a bare manual even though norm removes punctuation.
-        rest = rest.replace(/\b(?:ntsc(?: u c)?|us canada|us ca|usa|esrb|e10|e|t|m)\b/g, ' ')
+        rest = rest.replace(/\b(?:ntsc(?: u(?: c)?)?|us canada|us ca|usa|esrb|e10|e|t(?: teen)?|m|action adventure|fighting|multiplayer online)\b/g, ' ')
           .replace(/\s+/g, ' ').trim();
         // A bare inventory in either order is still packaging without
         // punctuation. Preserve "with case manual", media and testing notes.
@@ -11847,7 +11851,8 @@ function floorGameMediaMismatch(title, product) {
           return 'Case and manual listed, game unconfirmed - review';
         // E10+ is a rating, and "booklet & manual" is still just paperwork.
         const beforeManual = title.slice(0, title.search(paperwork));
-        const included = /(?<!\be10)[+&]\s*(?:(?:instruction|original|game)\s+)*$/i.test(beforeManual);
+        const included = /(?<!\be10)[+&]\s*(?:(?:instruction|original|game)\s+)*$/i.test(beforeManual)
+          || /^game (?:manual|booklet)$/.test(rest) && /\bgame\s*\/\s*$/i.test(beforeManual) && !/\bonly\b/i.test(title);
         // A registration or operation card, even with its printed part
         // number, is paperwork. Keep "with card", "game + card" and CIB.
         if (!included && /\bcard\b/.test(rest)) {

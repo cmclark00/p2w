@@ -2034,6 +2034,20 @@ test('A lone manual remains unconfirmed with rating and region labels, but game 
     }
   }
 });
+test('Publisher and genre tags do not establish game contents in PlayStation manual listings', () => {
+  for(const [name,platform,title] of [
+    ['Blood Omen: Legacy of Kain','Playstation','Activision Blood Omen: Legacy of Kain PS1 Action-Adventure Manual NTSC-U/C 1996'],
+    ['Prince of Persia: The Sands of Time','Playstation 2','Ubisoft Prince of Persia: The Sands of Time PS2 2003 Action-Adventure T Manual'],
+    ['Tekken 3','Playstation','Namco Tekken 3 Sony PlayStation 1 PS1 NTSC-U/C T-Teen Fighting Manual'],
+    ['Ratchet: Deadlocked','Playstation 2','Sony Ratchet: Deadlocked PS2 NTSC-U/C T (2005) Manual, Multiplayer, Online'],
+    ['Metal Gear Solid 2: Sons of Liberty','Playstation 2','Metal Gear Solid 2: Sons of Liberty PS2 2001 NTSC-U Case Manual']
+  ]) {
+    const p={'product-name':name,'console-name':platform};
+    assert.match(invoke('floorGameMediaMismatch',title,p),/manual listed/i,title);
+    for(const note of ['Game / Manual','Disc + Manual','CIB','with Manual','Manual Included','No Manual'])
+      assert.equal(invoke('floorGameMediaMismatch',title.replace('Manual',note),p),null,note);
+  }
+});
 test('Portable platform words confirm the game system but do not turn a manual into a game', () => {
   for (const [name,platform,tag] of [['Shinobi','Sega Game Gear','SEGA GAME GEAR'],['Columns','Game Gear','GameGear'],
       ['Tetris','GameBoy','Nintendo Game Boy'],['Metal Gear Solid','Playstation','Sony PS1']]) {
