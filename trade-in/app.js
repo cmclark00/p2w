@@ -12242,6 +12242,10 @@ function floorReleaseWording(title,p) {
  // A trailing rating, genre and multiplayer label can look like a list
  // of games. Keep the platform and any other comma-separated titles.
  title=title.replace(/,\s*M\s*,\s*RPG\s*,\s*Online\s+MP\s*$/i,'');
+ // The catalog omits the Japanese franchise name between these two
+ // phrases. Leave the sequel number, platform and edition intact.
+ if (norm(p['product-name'])==='demon slayer the hinokami chronicles')
+   title=title.replace(/\bdemon slayer[\s:–—-]+kimetsu no yaiba[\s:–—-]+(?=the hinokami chronicles\b)/i,'Demon Slayer ');
  // The Xbox One Flashback Classics discs advertise 50 games per volume.
  // Only remove the printed count after the matching volume and platform.
  const flashback=system==='xbox one' && /^atari flashback classics vol(?:ume)? ([12])$/.exec(norm(p['product-name']));

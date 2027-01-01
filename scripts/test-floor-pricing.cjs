@@ -1129,6 +1129,16 @@ test('terminal game disclaimers exclude packaging without rejecting condition no
   }
 });
 
+test('Hinokami Chronicles accepts the full franchise name without admitting the sequel or other releases', () => {
+  const p={'product-name':'Demon Slayer: The Hinokami Chronicles','console-name':'Xbox Series X'};
+  const check=title=>invoke('floorSaleListingMismatch',{title,directEbay:true},p);
+  const base='Demon Slayer -Kimetsu No Yaiba- The Hinokami Chronicles';
+  assert.equal(check('DEMON SLAYER KIMETSU NO YAIBA THE HINOKAMI CHRONICLES - Xbox Series X, Brand New'),null);
+  assert.equal(check(base+' Xbox One/Series X - Sealed'),null);
+  for(const suffix of [' 2 Xbox Series X',' II Xbox Series X',' Xbox One',' PS5',' Deluxe Edition Xbox Series X',' + Sweep the Board Xbox Series X'])
+    assert.ok(check(base+suffix),suffix);
+  assert.ok(check('Demon Slayer Kimetsu No Yaiba Sweep the Board Xbox Series X'));
+});
 test('Flashback Classics Xbox One printed contents do not describe a seller lot', () => {
   const p={'product-name':'Atari Flashback Classics Vol 2','console-name':'Xbox One'};
   const first={...p,'product-name':'Atari Flashback Classics Vol 1'};
