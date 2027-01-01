@@ -10907,7 +10907,8 @@ function floorTitleIdentityMismatch(title, product) {
     prefix = prefix.replace(/\bdisney(?: pixar)?\b/g, ' ');
     // Publisher credits can immediately precede the game name.
     // Keep all other prefix words and the entire suffix for sequel checks.
-    if (core[0] === 'fallout') prefix = prefix.replace(/\bbethesda\s*$/, ' ');
+    if (core[0] === 'fallout' || (core[0] === 'elder' && core[1] === 'scrolls'))
+      prefix = prefix.replace(/\bbethesda\s*$/, ' ');
     if (/^(?:playstation(?: [12])?|ps[12]|psx)$/.test(floorGamePlatform(product)))
       prefix = prefix.replace(/\b(?:squaresoft|square soft|square enix)\s*$/, ' ');
     if (/^\s*NM\s*\/\s*M\b/i.test(title)) prefix = prefix.replace(/^nm m\b/, ' ');
@@ -12214,6 +12215,9 @@ function floorReleaseWording(title,p) {
  if (floorDownloadOnly(title,p)) return {issue:'Digital voucher, physical game unconfirmed'};
  if(typeof title!=='string'||!p||floorToyFamily(p)||floorIsHardware(p))return {title};
  const system=floorGamePlatform(p);
+ // A trailing rating, genre and multiplayer label can look like a list
+ // of games. Keep the platform and any other comma-separated titles.
+ title=title.replace(/,\s*M\s*,\s*RPG\s*,\s*Online\s+MP\s*$/i,'');
  // The Xbox One Flashback Classics discs advertise 50 games per volume.
  // Only remove the printed count after the matching volume and platform.
  const flashback=system==='xbox one' && /^atari flashback classics vol(?:ume)? ([12])$/.exec(norm(p['product-name']));

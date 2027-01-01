@@ -3682,6 +3682,20 @@ test('shared title matcher rejects other games containing the selected name, inc
   assert.equal(invoke('floorListingMismatch',wrong[0],{...product,'product-name':'Nightmare Creatures'}),null,'The full selected title still matches');
 });
 
+test('Bethesda credits and a trailing RPG metadata list preserve the selected Elder Scrolls release', () => {
+  const p={...item,'product-name':'Elder Scrolls Online: Morrowind','console-name':'Xbox One'};
+  const title='Bethesda The Elder Scrolls Online: Morrowind for Xbox One, M, RPG, Online MP';
+  const row={title,grade:'Brand New',count:1,price:933,isoDate:invoke('floorSaleAgeWindow').today,id:'123456789012'};
+  assert.ok(invoke('compCandidate',row,p,'new'));
+  assert.equal(invoke('floorSaleListingMismatch',row,p,title,true),null);
+  assert.equal(invoke('floorSaleListingMismatch',{title:'Bethesda Elder Scrolls Online Summerset Xbox One, M, RPG, Online MP'},
+    {...p,'product-name':'Elder Scrolls Online: Summerset'}),null);
+  for(const t of [title.replace('Morrowind','Summerset'),title.replace('Xbox One','PS4'),
+    title.replace('Morrowind','Morrowind & Tamriel Unlimited'),title.replace('Morrowind','Morrowind Collectors Edition'),
+    title.replace('Xbox One','Xbox One, Fallout 4'),'Skyrim '+title])
+    assert.ok(invoke('floorSaleListingMismatch',{title:t,directEbay:true},p),t);
+});
+
 test('Bethesda before Fallout retains edition, title and grade checks', () => {
   const game = { ...item, 'product-name':'Fallout 76 [Tricentennial Edition]', 'console-name':'Xbox One' };
   const base = 'Bethesda Fallout 76 Tricentennial Edition';
