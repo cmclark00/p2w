@@ -1129,6 +1129,22 @@ test('terminal game disclaimers exclude packaging without rejecting condition no
   }
 });
 
+test('Flashback Classics Xbox One printed contents do not describe a seller lot', () => {
+  const p={'product-name':'Atari Flashback Classics Vol 2','console-name':'Xbox One'};
+  const first={...p,'product-name':'Atari Flashback Classics Vol 1'};
+  const check=(title,product=p)=>invoke('floorSaleListingMismatch',{title,directEbay:true},product);
+  const name='Atari Flashback Classics Vol 2 Xbox One';
+  const other='Atari Flashback Classics Vol 1 Microsoft Xbox One Video Game 50 Games On 1 Disc';
+  assert.equal(check(other,first),null);
+  assert.ok(check(other));
+  assert.equal(check('SEALED Atari Flashback Classics Vol. 2 Xbox One 50 Games E NTSC-U/C 2016'),null);
+  assert.equal(check(name+' 50 Games Retro Arcade Collection NEW'),null);
+  for(const suffix of ['2 Games','50 Games Lot','50 Games + Vol 1','Bundle 50 Games','with 50 games','50 Games PS4'])
+    assert.ok(check(name+' '+suffix),suffix);
+  assert.ok(check('Atari Flashback Classics Vol 3 Xbox One 50 Games'));
+  assert.ok(check('Halo 5 Xbox One 50 Games', {...p,'product-name':'Halo 5'}));
+});
+
 test('print ad posters and glossy poster prints cannot verify as games', () => {
   for (const [name,platform,title] of [
     ['Ratchet: Deadlocked','Playstation 2','Ratchet: Deadlocked PS2 2006 Print Ad/Poster Official EB Games Ratchet & Clank'],

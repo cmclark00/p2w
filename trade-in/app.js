@@ -12202,6 +12202,12 @@ function floorReleaseWording(title,p) {
  if (floorDownloadOnly(title,p)) return {issue:'Digital voucher, physical game unconfirmed'};
  if(typeof title!=='string'||!p||floorToyFamily(p)||floorIsHardware(p))return {title};
  const system=floorGamePlatform(p);
+ // The Xbox One Flashback Classics discs advertise 50 games per volume.
+ // Only remove the printed count after the matching volume and platform.
+ const flashback=system==='xbox one' && /^atari flashback classics vol(?:ume)? ([12])$/.exec(norm(p['product-name']));
+ if (flashback && !/\b(?:lot|pack|set|bundle|copies|includes?|plus|with)\b|[+&]/i.test(title)
+   && norm(title).match(/\batari flashback classics vol(?:ume)? ([12]) (?:microsoft )?xbox one\b/)?.[1]===flashback[1])
+   title=title.replace(/\b(xbox one(?: video game)?)\s+50 games\b(?: retro arcade collection\b)?/i,'$1');
  // Seller shorthand for Japanese packaging must pass the same checks as
  // JPN. A domestic release may explicitly rule out another market.
  if (/\bjap\b/i.test(title) && !/\bjap\b/i.test(p['product-name']))
