@@ -10154,7 +10154,7 @@ function floorBundleTitle(title, gameContents = false) {
   // In a complete game listing, a trailing "+ Mint Disc" grades the included disc.
   // Leave other separators intact so a second game or bonus disc still counts.
   if (gameContents && /\b(?:cib|complete)\b/i.test(title))
-    title = title.replace(/\+\s*(?=(?:(?:near[ -]+)?(?:mint|pristine|immaculate)|clean|scratch[ -]free)\s+dis[ck]s?[!.\s]*$)/i, ' ');
+    title = title.replace(/\+\s*(?=(?:(?:near[ -]+)?(?:mint|pristine|immaculate)|clean|scratch[ -]free)\s+dis[ck]s?\b[!.\s]*(?:USA|US seller|NTSC-U\/C)?[!.\s]*$)/i, ' ');
   const contents = gameContents ? `${FLOOR_PACK_IN}|${FLOOR_GAME_CONTENTS}` : FLOOR_PACK_IN;
   return String(title || '').replace(new RegExp(`(?:\\bwith\\b|\\bw/|\\+|\\bplus\\b|\\binclud(?:es?|ing)\\b|\\band\\b|&)\\s*(?:the\\s+|a\\s+|an\\s+)?(?:${contents})`, 'gi'), ' ');
 }
@@ -12273,11 +12273,11 @@ function floorReleaseWording(title,p) {
  if (/^(?:playstation(?: [12])?|ps[12]|psx)$/.test(system)) {
    const name=p['product-name'] || '';
    if (!/\bbl\b/i.test(name) && /\b(?:disc|disk|complete|cib)\b/i.test(title))
-     title=title.replace(/\bBL(?=[!.\s]*$)/i,'Black Label');
+     title=title.replace(/\bBL\b(?=[!.\s]*(?:USA|US seller|NTSC-U\/C)?[!.\s]*$)/i,'Black Label');
    if (!/\bimmaculate\b/i.test(name))
      title=title.replace(/\bimmaculate\s+(?=dis[ck]s?\b)/gi,'');
    if (/\b(?:disc|disk|complete|cib)\b/i.test(title))
-     title=title.replace(/\+\s*(?:\d+\s*[- ]?(?:yr|year)s?\s+)?warranty(?:\s+included)?[!.\s]*$/i,' ');
+     title=title.replace(/\+\s*(?:\d+\s*[- ]?(?:yr|year)s?\s+)?warranty\b(?:\s+included)?(?=(?:\s+playstation [12])?(?:\s+ps[12])?[!.\s]*(?:USA|US seller|NTSC-U\/C)?[!.\s]*$)/i,' ');
    if (!/\b(?:rpg|jrpg)\b/i.test(name))
      title=title.replace(/\b(ps[12])\s+rpg\s+jrpg\b/gi,'$1');
    if (/^grand theft auto\b/i.test(name) && /\bgrand theft auto\b/i.test(title))

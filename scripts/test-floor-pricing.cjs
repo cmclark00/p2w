@@ -5841,6 +5841,18 @@ test('Blood Omen CIB disc grading keeps shipping and requires original sale chec
     assert.ok(mismatch(extra),extra);
 });
 
+test('Domestic region tags preserve PlayStation disc, warranty and print notes without excusing imports', () => {
+  for(const [name,platform,title] of [
+    ['Blood Omen Legacy of Kain','Playstation','Blood Omen Legacy of Kain PlayStation 1 PS1 - CIB+Reg Card! PRISTINE + Mint Disc'],
+    ['Tekken 3','Playstation','NM/M💿 Tekken 3 Complete w/ Reg Card EX Refurb + 1yr Warranty PlayStation 1 PS1'],
+    ['Ratchet: Deadlocked','Playstation 2','Sony PlayStation 2 PS2 CIB COMPLETE TESTED Ratchet: Deadlocked BL']
+  ]) {
+    const p={'product-name':name,'console-name':platform};
+    const check=suffix=>invoke('floorSaleListingMismatch',{title:title+' '+suffix,directEbay:true},p);
+    for(const suffix of ['USA','US Seller','NTSC-U/C']) assert.equal(check(suffix),null,title+' '+suffix);
+    for(const suffix of ['PAL','NTSC-J Japan US Seller','+ Bonus Disc USA','+ Tekken 4 USA']) assert.ok(check(suffix),title+' '+suffix);
+  }
+});
 test('Kingdom Hearts separates advertised prices, hidden offers and supported totals', () => {
   const p={...item,'product-name':'Kingdom Hearts','console-name':'Playstation 2','cib-price':1582};
   const date=invoke('floorSaleAgeWindow').today;
