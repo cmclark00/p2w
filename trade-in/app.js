@@ -7409,6 +7409,13 @@ function replayEvent(scope,kind,sale,result,manual=false,retry=false) {
     const evidence=Object.fromEntries(fields.filter(k=>result?.[k]!=null).map(k=>[k,result[k]]));
     if (kind==='helper' && ['opened','cached','joined','failed'].includes(result?.helperRead))
       evidence.helperRead=result.helperRead;
+    // Automatic checks skip unknown results after logging the review.
+    // A manual retry may instead leave the previous verdict in effect.
+    // Keep the original price separate from the delivered card total.
+    if (kind==='review' && evidence.state==='unknown') {
+      if (!manual || result.skipped===true) evidence.skipped=true;
+      if (manual && result.retainedPrevious===true) evidence.retainedPrevious=true;
+    }
     evidence.photos=(result?.savedPhotos||result?.photos||[]).filter(salePhoto).slice(0,10);
     evidence.savedDescription=result?.savedDescription?.slice(0,12000);
     void api('floor/replay',{method:'POST',keepalive:true,body:{scope,kind,card,result:evidence,manual,retry}})
@@ -8874,13 +8881,13 @@ async function verifyFloorEbaySale(cur, index, progress = () => {}, cancelled = 
       if (!cancelled()) {
         floorRememberOriginal(sale, result, read);
         recordSaleEvidence(cur,sale,result,value);
-        replayEvent(replayScope(cur),'review',sale,{...result,...value},true);
         // A failed read may preserve a prior verdict. A dated contradiction
         // must retire a single-sale proof, even before the library reloads.
         const contradicted=result.reason==='detail-conflict' && (!previous || previous.state==='sold');
         if (contradicted) checks.conflict=true;
         else if (value.state==='unknown' && previous) checks.inconclusive=true;
         checks.results[key]=checks.inconclusive ? previous : value;
+        replayEvent(replayScope(cur),'review',sale,{...result,...value,retainedPrevious:!!checks.inconclusive},true);
       }
     }
   } catch (_) { checks.unavailable = true; }

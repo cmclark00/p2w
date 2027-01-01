@@ -30,6 +30,16 @@ try {
         expect_replay(($helper['result']['helperRead'] ?? null)===($mode==='never'?null:$mode));
         expect_replay(!isset(replay_check(['kind'=>'review']+$event)['result']['helperRead']));
     }
+    foreach (['helper','review'] as $kind) foreach ([true,false] as $manual) {
+        $event=['kind'=>$kind,'manual'=>$manual,'scope'=>$scope,'card'=>['id'=>'123456789239']];
+        $v=['state'=>'unknown','skipped'=>true,'retainedPrevious'=>true];
+        $outcome=replay_check($event+['result'=>$v])['result'];
+        expect_replay(isset($outcome['skipped'])===($kind==='review'));
+        expect_replay(isset($outcome['retainedPrevious'])===($kind==='review' && $manual));
+        $v['state']='sold';
+        $sold=replay_check($event+['result'=>$v])['result'];
+        expect_replay(!isset($sold['skipped']) && !isset($sold['retainedPrevious']));
+    }
     foreach (['helper','review'] as $kind) replay_append($dir,replay_check(['kind'=>$kind,'scope'=>$scope,
         'card'=>['id'=>'123456789239','shipping'=>656,'price'=>2500],
         'result'=>['state'=>$kind==='helper'?'unknown':'sold','photos'=>['https://i.ebayimg.com/images/g/test/s-l1600.jpg','never'],

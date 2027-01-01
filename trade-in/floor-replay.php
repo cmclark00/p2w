@@ -44,6 +44,11 @@ function replay_check(array $in): array {
     // Missing on older helpers. An unknown read is not proof of a tab opening.
     if ($kind==='helper' && in_array($v['helperRead'] ?? null,['opened','cached','joined','failed'],true))
         $result['helperRead']=$v['helperRead'];
+    if ($kind==='review' && ($result['state']??null)==='unknown') {
+        if (($v['skipped']??false)===true) $result['skipped']=true;
+        if (($in['manual']??false)===true && ($v['retainedPrevious']??false)===true)
+            $result['retainedPrevious']=true;
+    }
     foreach (array_slice($v['photos'] ?? [],0,10) as $url) {
         if (is_string($url) && preg_match('~^https://i\.ebayimg\.com/images/g/[a-zA-Z0-9_\x7e-]{1,160}/s-l\d{2,4}\.(?:jpe?g|png|webp)$~iD',$url))
             $result['photos'][]=$url;

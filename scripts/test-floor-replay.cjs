@@ -58,6 +58,16 @@ ctx.items[7].bestOfferAccepted=true;
   }
   run("replayEvent(replayScope(cur),'review',sale,{state:'sold',helperRead:'opened'})");
   assert.equal(events.at(-1).result.helperRead,undefined);
+  for (const manual of [false,true]) {
+    ctx.manual=manual;
+    run("replayEvent(replayScope(cur),'review',sale,{state:'unknown',retainedPrevious:true},manual)");
+    const {result,card}=events.at(-1);
+    assert.equal(result.skipped,manual?undefined:true);
+    assert.equal(result.retainedPrevious,manual?true:undefined);
+    assert.equal(result.price,undefined);
+    assert.equal(card.price,2500);
+    assert.equal(card.shipping,656);
+  }
   ctx.game={'product-name':'Gran Turismo 7','console-name':'Playstation 5'};
   ctx.r={title:'Gran Turismo 7 PS5',id:'123456789123',count:1,isoDate:'2026-10-15',price:2999,grade:'Brand New'};
   assert(run("compCandidate(r,game,'new')"));
