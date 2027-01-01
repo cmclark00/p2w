@@ -6773,6 +6773,11 @@ function floorMergedSales(cur, pool) {
   // Primary evidence wins duplicates, and a hidden accepted offer always stays hidden.
   const direct = new Map();
   for (const s of [...result.sales, ...extra]) addFloorSearchCard(direct, s);
+  // A photo-only candidate never replaces catalog, saved or regular evidence.
+  const inspect = result.looseInspection;
+  if (inspect && cur.condition==='loose' && floorAiGame(cur) && !floorQuickPricing(cur)
+      && !direct.has(inspect.id) && !merged.has(inspect.id)
+      && !saleBookFor(cur)?.rows?.some(r=>r.id===inspect.id)) direct.set(inspect.id,inspect);
   for (const s of direct.values()) {
     const previous = merged.get(s.id);
     let condition = floorDirectCondition(s, cur.product);
@@ -7634,7 +7639,7 @@ function compRankedMatch(item, id, title, date) {
     && [0,86400000].includes(Date.parse(date)-Date.parse(item.endedAt));
 }
 
-function compCandidate(row, product, condition, ranked = null) {
+function compCandidate(row, product, condition, ranked = null, inspectLoose = null) {
   if (row.count !== 1 || row.inconsistent || row.title.length > 499 || !row.isoDate
       || floorSaleDateProblem(row.isoDate, floorSaleAgeWindow().today)) return false;
   const sale = {...row, directEbay:true, date:row.isoDate, url:'https://www.ebay.com/itm/'+row.id};
@@ -7642,10 +7647,10 @@ function compCandidate(row, product, condition, ranked = null) {
   // result only borrow grade from the same ranked transaction, as in compSearchCard.
   const grade = compRankedMatch(ranked,row.id,row.title,row.isoDate)
     ? ranked.condition || row.grade : row.grade;
-  return !floorSaleListingMismatch(sale, product)
-    && !floorOdd(sale, condition, rhythmKind(product['product-name']), product)
-    && !floorLooseConditionMismatch(row.title, condition, product)
-    && (condition !== 'new' || SEALED_RE.test(row.title) || /^(?:Brand New|New)$/i.test(grade));
+  if (floorSaleListingMismatch(sale, product) || floorOdd(sale, condition, rhythmKind(product['product-name']), product)) return false;
+  const issue = floorLooseConditionMismatch(row.title, condition, product);
+  if (issue === 'Loose condition unconfirmed — review' && inspectLoose) inspectLoose(row,ranked);
+  return !issue && (condition !== 'new' || SEALED_RE.test(row.title) || /^(?:Brand New|New)$/i.test(grade));
 }
 
 function compGradeEligible(grade, condition) {
@@ -7722,6 +7727,7 @@ async function compOriginalRequest(cur, itemId, signal, automatic) {
   }
 }
 async function compAfterHelper(cur, target, sale, result, stopped, signal, automatic = false) {
+  if (sale.compInspection) return result;
   if (!compEnabled || !sale.compHistory || !compReadFailed(result) || stopped() || signal?.aborted
       || floorSearchOnHold || floorNewOfferEvidence(cur,sale)
       || result?.id && result.id !== sale.id
@@ -7799,6 +7805,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   };
   const keyword = floorEbaySearchQuery(product).replace(/&/g,' ').replace(/\s+/g,' ').trim();
   const matches = new Map(), listings = new Map(), sales = [];
+  const historyIds = new Set();
   const {today,cutoff,oldest} = floorSaleAgeWindow();
   // Keep older ranked metadata separate from recent candidates. Only a
   // matching Sold History transaction can admit a backup sale. Its ranked
@@ -7856,6 +7863,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     grouped += rows.filter(row=>row.count>1).length;
     for (const row of rows) {
       if (body.backup ? row.isoDate >= cutoff || row.isoDate < oldest : row.isoDate < cutoff) continue;
+      historyIds.add(row.id);
       if (!body.backup) remember(row.id,{history:true,date:row.isoDate,title:row.title,grade:row.grade,
         grouped:row.count>1 || row.inconsistent,price:row.price});
       const item=historyListing(row), previous=matches.get(row.id);
@@ -7902,11 +7910,21 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   const recent = () => [...matches.values()].filter(r=>r.isoDate>=cutoff)
     .map(r=>compSearchCard(r,historyListing(r),condition)).filter(eligible).sort(rank);
   const ranked = [];
+  // Keep one ambiguous cartridge outside the shortlist and search decisions.
+  // Only an original photo review can establish loose condition.
+  const inspections = [];
+  const inspectLoose = condition==='loose' && floorCartridgeGame(product) ? (row,item)=>{
+    if (item.bestOfferAccepted != null && item.bestOfferAccepted !== false
+        || !floorLoosePhotoGrade(item.condition) || !floorLoosePhotoTitle(row.title,product)) return;
+    const card=compSearchCard(row,item,condition);
+    if (card?.compSeller && card.shipping!=null && floorSaleLocation(card)==='north-america'
+        && delivered(card)<=floorLoosePhotoCap(product)) inspections.push(card);
+  } : null;
   for (const item of listings.values()) {
     const row = {id:item.itemId,title:item.title,count:1,isoDate:item.endedAt,price:Math.round(item.soldPrice*100)};
     // Reject wrong grades before running the full title matcher. The raw
     // listing still supplies negative evidence and history comparisons.
-    if (!compGradeEligible(item.condition,condition) || !compCandidate(row,product,condition,item)) continue;
+    if (!compGradeEligible(item.condition,condition) || !compCandidate(row,product,condition,item,inspectLoose)) continue;
     const card = compSearchCard(row,item,condition);
     if (!eligible(card)) continue;
     if (item.bestOfferAccepted === true) {
@@ -7979,7 +7997,10 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   const partial = failed || malformed;
   const issues = partial ? [{code:'unreadable'}] : [];
   const shippingReview = sales.some(s=>s.shippingConflict || s.shipping == null);
+  const probe = !partial && !backup && inspections.sort(rank).find(c=>!historyIds.has(c.id)
+    && delivered(c)>delivered(sales[0]) && !struck.has(compOfferKey(c.id,c.date,c.price)));
   return {state:'ready',compHistory:true,pages,scanned,grouped,cached,sales,issues,more,backup,shippingReview,unresolvedHigh,partial,
+    ...(probe ? {looseInspection:{...probe,compInspection:true,compRanked:true}} : {}),
     checkedAt:Math.floor(Date.now()/1000),reason:'Ranked sold candidates require original verification. Sold History overrides displayed prices.'};
 }
 
@@ -9376,6 +9397,14 @@ function floorLoosePhotoTitle(title, product) {
 }
 // Only inspect price-changing direct sales. A missing packaging keyword is
 // never evidence by itself, and unchecked candidates never enter the basis.
+function floorLoosePhotoGrade(grade) {
+  return /^(?:pre-owned|used|very good|good|acceptable)$/i.test(grade);
+}
+function floorLoosePhotoCap(product) {
+  const guide = Number(product['loose-price']);
+  return guide > 0 && !floorPricingRule(product['product-name'],product['console-name'])
+    ? guide * FLOOR_SALE_PC_LIMIT_RATIO + FLOOR_PRICE_CUTOFF_BUFFER : Infinity;
+}
 function floorLoosePhotoCandidate(cur) {
   if (cur.condition !== 'loose' || !floorAiGame(cur) || floorQuickPricing(cur)
     || !floorCartridgeGame(cur.product) || cur.directEbay?.loading || cur.salesLoading
@@ -9385,15 +9414,14 @@ function floorLoosePhotoCandidate(cur) {
   const best = floorAutoSale(rows).sale?.price || 0;
   const minimum = floorResearchMinimum(cur, rows);
   const { cutoff } = floorSaleAgeWindow();
-  const guide = Number(cur.product['loose-price']);
-  const cap = guide > 0 && !floorPricingRule(cur.product['product-name'],cur.product['console-name'])
-    ? guide * FLOOR_SALE_PC_LIMIT_RATIO + FLOOR_PRICE_CUTOFF_BUFFER : Infinity;
+  const cap = floorLoosePhotoCap(cur.product);
   for (const sale of rows) {
     const key = floorSaleKey(sale);
     if (sale.mismatch !== 'Loose condition unconfirmed — review' || !sale.directEbay
       || !sale.url || sale.searchVerification?.state !== 'search' || sale.shipping == null
       || !sale.date || sale.date < cutoff || sale.price <= best || sale.price < minimum || sale.price > cap
-      || cur.ebayChecks?.results?.[key] || !/^(?:pre-owned|used|very good|good|acceptable)$/i.test(sale.conditionText)
+      || cur.ebayChecks?.results?.[key] || !floorLoosePhotoGrade(sale.conditionText)
+      || sale.compInspection && (cur.compUsage?.offline || floorNewOfferEvidence(cur,sale))
       || (!floorAllowsOverseasSellers(cur.product) && floorSaleLocation(sale) === 'outside-north-america')
       || !floorLoosePhotoTitle(sale.title, cur.product) || floorAiMismatch(cur, sale, false)) continue;
     const candidate = {...sale, odd:false, mismatch:null, inspectCartridge:true, verification:sale.searchVerification};

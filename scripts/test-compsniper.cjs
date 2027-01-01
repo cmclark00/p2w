@@ -11,6 +11,55 @@ const sale = (itemId,title,amount) => ({itemId,title,soldUnits:1,recordType:'sin
 const game = name => ({product:{id:'1234','product-name':name,'console-name':'Playstation 2','cib-price':3000},
   condition:'cib',sales:{cib:[]},amazon:{found:false},quickPricingEnabled:true});
 (async()=>{
+  {
+    const title='Sonic & Knuckles (Sega Genesis, 1994) Tested';
+    const product={'product-name':'Sonic & Knuckles','console-name':'Sega Genesis','loose-price':3110,id:'1234'};
+    const ranked={title,itemId:'123456789100',soldPrice:'83.99',endedAt:day,shippingPrice:'7.21',shippingCurrency:'USD',
+      shippingType:'paid',itemLocation:'United States',condition:'Pre-Owned',sellerUsername:'fixture'};
+    const regular=[1,2,3].map(i=>({...ranked,title:title+' Cartridge Only',itemId:String(+ranked.itemId+i),soldPrice:String(60-i)}));
+    ctx.cartGame=product;
+    async function lookup(changes={}) {
+      let reads=0;
+      ctx.cartStub=async(route,{body})=>{
+        assert.equal(body.sort,'ranked');
+        reads++;
+        return {cached:true,data:{items:[{...ranked,...changes},...regular]}};
+      };
+      const result=await run("compSearch(cartGame,'loose',()=>false,null,cartStub)");
+      assert.equal(reads,1);
+      assert.equal(result.sales.length,3);
+      return result;
+    }
+    for(const change of [{title:title+' With Box'},{title:title+' Manual'},{condition:'New (Other)'},{bestOfferAccepted:true},
+      {soldPrice:'145.00'},{soldPrice:'25.00'},{shippingPrice:null},{sellerUsername:''},{itemLocation:'Japan'}])
+      assert.ok(!(await lookup(change)).looseInspection,JSON.stringify(change));
+    const result=await lookup();
+    assert.equal(result.looseInspection.id,ranked.itemId);
+    const c=ctx.cartScan={product,condition:'loose',sales:{loose:[]},quickPricingEnabled:true,researchRequested:true,
+      directEbay:{condition:'loose',compHistory:true,result},ebayChecks:{results:{}},amazon:{found:false}};
+    const prior=run('[api,floorAiSet,compEnabled]');
+    run('floorAiSet=true;compEnabled=true');
+    const probe=ctx.cartProbe=run('floorLoosePhotoCandidate(cartScan).sale');
+    assert.ok(probe.inspectCartridge && probe.compInspection);
+    assert.equal(run('floorAutoSale(floorSales(cartScan)).sale.price'),6621);
+    let paid=0;
+    ctx.api=async()=>{paid++;throw Error('no paid probe')};
+    await run('compAfterHelper(cartScan,cartScan,cartProbe,{state:"unknown"},()=>false,null,true)');
+    assert.equal(paid,0);
+    c.compUsage={offline:true};
+    assert.equal(run('floorLoosePhotoCandidate(cartScan)'),null);
+    delete c.compUsage;
+    const original={...probe,state:'sold',price:probe.itemPrice,source:'browser-helper',statusText:'Sold',
+      photos:['https://i.ebayimg.com/images/g/example/s-l1600.jpg']};
+    ctx.cartOriginal=original;
+    for(const looseCartridge of [false,true]){
+      ctx.api=async()=>({photo:'consistent',photosRead:true,looseCartridge,observation:'fixture'});
+      c.ebayChecks.results[probe.id]=await run('reviewFloorEbaySale(cartScan,cartScan,cartProbe,cartOriginal)');
+      assert.equal(run('floorSales(cartScan).find(s=>s.id===cartProbe.id).odd'),!looseCartridge);
+    }
+    ctx.cartPrior=prior;
+    run('[api,floorAiSet,compEnabled]=cartPrior');
+  }
   for (const [name,platform,title] of [
     ['Tekken 3 [Greatest Hits]','Playstation','Tekken 3 PS1 Greatest Hits Sealed Sony PlayStation 1 New'],
     ['Kingdom Hearts','Playstation 2','Kingdom Hearts PS2 New Factory Sealed']
