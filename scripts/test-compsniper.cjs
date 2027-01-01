@@ -326,6 +326,12 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
     ctx.pack={...game('Fortnite: '+pack),product:{id:'10101','product-name':'Fortnite: '+pack,
       'console-name':'Xbox One','cib-price':1055},researchRequested:true};
     const good=['Open Box No Code','CIB Code Untested','Disc & Case Code Redeemed','Tested No DLC Code','Game Disc and Case'];
+    for(const suffix of ['Code via email','Digital Code','Code by message','In-game items only','Digital Key Only']){
+      const title=base+' Codes are used '+suffix;
+      ctx.packTest={title,count:1,id:'123456789012',price:1452,isoDate:day,grade:'Pre-Owned'};
+      assert.equal(run("compCandidate(packTest,pack.product,'cib')"),false,title);
+      assert.ok(run("floorSaleListingMismatch(packTest,pack.product,packTest.title,true)"),title);
+    }
     for(const title of ['Epic Games Warner Bros '+base+' Multiplayer Enhanced','Epic Games '+base+' 4K UHD Xbox One X Enhanced',
       'Warner Bros. '+base+' Shooter Battle Royale T',base+' Codes are used, Collectible item, Read Please',base+' Codes have been redeemed']){
       ctx.packTest={title,count:1,id:'123456789012',price:1452,isoDate:day,grade:'Pre-Owned'};

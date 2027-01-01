@@ -11773,10 +11773,11 @@ function floorBarePackaging(title,product) {
 function floorGameMediaMismatch(title, product) {
   if (floorFortnitePack(product)) {
     const text=norm(title);
-    if (/\b(?:digital delivery|delivery by email|instant delivery|email delivery|emailed|sent via|no physical|account only|code only|only code|voucher only|codes only)\b/.test(text))
+    if (/\b(?:digital delivery|delivery by email|instant delivery|email delivery|emailed|sent via|no physical|account only|(?:codes?|keys?|vouchers?) only|only (?:codes?|keys?|vouchers?)|in ?game items? only|(?:codes?|keys?|vouchers?) (?:by|via) (?:e ?mail|message|dm))\b/.test(text))
       return 'Digital code or voucher, physical game unconfirmed';
-    const codeNote=/\b(?:(?:no|without|missing|used|redeemed|expired|untested|with|w) (?:(?:dlc|digital|download) )?codes?|codes? (?:(?:has been|have been|is|are|already) )?(?:used|redeemed|missing|not included|expired|unknown|untested|not tested)|(?:dont|don t) know if codes? works?)\b/.test(text);
-    if (/\b(?:codes?|voucher|key)\b/.test(text) && !codeNote
+    // A note about spent codes does not excuse a separate digital offer.
+    const codeNote=/\b(?:(?:no|without|missing|used|redeemed|expired|untested|with|w) (?:(?:dlc|digital|download) )?codes?|codes? (?:(?:has been|have been|is|are|already) )?(?:used|redeemed|missing|not included|expired|unknown|untested|not tested)|(?:dont|don t) know if codes? works?)\b/g;
+    if (/\b(?:codes?|vouchers?|keys?)\b/.test(text.replace(codeNote,' '))
         && !/\b(?:dis[ck]|case|cib|complete|boxed|box|physical|sealed)\b/.test(text))
       return 'Digital code or voucher, physical game unconfirmed';
   }
