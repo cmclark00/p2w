@@ -4999,7 +4999,7 @@ test('selected PAL releases use matching region evidence without admitting unrel
   for (const [system, label, country] of [['PAL Playstation 4','PAL','United Kingdom'],['JP Playstation 4','NTSC-J Japanese Import','Japan']]) {
     const p={...item,'console-name':system};
     const title='Example Game PS4 CIB '+label;
-    const row={title,price:3000,date:'2026-11-01',url:'https://www.ebay.com/itm/123456789014',sellerCountry:country,locationSource:'ebay-located-in'};
+    const row={title,price:3000,date:invoke('floorSaleAgeWindow').today,url:'https://www.ebay.com/itm/123456789014',sellerCountry:country,locationSource:'ebay-located-in'};
     const input=cur(p,{sales:{cib:[row]}});
     assert.equal(invoke('floorSales',input)[0].odd,false,'matching import seller '+country);
     const result={id:'123456789014',title,price:3000,state:'sold',conditionText:'Pre-Owned',sellerCountry:country,locationSource:'ebay-located-in'};
@@ -5472,7 +5472,7 @@ test('impossible supplied dates stay visible but cannot drive pricing or count a
   const product={...item,'product-name':'Dark Cloud','console-name':'Playstation 2','cib-price':1425};
   const id='123456789011', sale={id,title:'Dark Cloud PS2 Complete CIB',price:2400,state:'sold',url:'https://www.ebay.com/itm/'+id};
   for (const date of ['','2026-02-29','2025-04-31','2099-01-01']) {
-    const sales={cib:[{...sale,date},{...sale,url:'https://www.ebay.com/itm/123456789012',date:'2024-02-29',price:1100}]};
+    const sales={cib:[{...sale,date},{...sale,url:'https://www.ebay.com/itm/123456789012',date:invoke('floorSaleAgeWindow').today,price:1100}]};
     const c=cur(product,{sales,quickSales:{sales}});
     assert.equal(invoke('floorQuickBasis',c).basis,1100);
     assert.equal(invoke('floorResult',c).b.basis,1100);
