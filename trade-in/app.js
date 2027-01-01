@@ -2731,12 +2731,22 @@ async function saveToken() {
 
 async function testToken() {
   if (!tokenSet) { renderTokenStatus('Save a token first.'); return; }
-  renderTokenStatus('Testing…');
+  const button=$('#tokenTest');
+  if (button.disabled) return;
+  button.disabled=true;
+  renderTokenStatus('Checking the live PriceCharting API…');
   try {
-    const {products:results=[]} = await api('pc/products', {params:{q:'super mario',test:'1'}});
-    renderTokenStatus(`Connected ✓ PriceCharting returned ${results.length} results for “super mario”.`);
+    const stats=newFloorStats();
+    const data=await api('pc/products', {params:{q:'super mario',test:'1'},stats});
+    if (pcArchiveOnly && !stats.pcFetch) throw new Error('No live API response confirmed. Refresh the calculator and retry.');
+    if (!Array.isArray(data?.products) || !data.products.some(p=>p?.id && p['product-name']))
+      throw new Error('PriceCharting returned no usable results for “super mario”.');
+    renderTokenStatus(`Connected ✓ PriceCharting returned ${data.products.length} results for “super mario”.`
+      +(pcArchiveOnly ? ' Live catalog API confirmed. Individual sales come from saved records only.' : ''));
   } catch (err) {
     renderTokenStatus(`Connection failed: ${err.message}`);
+  } finally {
+    button.disabled=false;
   }
 }
 

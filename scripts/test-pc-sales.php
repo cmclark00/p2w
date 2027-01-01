@@ -3,6 +3,14 @@ if (PHP_SAPI !== 'cli') exit;
 if (!defined('P2W_TRADEIN_PAGE')) define('P2W_TRADEIN_PAGE',true);
 require_once __DIR__.'/../trade-in/api.php';
 function expect_sales($ok) { if (!$ok) throw new Exception('Unexpected sales result'); }
+expect_sales(!pc_connection_probe('products','q','super mario'));
+$_GET['test']='1';
+expect_sales(pc_connection_probe('products','q','super mario'));
+expect_sales(!pc_connection_probe('products','q','cobra kai'));
+expect_sales(!pc_connection_probe('product','id','123'));
+unset($_GET['test']);
+foreach ([401,403,429] as $code) expect_sales(str_contains(pc_api_failure($code),"HTTP $code"));
+expect_sales(pc_api_failure(200)===null);
 $root=sys_get_temp_dir().'/p2w-sales-'.bin2hex(random_bytes(8));
 mkdir($root);
 

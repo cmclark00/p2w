@@ -331,11 +331,25 @@ function http_send(string $method, string $url, array $headers = [], ?string $bo
 
 require_once __DIR__.'/pc-guide.php';
 
+function pc_connection_probe(string $endpoint,string $param,string $value): bool {
+  return ($_GET['test']??'')==='1' && $endpoint==='products' && $param==='q' && $value==='super mario';
+}
+
+function pc_api_failure(int $status): ?string {
+  // Upstream auth errors must not sign staff out of Play2Win.
+  if ($status===401) return 'PriceCharting rejected API authentication (HTTP 401). Check the saved token and subscription.';
+  if ($status===403) return 'PriceCharting denied this API request (HTTP 403). This alone does not confirm a bad token.';
+  if ($status===429) return 'PriceCharting rate limit reached (HTTP 429). Wait before retrying.';
+  return null;
+}
+
 function pricecharting(string $endpoint, string $param, string $value): void {
   $token = (string)(config()['token'] ?? '');
   if ($token === '') fail(400, 'No PriceCharting API token is set. A manager can add it on the Settings tab.');
 
-  if (($_GET['test']??'')!=='1' && is_file(data_path('pc-guide-link.json'))) {
+  $probe=pc_connection_probe($endpoint,$param,$value);
+  if ($probe) require_role('manager');
+  if (!$probe && is_file(data_path('pc-guide-link.json'))) {
     $match=pc_guide_lookup(data_path('pc-guide.sqlite'),$endpoint,$param,$value);
     if ($match) {
       header('X-P2W-PC: guide');
@@ -345,7 +359,8 @@ function pricecharting(string $endpoint, string $param, string $value): void {
   $cacheDir = data_path('cache');
   if (!is_dir($cacheDir)) @mkdir($cacheDir, 0700);
   $cacheFile = $cacheDir . '/' . sha1($endpoint . '|' . $param . '|' . strtolower($value)) . '.json';
-  $fresh = function () use ($cacheFile) {
+  $fresh = function () use ($cacheFile,$probe) {
+    if ($probe) return false;
     clearstatcache(true,$cacheFile);
     $age = time() - (int)@filemtime($cacheFile);
     if ($age < 0 || $age >= PC_CACHE_SECONDS) return false;
@@ -385,6 +400,7 @@ function pricecharting(string $endpoint, string $param, string $value): void {
   }
 
   if ($status === 0) fail(502, 'Could not reach PriceCharting: ' . $error);
+  if ($failure=pc_api_failure($status)) fail(502,$failure);
   $trimmed = ltrim($body);
   if ($trimmed === '' || $trimmed[0] !== '{') fail(502, "PriceCharting returned HTTP $status.");
   respond_raw($status ?: 502, $body);
@@ -1247,10 +1263,12 @@ switch ("$method $route") {
     if ($token !== '' && !ctype_alnum($token)) fail(400, "That doesn't look like a PriceCharting token (letters and numbers only).");
     $cfg = config();
     $guideLock=pc_guide_lock();
-    if ($token==='' || $token!==($cfg['token']??'')) pc_guide_clear();
+    $changed=$token==='' || $token!==($cfg['token']??'');
+    if ($changed) pc_guide_clear();
     $cfg['token'] = $token;
     save_config($cfg);
-    clear_cache();
+    // Re-saving the same token must not erase the only archived sales.
+    if ($changed) clear_cache();
     respond(200, ['tokenSet' => $token !== '']);
 
   case 'PUT passwords':

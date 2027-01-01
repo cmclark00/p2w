@@ -9,6 +9,26 @@ run("auth.enabled=true; auth.role='staff'; floorItemCacheAvailable=true");
 const call=(fn,...args)=>{ctx.args=args;return run(fn+'(...args)');};
 const today=new Date().toISOString().slice(0,10);
 (async()=>{
+  const nodes={};
+  const originalQuery=ctx.document.querySelector;
+  ctx.document.querySelector=sel=>nodes[sel]??={};
+  run("tokenSet=true; pcArchiveOnly=true; auth.role='manager'");
+  for(const [source,products,ok] of [
+    ['hit',[{id:1,'product-name':'Super Mario'}],false],
+    ['guide',[{id:1,'product-name':'Super Mario'}],false],
+    ['fetch',[],false],['fetch',[{}],false],
+    ['fetch',[{id:1,'product-name':'Super Mario'}],true]
+  ]){
+    ctx.fetch=async url=>{
+      assert.match(url,/route=pc%2Fproducts&q=super\+mario&test=1/);
+      return {ok:true,status:200,headers:{get:()=>source},json:async()=>({status:'success',products})};
+    };
+    await call('testToken');
+    assert.equal(nodes['#tokenStatus'].textContent.startsWith('Connected'),ok);
+    assert.equal(nodes['#tokenTest'].disabled,false);
+  }
+  run("tokenSet=false; pcArchiveOnly=false; auth.role='staff'");
+  ctx.document.querySelector=originalQuery;
   const meter=call('newFloorStats');
   let calls=0;
   ctx.fetch=async()=>({ok:true,status:200,headers:{get:()=>++calls===1?'fetch':'hit'},json:async()=>({id:123})});
