@@ -657,6 +657,29 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   assert.equal(targeted.pages,2,'Fetch only the missing high sale');
   assert.equal(targeted.sales[0].price,4722);
   assert.equal(targeted.unresolvedHigh,false);
+  const relisted={...sale(tek.itemId,tek.title,'29.99'),lastSoldDate:new Date(Date.parse(day)-7*86400000).toISOString().slice(0,10)};
+  const changedTitle={...relisted,lastSoldDate:day,title:'Tekken 4 PS2 Complete CIB Tested'};
+  for(const otherSale of [relisted,changedTitle]){
+    const repeat=(results,second=null)=>{
+      ctx.relistRead=async(_,{body})=>{
+        if(body.sort==='ranked') return {data:{items:[{...post,bestOfferAccepted:true},...ranked.slice(0,second?1:6)]}};
+        return {data:{...ctx.page,results:body.backup?[]:body.page===2?second:results,
+          hasNextPage:!!second && !body.page && !body.backup}};
+      };
+      return run('compSearch(tek.product,"cib",()=>false,null,relistRead)');
+    };
+    const missing=await repeat([otherSale]);
+    assert.ok(missing.unresolvedHigh,'Same ID alone cannot resolve the ranked offer');
+    assert.ok(!missing.sales.some(s=>s.price===5247));
+    for(const pair of [[otherSale,tek],[tek,otherSale]]){
+      const resolved=await repeat(pair);
+      assert.equal(resolved.unresolvedHigh,false);
+      assert.equal(resolved.sales.find(s=>s.id===tek.itemId).price,4722);
+      const paged=await repeat([pair[0]],[pair[1]]);
+      assert.equal(paged.unresolvedHigh,false);
+      assert.equal(paged.sales.find(s=>s.id===tek.itemId).price,4722);
+    }
+  }
   ranked.push({...post,itemId:'777777777772',title:'Tekken 4 PS2 Black Label CIB Unconfirmed',soldPrice:'99.99',bestOfferAccepted:true});
   const gap=await adaptive();
   assert.equal(gap.unresolvedHigh,true);

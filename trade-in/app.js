@@ -7823,15 +7823,24 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
       }
       return;
     }
-    const rows = compRows(data);
+    // compRows keeps one row per ID within a page. Put exact dated
+    // occurrences first without reordering the provider's saved response.
+    const sameSale=v=>compRankedMatch(listings.get(v?.itemId),v?.itemId,v?.title,v?.lastSoldDate);
+    const rows = compRows(!body.backup && Array.isArray(data?.results) && data.results.length<=50
+      ? {...data,results:[...data.results.filter(sameSale),...data.results.filter(v=>!sameSale(v))]} : data);
     scanned += data.results.length;
     grouped += rows.filter(row=>row.count>1).length;
     for (const row of rows) {
       if (body.backup ? row.isoDate >= cutoff || row.isoDate < oldest : row.isoDate < cutoff) continue;
       if (!body.backup) remember(row.id,{history:true,date:row.isoDate,title:row.title,grade:row.grade,
         grouped:row.count>1 || row.inconsistent,price:row.price});
+      const item=historyListing(row), previous=matches.get(row.id);
+      // A relist can share an ID. Prefer the matching transaction even
+      // when a different occurrence appeared earlier in sold history.
+      if (previous && (body.backup || !compRankedMatch(item,row.id,row.title,row.isoDate)
+          || compRankedMatch(item,previous.id,previous.title,previous.isoDate))) continue;
       if (!struck.has(compOfferKey(row.id,row.isoDate,row.price))
-          && compCandidate(row,product,condition,historyListing(row)) && !matches.has(row.id)) matches.set(row.id,row);
+          && compCandidate(row,product,condition,item)) matches.set(row.id,row);
     }
     if (data.hasNextPage!=null && typeof data.hasNextPage!=='boolean') failed=true;
     return data.hasNextPage===true;
@@ -7926,7 +7935,10 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
   for (const c of combined.filter(complete).slice(0,3)) selected.set(c.id,c);
   for (const c of history.slice(0,2)) selected.set(c.id,c);
   sales.push(...[...selected.values()].sort(rank));
-  const unresolvedHigh = uncertain.some(c=>!matches.has(c.id));
+  const unresolvedHigh = uncertain.some(c=>{
+    const row=matches.get(c.id);
+    return !row || !compRankedMatch(listings.get(c.id),row.id,row.title,row.isoDate);
+  });
   if (stopped()) return null;
   if (!more && !failed && sales.length < FLOOR_RECENT_SALE_MIN) {
     backup = true;
