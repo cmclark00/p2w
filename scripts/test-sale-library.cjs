@@ -192,6 +192,18 @@ const register=()=>{
   const cash=amount=>({currency:'USD',amount});
   const history=price=>[{itemId:stored[0].id,title:stored[0].title,soldUnits:1,lastSoldDate:stored[0].date,recordType:'single_unit_listing',
     averageSoldPrice:cash(price),soldPrice:cash(price),totalSales:cash(price),averageShipping:cash('0.00')}];
+  const offList=()=>b.run('saleBookMerge({...probe,directEbay:null},[])');
+  const postage={bestOfferAccepted:false,shippingPrice:'8.00',shippingCurrency:'USD',shippingType:'paid'};
+  await searchOffer(postage);
+  assert.equal(offList().length,0,'ranked postage contradicts saved free delivery off shortlist');
+  for(const change of [{shippingCurrency:'CAD'},{shippingPrice:null},{shippingPrice:'2.00'},{endedAt:'2024-01-01'}]){
+    await searchOffer({...postage,...change});
+    assert.ok(offList()[0].savedProof);
+  }
+  await searchOffer({endedAt:'2024-01-01'},[{...history('54.99')[0],averageShipping:cash('8.00')}]);
+  assert.equal(offList().length,0,'single-unit history postage contradicts saved free delivery');
+  await searchOffer({endedAt:'2024-01-01'},history('54.99'));
+  assert.ok(offList()[0].savedProof);
   assert.equal((await searchOffer({},history('54.99'))).length,0);
   const aggregate={...history('41.00')[0],recordType:'listing_aggregate',soldUnits:2,soldPrice:null,totalSales:cash('82.00')};
   assert.equal((await searchOffer({endedAt:'2024-01-01'},[aggregate])).length,0);

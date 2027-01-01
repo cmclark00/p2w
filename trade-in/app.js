@@ -6602,6 +6602,9 @@ function saleBookContradicted(cur,r) {
     return row.grouped || row.title!==r.title || row.grade && row.grade!==r.conditionText && row.grade!==r.originalGrade
       || row.seller && r.seller && floorSellerName(row.seller)!==floorSellerName(r.seller)
       || row.price!=null && row.price!==r.price
+      // Ranked delivery can be a destination estimate. Apply the same
+      // tolerance as the shortlist, while single-unit history is exact.
+      || row.shipping!=null && (row.history ? row.shipping!==r.shipping : compPostageConflict(r.shipping,row.shipping))
       || row.sellerCountry && floorSaleLocation(row)!=='unknown' && floorOriginCountry(row)!==floorOriginCountry(r);
   });
 }
@@ -7763,6 +7766,15 @@ async function compAfterHelper(cur, target, sale, result, stopped, signal, autom
   } catch (_) { return result; }
 }
 
+function compPostageConflict(shipping,charge) {
+  return Math.abs(shipping-charge) > Math.max(200,shipping*.25);
+}
+function compRankedPostage(item) {
+  const charge = compAmountCents(item.shippingPrice);
+  if (charge==null || charge>=10000000) return null;
+  if (item.shippingType === 'free' && charge === 0) return 0;
+  return item.shippingType === 'paid' && charge > 0 && item.shippingCurrency === 'USD' ? charge : null;
+}
 // Only a matching ranked listing can supply missing postage or origin.
 function compPostage(card, item) {
   if (!compRankedMatch(item,card.id,card.title,card.date)
@@ -7771,13 +7783,11 @@ function compPostage(card, item) {
     card.sellerCountry = item.itemLocation.trim();
     card.locationSource = 'ebay-located-in';
   }
-  const charge = compAmountCents(item.shippingPrice);
-  if (charge==null || charge>=10000000) return;
-  const free = item.shippingType === 'free' && charge === 0;
-  if (!free && !(item.shippingType === 'paid' && charge > 0 && item.shippingCurrency === 'USD')) return;
+  const charge = compRankedPostage(item);
+  if (charge==null) return;
   if (card.shipping != null) {
-    if (Math.abs(card.shipping-charge) > Math.max(200,card.shipping*.25)) card.shippingConflict = true;
-  } else if (free || compAmountCents(item.soldPrice) === card.price) {
+    if (compPostageConflict(card.shipping,charge)) card.shippingConflict = true;
+  } else if (charge === 0 || compAmountCents(item.soldPrice) === card.price) {
     card.shipping = charge;
     card.shippingRecovered = true;
   }
@@ -7844,6 +7854,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
         const ambiguous=item.bestOfferAccepted!=null && typeof item.bestOfferAccepted!=='boolean';
         if (ambiguous) malformed=true;
         if (item.endedAt>=priorDay) remember(item.itemId,{date:item.endedAt,title:item.title,grade:item.condition,
+          shipping:compRankedPostage(item),
           seller:item.sellerUsername?.trim().toLowerCase(),sellerCountry:item.itemLocation,locationSource:'ebay-located-in',
           price:ambiguous || item.bestOfferAccepted===true ? compResolvedOffer(item) : compAmountCents(item.soldPrice)});
         if (ambiguous || item.bestOfferAccepted === true) {
@@ -7877,7 +7888,7 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
       if (body.backup ? row.isoDate >= cutoff || row.isoDate < oldest : row.isoDate < cutoff) continue;
       historyIds.add(row.id);
       if (!body.backup) remember(row.id,{history:true,date:row.isoDate,title:row.title,grade:row.grade,
-        grouped:row.count>1 || row.inconsistent,price:row.price});
+        grouped:row.count>1 || row.inconsistent,price:row.price,shipping:row.shipping});
       const item=historyListing(row), previous=matches.get(row.id);
       // A relist can share an ID. Prefer the matching transaction even
       // when a different occurrence appeared earlier in sold history.
