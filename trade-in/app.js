@@ -7864,7 +7864,13 @@ async function compSearch(product, condition, stopped, signal, request = api, ac
     // occurrences first without reordering the provider's saved response.
     const sameSale=v=>compRankedMatch(listings.get(v?.itemId),v?.itemId,v?.title,v?.lastSoldDate);
     const rows = compRows(!body.backup && Array.isArray(data?.results) && data.results.length<=50
-      ? {...data,results:[...data.results.filter(sameSale),...data.results.filter(v=>!sameSale(v))]} : data);
+      ? {...data,results:[...data.results.filter(sameSale),...data.results.filter(v=>!sameSale(v))]} : data, bad=>{
+        // A missing title or unusable amount can hide a high sale. Keep
+        // valid neighbors, without treating stale rows as current gaps.
+        const date=bad?.lastSoldDate;
+        if (typeof date!=='string' || floorSaleDateProblem(date,today)
+            || (body.backup ? date>=oldest && date<cutoff : date>=cutoff)) malformed=true;
+      });
     scanned += data.results.length;
     grouped += rows.filter(row=>row.count>1).length;
     for (const row of rows) {
@@ -15602,25 +15608,27 @@ function floorResearchResults(rows) {
 }
 
 // Separate evidence panel. Never promote a search result or a grouped average to a verified sale.
-function compRows(data) {
+function compRows(data, unreadable = ()=>{}) {
   if (data?.source !== 'ebay_sold_history' || data.displayCurrency !== 'USD'
       || !Array.isArray(data.results) || data.results.length > 50) throw Error('Choose a USD Sold History JSON export.');
   const amount = v => v?.currency === 'USD' && typeof v.amount === 'string' && /^\d{1,6}\.\d{2}$/.test(v.amount)
     ? '$' + v.amount : '';
   const seen = new Set(), rows = [];
   for (const v of data.results) {
-    if (!v || typeof v.title !== 'string' || !v.title.trim() || !/^\d{9,15}$/.test(v.itemId)
-        || seen.has(String(v.itemId)) || !Number.isSafeInteger(v.soldUnits) || v.soldUnits < 1
-        || !/^\d{4}-\d\d-\d\d$/.test(v.lastSoldDate)) continue;
+    if (!v || typeof v.title !== 'string' || !v.title.trim()
+        || (typeof v.itemId !== 'string' && !Number.isSafeInteger(v.itemId)) || !/^\d{9,15}$/.test(v.itemId)
+        || !Number.isSafeInteger(v.soldUnits) || v.soldUnits < 1
+        || typeof v.lastSoldDate !== 'string' || !/^\d{4}-\d\d-\d\d$/.test(v.lastSoldDate)) { unreadable(v); continue; }
+    if (seen.has(String(v.itemId))) continue;
     const day = new Date(v.lastSoldDate+'T12:00:00Z');
-    if (!Number.isFinite(+day) || day.toISOString().slice(0,10) !== v.lastSoldDate) continue;
+    if (!Number.isFinite(+day) || day.toISOString().slice(0,10) !== v.lastSoldDate) { unreadable(v); continue; }
     const single = v.soldUnits === 1;
     if (single ? v.recordType !== 'single_unit_listing' || amount(v.soldPrice) !== amount(v.averageSoldPrice)
-        : v.recordType !== 'listing_aggregate' || v.soldPrice != null) continue;
+        : v.recordType !== 'listing_aggregate' || v.soldPrice != null) { unreadable(v); continue; }
     const date = day.toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric',timeZone:'UTC'});
     const row = floorResearchRow('https://www.ebay.com/itm/'+v.itemId, v.title,
       [amount(v.averageSoldPrice), amount(v.averageShipping), String(v.soldUnits), amount(v.totalSales), '', date]);
-    if (!row) continue;
+    if (!row) { unreadable(v); continue; }
     if (!single && !amount(v.totalSales)) row.inconsistent = true;
     row.isoDate = v.lastSoldDate;
     if (typeof v.condition === 'string') row.grade = v.condition;

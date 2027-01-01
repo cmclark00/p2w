@@ -138,6 +138,16 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
       assert.ok(candidateCalls>0);
     } finally { ctx.compCandidate=originalCandidate; }
     const matched=await lookup();
+    const other={...single,itemId:'123456789999'};
+    for(const bad of [null,{...other,title:null},{...other,itemId:[other.itemId]},
+      {...other,soldPrice:{amount:'14.99',currency:'CAD'}},{...other,totalSales:money('49.99')}]){
+      const scan=await lookup({},[bad,single]);
+      assert.equal(scan.partial,true);
+      assert.equal(scan.sales.length,1);
+      assert.equal(scan.sales[0].id,single.itemId);
+    }
+    assert.equal((await lookup({},[single,single])).partial,false);
+    assert.equal((await lookup({},[{...other,title:null,lastSoldDate:'2026-03-01'},single])).partial,false);
     assert.equal(matched.sales[0].shipping,0);
     assert.equal(matched.sales[0].sellerCountry,'United States');
     assert.equal(matched.sales[0].date,'2026-11-09');
