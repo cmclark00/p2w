@@ -5782,6 +5782,19 @@ async function fetchFloorAmazonSingle(product, condition, request, sequence = ++
             await finishOffers();
           }
         }
+        // Some Amazon catalogs index only the spelled-out volume. Keep
+        // the number and system in the fallback and use normal review.
+        if (!floorIsHardware(product) && !floorToyFamily(product)
+          && !priced().some(a=>condition==='new' || !a.newReference)) {
+          const name=product['product-name'].replace(/[\[\]]/g,' ').replace(/\s+/g,' ').trim();
+          const alternate=name.replace(/\b(vol(?:ume)?)\.?\s*(?=\d+\b)/i,
+            (_,word)=>word.length===3 ? 'Volume ' : 'Vol ');
+          const query=alternate+' '+floorMarketSearchPlatform(product);
+          if (alternate!==name && query.length<=240 && !queries.includes(query)) {
+            await catalog({q:query});
+            await finishOffers();
+          }
+        }
         // A bare PlayStation search can return later generations. Retry
         // without requiring packaging words in the catalog title. A New
         // reference alone cannot close the search for pre-owned copies.
@@ -10160,6 +10173,7 @@ const floorTitleWords = (text) => norm(String(text || '').replace(/['’]s\b/gi,
   .replace(/\bworld wide\b/g, 'worldwide').replace(/\bdragon ball\b/g, 'dragonball').replace(/\bu s\b/g, 'us')
   .replace(/\b(two|three|four|five|six|seven|eight|nine|ten)\b/g, (w) => ({ two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10' }[w]))
   .replace(/\bbrothers\b/g, 'bros').replace(/\bsystems?\b/g, 'console')
+  .replace(/\bvol(?:ume)?\s*(?=\d+\b)/g, 'volume ')
   .split(' ').filter((w) => w && !['a', 'an', 'the', 'of', 'for', 'and'].includes(w));
 // Sellers often list numbered sequels together without saying "bundle" or "lot".
 // Anchor the number pair to the selected series, so PS1/PS2 compatibility and

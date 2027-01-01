@@ -23,6 +23,38 @@ function engine(request) {
 let checks = 0;
 async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name); }
 (async () => {
+  await test('Numbered volumes match both spellings and retry only when needed', async () => {
+    const p={id:'37405','product-name':'Atari Flashback Classics Vol 2','console-name':'Xbox One',upc:'742725911598'};
+    const title='Atari Flashback Classics: Volume 2';
+    const alias='Atari Flashback Classics Volume 2 Xbox One';
+    for (const direct of [false,true]) {
+      const item=candidate('B01G3WBR28',title,[]);
+      const queries=[];
+      const e=engine(async(route,params)=>{
+        if (route==='amazon/catalog') {
+          if (params.q) queries.push(params.q);
+          return {candidates:(direct ? params.upc===p.upc : params.q===alias) ? [item] : []};
+        }
+        if (route==='floor/ai-amazon') return {decision:'match',source:'image',coverPlatform:'Xbox One'};
+        return offer(item,2299);
+      });
+      e.run('floorAiSet=true');
+      const result=await e.fetch(p,'cib');
+      assert.equal(result.asin,item.asin);
+      assert.equal(result.found,true);
+      assert.equal(queries.filter(q=>q===alias).length,direct?0:1);
+    }
+    const e=engine();
+    const issue=(game,label,system)=>{
+      Object.assign(e.ctx,{game,item:candidate('B000000000',label,[system])});
+      return e.run("floorAmazonCandidateMismatch(item,game,'cib',true)");
+    };
+    for (const suffix of ['1','3','1 & 2','2 + Vol 3','2 - PS4','2 - Case Only'])
+      assert.ok(issue(p,'Atari Flashback Classics Volume '+suffix,'Xbox One'),suffix);
+    assert.ok(issue(p,title,'PlayStation 4'));
+    assert.equal(issue({'product-name':'Capcom Classics Collection Volume 2','console-name':'Playstation 2'},
+      'Capcom Classics Collection Vol. 2 - PlayStation 2','PlayStation 2'),null);
+  });
   await test('River City Ransom GBA searches both names and checks the EX cover for the short catalog title', async () => {
     const p = {...product,id:'2490','product-name':'River City Ransom','console-name':'GameBoy Advance'};
     const lookup = async (title, review = {}, platforms = ['Game Boy Advance']) => {
