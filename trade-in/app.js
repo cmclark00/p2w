@@ -6617,17 +6617,17 @@ function saleBookMerge(cur,rows,quickBackup=false) {
     const current=cur.directEbay;
     const fresh=[...(current?.result?.sales||[]),...(current?.shortSearch?.sales||[])].find(c=>c.id===r.id);
     if (floorNewOfferEvidence(cur,base) || (!existing && fresh)) continue;
-    if (saleBookContradicted(cur,r)) {
+    // An inspection card stays outside the shortlist when a saved proof
+    // exists, but its current date, postage and grade still constrain reuse.
+    const inspect=current?.result?.looseInspection;
+    const conflicts=card=>card.date!==r.date || card.title!==r.title || card.state==='offer'
+        || card.searchVerification?.state==='offer' || card.shippingConflict
+        || (card.itemPrice??card.price)!==r.price || card.shipping!=null && card.shipping!==r.shipping
+        || card.conditionText && card.conditionText!==r.conditionText
+        || card.compSeller && r.seller && floorSellerKey(card)!==floorSellerName(r.seller)
+        || floorSaleLocation(card)!=='unknown' && floorOriginCountry(card)!==floorOriginCountry(base);
+    if (saleBookContradicted(cur,r) || existing && conflicts(existing) || inspect?.id===r.id && conflicts(inspect)) {
       if (existing) output[i]={...existing,savedConflict:true};
-      continue;
-    }
-    if (existing && (existing.date!==r.date || existing.title!==r.title || existing.state==='offer'
-        || existing.searchVerification?.state==='offer' || existing.shippingConflict
-        || (existing.itemPrice??existing.price)!==r.price || existing.shipping!=null && existing.shipping!==r.shipping
-        || existing.conditionText && existing.conditionText!==r.conditionText
-        || existing.compSeller && r.seller && floorSellerKey(existing)!==floorSellerName(r.seller)
-        || floorSaleLocation(existing)!=='unknown' && floorOriginCountry(existing)!==floorOriginCountry(base))) {
-      output[i]={...existing,savedConflict:true};
       continue;
     }
     if (!floorAllowsOverseasSellers(cur.product) && floorSaleLocation(base)!=='north-america') continue;

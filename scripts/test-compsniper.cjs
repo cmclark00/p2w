@@ -77,6 +77,19 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
       c.ebayChecks.results[probe.id]=await run('reviewFloorEbaySale(cartScan,cartScan,cartProbe,cartOriginal)');
       assert.equal(run('floorSales(cartScan).find(s=>s.id===cartProbe.id).odd'),!looseCartridge);
     }
+    const saved={id:probe.id,title:probe.title,date:probe.date,price:probe.itemPrice,shipping:probe.shipping,
+      conditionText:probe.conditionText,originalGrade:probe.conditionText,game:product['product-name'],platform:product['console-name'],
+      seller:probe.compSeller,source:'browser-helper',sellerCountry:'United States',state:'sold',verified:true,looseCartridge:true,photoMatched:true};
+    const replay=ctx.cartReplay={...c,ebayChecks:{results:{}},saleBook:{product:product.id,grade:'loose',rows:[saved]}};
+    const reused=()=>run('floorSales(cartReplay).find(s=>s.id===cartProbe.id)');
+    assert.equal(reused().savedProof.state,'sold');
+    assert.equal(reused().odd,false);
+    for(const change of [{shipping:saved.shipping+1},{price:saved.price+1},{date:'2020-01-01'},
+        {conditionText:'Good',originalGrade:'Good'},{seller:'different'},{title:saved.title+' extra'}]){
+      replay.directEbay={...c.directEbay,result:{...result,looseInspection:{...result.looseInspection,...change,
+        compSeller:change.seller||probe.compSeller}}};
+      assert.equal(reused(),undefined,'inspection conflict '+JSON.stringify(change));
+    }
     ctx.cartPrior=prior;
     run('[api,floorAiSet,compEnabled]=cartPrior');
   }
