@@ -12742,6 +12742,10 @@ function floorReleaseWording(title,p) {
  // phrases. Leave the sequel number, platform and edition intact.
  if (norm(p['product-name'])==='demon slayer the hinokami chronicles')
    title=title.replace(/\bdemon slayer[\s:–—-]+kimetsu no yaiba[\s:–—-]+(?=the hinokami chronicles\b)/i,'Demon Slayer ');
+ // Preserve the five-word release name. Only restore the trailing
+ // "Continues" on this release, never a bare franchise or sequel.
+ if (norm(p['product-name'])==='cobra kai the karate kid saga continues')
+   title=title.replace(/\bcobra kai[: -]+(?:the )?karate kid saga\b(?!\s+continues\b)/i,'Cobra Kai The Karate Kid Saga Continues');
  // The Xbox One Flashback Classics discs advertise 50 games per volume.
  // Only remove the printed count after the matching volume and platform.
  const flashback=system==='xbox one' && /^atari flashback classics vol(?:ume)? ([12])$/.exec(norm(p['product-name']));

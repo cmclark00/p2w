@@ -1149,6 +1149,20 @@ test('Hinokami Chronicles accepts the full franchise name without admitting the 
     assert.ok(check(base+suffix),suffix);
   assert.ok(check('Demon Slayer Kimetsu No Yaiba Sweep the Board Xbox Series X'));
 });
+test('Cobra Kai Karate Kid Saga preserves the Xbox release and excludes sequels, lots and other platforms', () => {
+  const p={'product-name':'Cobra Kai: The Karate Kid Saga Continues','console-name':'Xbox One'};
+  const check=title=>invoke('floorSaleListingMismatch',{title,directEbay:true},p);
+  const base='Cobra Kai Karate Kid Saga';
+  for(const title of [base+' (Xbox One Series X)',base+' - Microsoft Xbox One','Cobra Kai: The Karate Kid Saga Continues Xbox One'])
+    assert.equal(check(title),null,title);
+  for(const title of ['Cobra Kai Xbox One','Cobra Kai 2 Dojos Rising Xbox One','Cobra Kai The Karate Kid Xbox One',
+    base+' 2 Xbox One',base+' Dojos Rising Xbox One',base+' PS4',base+' Xbox Series X',
+    base+' Xbox One + Power Rangers',base+' Xbox One PAL',base+' Xbox One Deluxe Edition'])
+    assert.ok(check(title),title);
+  const sealed={title:'NEW SEALED '+base+' - Microsoft Xbox One',directEbay:true};
+  assert.equal(invoke('floorOdd',sealed,'cib',null,p),true);
+  assert.equal(invoke('floorOdd',sealed,'new',null,p),false);
+});
 test('EA publisher credits preserve explicit game evidence and reject bare manuals', () => {
   const p={'product-name':'Looney Tunes Back in Action','console-name':'Gamecube'};
   const check=(title,product=p)=>invoke('floorSaleListingMismatch',{title,directEbay:true},product);
