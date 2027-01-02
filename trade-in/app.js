@@ -4892,7 +4892,9 @@ function floorPackLabel(title,product) {
     .replace(/\b4k,?\s+live\s+mp\b/gi,'4K');
 }
 function floorOdd(sale, condition, rhythm = null, product = null, checkPackaging = true) {
-  const packTitle=floorPackLabel(sale.title,product);
+  let packTitle=floorPackLabel(sale.title,product);
+  if (packTitle && floorSoundtrackBundle(product?.['product-name']))
+    packTitle=packTitle.replace(FLOOR_SOUNDTRACK_LABEL,'with Music CD');
   if (condition==='new' && floorFortnitePack(product)
       && /\b(?:codes? (?:(?:is|are|already|has been|have been) )?(?:redeemed|used|missing|not included)|(?:redeemed|no|missing|without) (?:dlc )?codes?)\b/.test(norm(packTitle))) return true;
   if (packTitle!==sale.title) sale={...sale,title:packTitle};
@@ -11745,8 +11747,9 @@ function floorRemoteNotes(text) {
     .replace(/\b(?:wii[ -]?(?:remote|mote)(?:[ -]plus)?|wii motion[ -]?plus)(?: (?:is|are))? (?:not included|sold separately|required|needed)\b/gi,' ')
     .replace(/\b(?:requires?|without|no|needs?) (?:a |the )?(?:wii[ -]?(?:remote|mote)(?:[ -]plus)?|wii motion[ -]?plus)\b/gi,' ');
 }
+const FLOOR_SOUNDTRACK_LABEL = /\[(?:soundtrack|music cd|ost) bundle\]/i;
 function floorSoundtrackBundle(name) {
- return /\[(?:soundtrack|music cd|ost) bundle\]/i.test(name);
+ return FLOOR_SOUNDTRACK_LABEL.test(name);
 }
 function floorWiiExtras(title,product) {
  const name=product['product-name'];
@@ -12718,6 +12721,15 @@ function floorReleaseWording(title,p) {
  if (floorDownloadOnly(title,p)) return {issue:'Digital voucher, physical game unconfirmed'};
  if(typeof title!=='string'||!p||floorToyFamily(p)||floorIsHardware(p))return {title};
  const system=floorGamePlatform(p);
+ if(floorSoundtrackBundle(p['product-name'])){
+   // Match pack-in labels only for the selected soundtrack release.
+   const label=p['product-name'].match(FLOOR_SOUNDTRACK_LABEL)[0];
+   title=title.replace(FLOOR_SOUNDTRACK_LABEL,label);
+   if(/\b(?:no|missing|without)\s+(?:the\s+)?(?:music cd|soundtrack|ost|cd)\b(?!\s+(?:damage|scratches|issues)\b)|\b(?:music cd|soundtrack(?: cd)?|ost|cd)\s+(?:is\s+)?(?:missing|not included|only)\b/i.test(title))
+     return {issue:'Missing game or bundled soundtrack'};
+   if(system==='wii' && norm(floorVariantName(p))==='zelda skyward sword' && /\b(?:w\/|with\s+)(?:music\s+)?cd\b/i.test(title))
+     title=title.replace(/\b25th anniversary(?=\s+tested\s+cib\b)/i,' ');
+ }
  // A trailing rating, genre and multiplayer label can look like a list
  // of games. Keep the platform and any other comma-separated titles.
  title=title.replace(/,\s*M\s*,\s*RPG\s*,\s*Online\s+MP\s*$/i,'');
@@ -12819,8 +12831,6 @@ function floorReleaseWording(title,p) {
  if(floorBudgetReprint(p)&&(/\b(?:not|non|no|isn['’]?t)[\s-]+(?:(?:a|the|an)[\s-]+)?(?:player's choice|nintendo selects|(?:greatest|playstation|platinum) hits|(?:sega )?all[ -]?stars)\b/i.test(text)
     || /\bblack[ -]label\b/i.test(text)))return {issue:'Conflicting reprint evidence'};
  if(floorNesGame(p)&&/\b(?:[1-5]|one|two|three|four|five) ?screws? (?:are |is )?(?:missing|removed|broken)\b/i.test(text))return {issue:'NES cartridge revision or condition unclear'};
- if(floorSoundtrackBundle(p['product-name']) && /\b(?:no|missing|without)\s+(?:the\s+)?(?:music cd|soundtrack|ost)\b/i.test(text))
-   return {issue:'Missing bundled soundtrack'};
  if(floorWiiExtras(text,p))return {issue:'Bundled extra equipment'};
  if(/^(?:wii|wii u|gamecube|nes|super nintendo|nintendo 64)$/.test(system)
    && /\bnintendo switch\b/i.test(text) && !/\bnintendo switch\b/i.test(p['product-name']))return {issue:'Different platform'};

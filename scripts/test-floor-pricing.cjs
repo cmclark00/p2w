@@ -1161,6 +1161,18 @@ test('soundtrack bundles do not imply extra games or Wii controllers', () => {
     'with Music CD Wii Remote required','CIB w/ OST'])
     assert.equal(check(game+' '+suffix),null,suffix);
   const other={...p,'product-name':'Example Game [Soundtrack Bundle]'};
+  const music='Nintendo Wii - Legend of Zelda: Skyward Sword [Music CD Bundle] - CIB - Refurb';
+  assert.equal(check(music),null);
+  for(const title of [music,music.replace('Music CD','Soundtrack')]){
+    assert.equal(invoke('floorOdd',{title,directEbay:true},'cib',null,p),false);
+    assert.equal(invoke('floorOdd',{title:title+' Game Lot Bundle',directEbay:true},'cib',null,p),true);
+  }
+  assert.ok(check(music,{...p,'product-name':'Zelda Skyward Sword'}));
+  assert.equal(check('Legend of Zelda Skyward Sword Nintendo Wii 25th Anniversary TESTED CIB w/CD'),null);
+  assert.equal(check('Example Game Wii [Music CD Bundle] CIB',other),null);
+  for(const suffix of ['No CD','Soundtrack missing','Music CD not included','Soundtrack CD only',
+    '[Music CD Bundle] + Twilight Princess','[Music CD Bundle] PAL','[Music CD Bundle] with Wii Remote'])
+    assert.ok(check(game+' '+suffix),suffix);
   assert.ok(check('Example Game Wii with Wii Remote',other));
   assert.equal(check('Example Game Wii with Music CD',other),null);
   assert.equal(invoke('floorWiiExtras',game+' with Wii Remote',{...p,'product-name':'Zelda Skyward Sword [Remote Bundle]'}),false);
