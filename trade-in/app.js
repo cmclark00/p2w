@@ -12299,7 +12299,7 @@ function floorGameMediaMismatch(title, product) {
       return 'Game media conflicts with the selected platform';
     // "No disc scratches" and "game missing manual" describe a game.
     // Only treat a clear statement about the media itself as missing.
-    const absent = /\b(?:no|without|missing)\s+(?:the\s+)?(?:game\s+)?(?:discs?|disks?|cartridge|cart|umd)\b(?=\s*(?:$|[,!;:.)\]\-]|included\b|case\b\s+only\b))/i;
+    const absent = /\b(?:no|without|missing)\s+(?:the\s+)?(?:game\s+)?(?:discs?|disks?|cartridge|cart|umd)\b(?=\s*(?:$|[,!;:.)\]\-]|included\b|case\b\s+only\b|(?:no|missing|without)\s+(?:the\s+)?manual\b))/i;
     const omitted = /\b(?:disc|disk|cartridge|cart|umd|game)\s+(?:is\s+)?(?:not included\b|missing(?=\s*(?:$|[,!;:.)\]\-])))/i;
     const noGame = /\b(?:no|without|missing)\s+(?:the\s+)?game\b(?=\s*(?:$|[,!;:.)\]\-]|included\b|with\b|only\b))/i;
     const absenceTitle=String(title||'').replace(/\bnot\s+(?:missing|without)\s+/gi,' ');
@@ -12362,6 +12362,10 @@ function floorSaleListingMismatch(sale, product, title = sale.title, reviewedIde
   if (pad?.title) title = pad.title;
   const missingMedia = floorGameMediaMismatch(title, product);
   if (missingMedia) return missingMedia;
+  // Match the same sale title as "No Manual" only after checking for
+  // missing media. Condition checks still see the original listing.
+  if (typeof title === 'string' && !/\b(?:missing|manual)\b/i.test(product?.['product-name'] || ''))
+    title = title.replace(/\bmissing (?:the )?manual(?=(?: great shape)?[.! ]*$)/i, 'No Manual');
   // Original photos reviewed 2026-12-20: Switch cartridge, case and English
   // subtitles. Supply only the missing platform for this unchanged listing.
   // The sold-search card alone cannot establish the transaction price.

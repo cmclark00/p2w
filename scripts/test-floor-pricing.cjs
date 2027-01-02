@@ -5057,6 +5057,23 @@ test('Asian English labels respect the selected release and subtitle lists do no
     assert.ok(invoke('floorListingMismatch',title+label,us),label);
 });
 
+test('Missing Manual is packaging information, not a subtitle or proof of a loose copy', () => {
+  for(const [name,platform,tag] of [['Diddy Kong Racing DS','Nintendo DS','Nintendo DS'],['Tekken 4','Playstation 2','PS2'],
+    ['Blood Omen Legacy of Kain','Playstation','PS1'],['Forza Motorsport 4','Xbox 360','Xbox 360']]){
+    const p={'product-name':name,'console-name':platform};
+    const card={id:'123456789012',price:1999,count:1,isoDate:invoke('floorSaleAgeWindow').today,grade:'Pre-Owned'};
+    const check=(suffix,grade='cib')=>invoke('compCandidate',{...card,title:name+' '+tag+' '+suffix},p,grade);
+    for(const suffix of ['Missing Manual Great Shape!','Missing the Manual','No Manual']){
+      assert.ok(check(suffix),name+' '+suffix);
+      assert.equal(check(suffix,'loose'),false);
+    }
+    assert.equal(check('No Disc No Manual'),false);
+    assert.ok(check('No Case Missing Manual','loose'));
+    if(platform!=='Nintendo DS')assert.ok(check('No Disc Scratches Missing Manual'));
+    for(const prefix of ['Case Only','Manual Only','No Game','No Disc','No Cartridge','Missing Disc','Disc Only','Cartridge Only','No Case','PAL','Greatest Hits','+ Another Game'])
+      assert.equal(check(prefix+' Missing Manual Great Shape!'),false,name+' '+prefix);
+  }
+});
 test('Game Boy hardware keeps matching packaging separate from extra games', () => {
   const p={'product-name':'Game Boy Color Grape','console-name':'GameBoy Color',genre:'Systems'};
   const game='Nintendo Game Boy Color Purple Grape Complete in Box';
