@@ -797,6 +797,11 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   ranked.push({...post,itemId:'777777777772',title:'Tekken 4 PS2 Black Label CIB Unconfirmed',soldPrice:'99.99',bestOfferAccepted:true});
   const gap=await adaptive();
   assert.equal(gap.unresolvedHigh,true);
+  ctx.gap=gap;
+  const warning=run("floorSearchReviewWarnings({product:tek.product,directEbay:{result:gap}}).find(w=>/unconfirmed/i.test(w.label))");
+  assert.equal(warning.label,'Ranked listing unconfirmed');
+  assert.match(warning.detail,/asking price/i);
+  assert.doesNotMatch(warning.detail,/higher/i);
   assert.equal(gap.sales[0].price,4722,'Unconfirmed price must never set the shelf price');
   assert.ok(!events.some(c=>c.itemId||c.page||c.backup));
   const offer=ranked.at(-1);

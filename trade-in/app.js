@@ -9059,7 +9059,7 @@ function floorSearchReviewWarnings(cur) {
     [shortError, 'Short search: ', cur.product]]
     .flatMap(([result, prefix, product]) => [...floorSearchWarnings(result, product),
       ...(result?.backup || (prefix === '' && cur.compBackupCondition && cur.compBackupCondition === cur.condition && !result?.compHistory) ? [{label:'3-year backup',detail:'Fewer than three recent matches. Review older sales before labeling.'}] : []),
-      ...(result?.unresolvedHigh ? [{label:'Higher listing unconfirmed',detail:'A higher ranked listing lacks a matching single-unit transaction. Check Seller Hub before labeling.'}] : []),
+      ...(result?.unresolvedHigh ? [{label:'Ranked listing unconfirmed',detail:'At least one ranked listing lacks a matching single-unit sale in sold history. Check Seller Hub before labeling. For accepted offers, use the amount paid, never the asking price.'}] : []),
       ...(result?.shippingReview ? [{label:'Check shipping',detail:'Shipping is missing or conflicting. Check the delivered price before labeling.'}] : [])].map(w => ({ label: prefix + w.label, detail: prefix + w.detail })));
 }
 // Count the listing IDs available to the matcher, including suggestions
