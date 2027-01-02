@@ -1228,6 +1228,13 @@ test('soundtrack bundles do not imply extra games or Wii controllers', () => {
   assert.ok(check(music,{...p,'product-name':'Zelda Skyward Sword'}));
   assert.equal(check('Legend of Zelda Skyward Sword Nintendo Wii 25th Anniversary TESTED CIB w/CD'),null);
   assert.equal(check('Example Game Wii [Music CD Bundle] CIB',other),null);
+  assert.equal(check('Example Game Wii CIB w/Music Disc',other),null);
+  assert.ok(check('Example Game Wii CIB w/ 25th Anniversary CD',other));
+  for(const suffix of ['Complete CIB w/Music Disc','CIB Complete w/ 25th Anniversary CD & Manual','25th Anniversary W/ Music CD CIB'])
+    assert.equal(check(game+' '+suffix),null,suffix);
+  for(const suffix of ['Music Disc Only','No Music Disc','25th Anniversary CD Missing','No 25th Anniversary CD',
+    '25th Anniversary W/ Music CD + Twilight Princess','w/Music Disc PAL','w/ 25th Anniversary CD and Gold Wii Remote'])
+    assert.ok(check(game+' '+suffix),suffix);
   for(const suffix of ['No CD','Soundtrack missing','Music CD not included','Soundtrack CD only',
     '[Music CD Bundle] + Twilight Princess','[Music CD Bundle] PAL','[Music CD Bundle] with Wii Remote'])
     assert.ok(check(game+' '+suffix),suffix);

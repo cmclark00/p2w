@@ -12733,6 +12733,12 @@ function floorReleaseWording(title,p) {
    // Match pack-in labels only for the selected soundtrack release.
    const label=p['product-name'].match(FLOOR_SOUNDTRACK_LABEL)[0];
    title=title.replace(FLOOR_SOUNDTRACK_LABEL,label);
+   // Preserve absence wording for the missing-content check below.
+   title=title.replace(/\bmusic dis[ck]\b/gi,'Music CD');
+   const skyward=system==='wii' && norm(floorVariantName(p))==='zelda skyward sword';
+   if(skyward)
+     title=title.replace(/\b25th anniversary cd\b/gi,'Music CD')
+       .replace(/\b25th anniversary\s+(?=w\/\s*music cd\b)/gi,'');
    if(/\b(?:no|missing|without)\s+(?:the\s+)?(?:music cd|soundtrack|ost|cd)\b(?!\s+(?:damage|scratches|issues)\b)|\b(?:music cd|soundtrack(?: cd)?|ost|cd)\s+(?:is\s+)?(?:missing|not included|only)\b/i.test(title))
      return {issue:'Missing game or bundled soundtrack'};
    // A complete base game can set the separate standard floor, but it
@@ -12740,7 +12746,7 @@ function floorReleaseWording(title,p) {
    if(!/\b(?:sound[ -]?track|ost|music[ -]?cd)\b/i.test(title)
       && !(system==='wii' && /(?:\b(?:with|includes?|plus)\s+|\bw\s*\/\s*|[+&]\s*)cd\b/i.test(title)))
      return {issue:'Bundled soundtrack unconfirmed'};
-   if(system==='wii' && norm(floorVariantName(p))==='zelda skyward sword' && /\b(?:w\/|with\s+)(?:music\s+)?cd\b/i.test(title))
+   if(skyward && /\b(?:w\/|with\s+)(?:music\s+)?cd\b/i.test(title))
      title=title.replace(/\b25th anniversary(?=\s+tested\s+cib\b)/i,' ');
  }
  // A trailing rating, genre and multiplayer label can look like a list
