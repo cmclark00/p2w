@@ -1198,6 +1198,13 @@ test('soundtrack bundles do not imply extra games or Wii controllers', () => {
     'with Music CD Wii Remote required','CIB w/ OST'])
     assert.equal(check(game+' '+suffix),null,suffix);
   const other={...p,'product-name':'Example Game [Soundtrack Bundle]'};
+  for(const suffix of ['Pristine Tested 1Y Guarantee','CIB, Inserts, Nintendo, Refurbished','Game IOB W/Manual Tested Works']){
+    assert.ok(check(game+' '+suffix),suffix);
+    assert.equal(check(game+' '+suffix,{...p,'product-name':'Zelda Skyward Sword'}),null,suffix);
+  }
+  assert.ok(check('Example Game Wii CIB',other));
+  assert.equal(check('Example Game Wii CIB with CD',other),null);
+  assert.ok(check('Example Game PS1 CIB with CD',{'product-name':'Example Game [OST Bundle]','console-name':'Playstation'}));
   const music='Nintendo Wii - Legend of Zelda: Skyward Sword [Music CD Bundle] - CIB - Refurb';
   assert.equal(check(music),null);
   for(const title of [music,music.replace('Music CD','Soundtrack')]){

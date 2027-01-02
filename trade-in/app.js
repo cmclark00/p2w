@@ -12727,6 +12727,11 @@ function floorReleaseWording(title,p) {
    title=title.replace(FLOOR_SOUNDTRACK_LABEL,label);
    if(/\b(?:no|missing|without)\s+(?:the\s+)?(?:music cd|soundtrack|ost|cd)\b(?!\s+(?:damage|scratches|issues)\b)|\b(?:music cd|soundtrack(?: cd)?|ost|cd)\s+(?:is\s+)?(?:missing|not included|only)\b/i.test(title))
      return {issue:'Missing game or bundled soundtrack'};
+   // A complete base game can set the separate standard floor, but it
+   // doesn't establish this edition. Wii game discs aren't CDs.
+   if(!/\b(?:sound[ -]?track|ost|music[ -]?cd)\b/i.test(title)
+      && !(system==='wii' && /(?:\b(?:with|includes?|plus)\s+|\bw\s*\/\s*|[+&]\s*)cd\b/i.test(title)))
+     return {issue:'Bundled soundtrack unconfirmed'};
    if(system==='wii' && norm(floorVariantName(p))==='zelda skyward sword' && /\b(?:w\/|with\s+)(?:music\s+)?cd\b/i.test(title))
      title=title.replace(/\b25th anniversary(?=\s+tested\s+cib\b)/i,' ');
  }
