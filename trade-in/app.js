@@ -12311,11 +12311,11 @@ function floorGameMediaMismatch(title, product) {
       if (name && label.includes(' ' + name + ' ')) {
         // A publisher credit and catalog genre don't establish that the
         // game accompanies a manual. Keep explicit media and inclusion cues.
-        const publisher = /\b(?:ubisoft|namco|konami|activision|crystal dynamics)\s+$/;
+        const publisher = /\b(?:ubisoft|namco|konami|activision|crystal dynamics|ea|electronic arts)\s+$/;
         const at = label.indexOf(' ' + name + ' ');
         let rest = label.slice(0,at+1).replace(publisher,' ') + label.slice(at+1+name.length);
         for (const re of FLOOR_PLATFORMS) if (re.test(floorGamePlatform(product))) rest = rest.replace(new RegExp(re.source, 'g'), ' ');
-        rest = rest.replace(/\b(?:sega|nintendo|microsoft|sony|original|authentic|oem|19\d\d|20\d\d)\b/g, ' ').trim();
+        rest = rest.replace(/\b(?:sega|nintendo|microsoft|sony|original|authentic|oem|ea|electronic arts|19\d\d|20\d\d)\b/g, ' ').trim();
         // Rating and region fields don't supply a game. Keep "game + manual"
         // distinct from a bare manual even though norm removes punctuation.
         rest = rest.replace(/\b(?:ntsc(?: u(?: c)?)?|us canada|us ca|usa|esrb|e10|e|t(?: teen)?|m|action adventure|fighting|multiplayer online)\b/g, ' ')
@@ -12915,6 +12915,14 @@ function floorGameCredits(title, product) {
     title = title.replace(/^\s*square\s+/i, '');
   const containsName = text => (' ' + norm(text) + ' ').includes(' ' + name + ' ');
   const afterName = before => containsName(before) && !/(?:[+&/|]|\b(?:and|plus|with))\s*[(\[]?\s*$/i.test(before);
+  // EA is also part of retail titles. Strip a standalone credit only
+  // next to the selected game or its explicit manual-included note.
+  if (/\b(?:ea|electronic arts)\b/i.test(title) && !/\b(?:ea|electronic arts)\b/i.test(name)) {
+    if ((norm(title)+' ').startsWith('ea '+name+' '))
+      title=title.replace(/^\s*ea\s+/i,'');
+    title=title.replace(/\b(?:ea|electronic arts)\b(?=\s+manual included\b)/gi,
+      (credit,i)=>afterName(title.slice(0,i)) ? ' ' : credit);
+  }
   // Seller metadata between the platform and region or label. Keep the
   // year, region, edition and all packaging and condition claims intact.
   title = title.replace(/\b(ps[1-5])\s+(?:(?:action\s+[ETM]|T-Teen\s+Action)(?=\s+(?:(?:19|20)\d{2}\s+)?NTSC\b)|Insomniac Games(?=\s+Black Label\b))/gi,

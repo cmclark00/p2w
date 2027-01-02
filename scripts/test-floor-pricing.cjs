@@ -1149,6 +1149,25 @@ test('Hinokami Chronicles accepts the full franchise name without admitting the 
     assert.ok(check(base+suffix),suffix);
   assert.ok(check('Demon Slayer Kimetsu No Yaiba Sweep the Board Xbox Series X'));
 });
+test('EA publisher credits preserve explicit game evidence and reject bare manuals', () => {
+  const p={'product-name':'Looney Tunes Back in Action','console-name':'Gamecube'};
+  const check=(title,product=p)=>invoke('floorSaleListingMismatch',{title,directEbay:true},product);
+  for(const title of ['Nintendo GameCube Looney Tunes Back In Action EA Manual Included CIB',
+    'EA Looney Tunes: Back in Action GameCube 2003 Manual Included NTSC-U/C E',
+    'Electronic Arts Looney Tunes: Back in Action GameCube Manual Included E',
+    'EA Looney Tunes Back in Action GameCube + Manual'])
+    assert.equal(check(title),null,title);
+  for(const title of ['Electronic Arts Looney Tunes: Back in Action GameCube Manual E NTSC-U/C 2003',
+    'EA Looney Tunes: Back in Action Nintendo GameCube Manual 2003 E NTSC-U/C',
+    'Looney Tunes Back in Action GameCube EA Manual','Looney Tunes Back in Action GameCube Manual EA',
+    'EA Looney Tunes Back in Action GameCube CIB PAL','EA Looney Tunes Back in Action PS2 CIB',
+    'Looney Tunes Back in Action GameCube + EA Sports FIFA 2004'])
+    assert.ok(check(title),title);
+  const ps2={...p,'product-name':'Burnout 3 Takedown','console-name':'Playstation 2'};
+  assert.equal(check('EA Burnout 3 Takedown PS2 Complete CIB',ps2),null);
+  assert.ok(check('EA Burnout 3 Takedown PS2 Manual',ps2));
+});
+
 test('Pokémon GO accessory names distinguish Plus + from the original and Switch console bundles', () => {
   const p={'product-name':'Nintendo Pokemon Go Plus +','console-name':'Nintendo Switch',genre:'Accessories'};
   const old={...p,'product-name':'Nintendo Pokemon Go Plus'};
