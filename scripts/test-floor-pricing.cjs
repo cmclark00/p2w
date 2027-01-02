@@ -5034,6 +5034,20 @@ test('Asian English labels respect the selected release and subtitle lists do no
     assert.ok(invoke('floorListingMismatch',title+label,us),label);
 });
 
+test('UKV packaging identifies a UK release even inside a Nintendo booklet code', () => {
+  const p={'product-name':'Game Boy Color Grape','console-name':'GameBoy Color',genre:'Systems'};
+  const game='Nintendo Game Boy Color Purple Grape Complete in Box';
+  const match=(title,product=p)=>invoke('floorSaleListingMismatch',{title,directEbay:true},product);
+  for(const suffix of [' CGB-UKV-1',' UKV']){
+    assert.match(match(game+suffix),/region/);
+    assert.equal(match(game+suffix,{...p,'console-name':'PAL GameBoy Color'}),null);
+  }
+  for(const suffix of ['', ' CGB-USA-1',' CGB-001'])assert.equal(match(game+suffix),null);
+  const cart={'product-name':'Tetris','console-name':'GameBoy'};
+  assert.match(match('Tetris Nintendo Game Boy UKV',cart),/region/);
+  assert.equal(invoke('floorRegionMismatch','Tetris UKVersionLabel',cart),null);
+});
+
 test('selected PAL releases use matching region evidence without admitting unrelated imports or games', () => {
   const pal = {...item,id:'220','product-name':'Farming Simulator 22','console-name':'PAL Xbox Series X','cib-price':2800,'new-price':3700};
   const us = {...pal,id:'221','console-name':'Xbox Series X'};

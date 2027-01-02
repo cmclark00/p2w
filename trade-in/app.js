@@ -10532,7 +10532,7 @@ const FLOOR_REGIONS = [
   ['Latin America', /\b(?:latin america(?:n)?|latam) (?:ver(?:sion)?|edition|release|packaging|copy|variant|import)\b/],
   ['LTA', /\blta (?:ver(?:sion)?|edition|release|packaging|copy|variant|import)\b/],
   ['Japan', /\b(?:ntsc ?j|japan|jp|jpn|cero [abcdz]|japanese (?:ver(?:sion)?|edition|release|format|packaging|import|games?|carts?|cartridges?|discs?|disks?|copies|copy))\b/],
-  ['Europe', /\b(?:pal|pegi|usk|europe|european|uk import|uk version|uk edition|uk release|uk pal|uk$|eu version|eu edition|eu release|eur|australian version|australian edition|australian release|aus pal)\b/],
+  ['Europe', /\b(?:pal|pegi|usk|europe|european|ukv|uk import|uk version|uk edition|uk release|uk pal|uk$|eu version|eu edition|eu release|eur|australian version|australian edition|australian release|aus pal)\b/],
   ['Asia', /\b(?:asia|asian|hong kong|korea|china|taiwan)\b/],
   ['North America', /\b(?:ntsc u|ntsc uc|usa|us version|us edition|north america|north american|esrb)\b/],
 ];
