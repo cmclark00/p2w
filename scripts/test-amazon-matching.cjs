@@ -395,6 +395,9 @@ async function test(name, fn) { await fn(); checks++; console.log('PASS ' + name
       ['Endless Ocean','Wii','Wii / PlayStation 4',false],
       ['Jurassic World Evolution','Playstation 4','PS4 with PS5 upgrade',true],
       ['Halo Infinite','Xbox Series X','Xbox One / Xbox Series X',true],
+      ['Halo Infinite','Xbox Series X','Xbox One & Series X',true],
+      ['Halo Infinite','Xbox Series X','Xbox One and Series X',true],
+      ['Halo Infinite','Xbox Series X','Xbox One & Series X / PS5',false],
       ['Mario Kart Wii','Wii','Wii compatible with Wii U',true]
     ]){
       e.ctx.scan={product:{'product-name':name,'console-name':system},condition:'cib',

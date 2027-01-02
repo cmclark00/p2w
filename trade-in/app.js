@@ -11477,7 +11477,9 @@ function floorTitleIdentityMismatch(title, product) {
 const FLOOR_PLATFORMS = [
   /\b(?:ps1|psx|playstation ?1|playstation(?! [2-5]\b| portable\b| vita\b| vr))\b/, /\b(?:ps2|playstation ?2)\b/, /\b(?:ps3|playstation ?3)\b/,
   /\b(?:ps4|playstation ?4|(?:playstation vr|ps ?vr)(?! ?2))\b/, /\b(?:ps5|playstation ?5|(?:playstation vr|ps ?vr) ?2)\b/, /\b(?:psp|playstation portable)\b/,
-  /\b(?:(?:ps|playstation) ?)?vita\b/, /\b(?:xbox ?360|xb360|x360)\b/, /\b(?:xbox ?one|xbone|xb1)\b|\bxbox series [xs](?: [xs])? one\b/, /\bxbox (?:one )?series\b/,
+  /\b(?:(?:ps|playstation) ?)?vita\b/, /\b(?:xbox ?360|xb360|x360)\b/, /\b(?:xbox ?one|xbone|xb1)\b|\bxbox series [xs](?: [xs])? one\b/,
+  // "Xbox One & Series X" shares the Xbox prefix. norm turns & into "and".
+  /\bxbox (?:(?:one )?series|one and series x)\b/,
   /\bxbox\b(?! (?:360|one|series))/,
   /\b(?:nintendo ?)?switch ?2\b/, /\b(?:nintendo ?)?switch\b(?! 2\b)/,
   /\b(?:nintendo ?|n)?3ds\b/, /\b(?:nintendo ?|n)?ds\b/, /\bwii ?u\b/, /\bwii\b(?! u\b)/,

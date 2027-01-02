@@ -1145,6 +1145,9 @@ test('Hinokami Chronicles accepts the full franchise name without admitting the 
   const base='Demon Slayer -Kimetsu No Yaiba- The Hinokami Chronicles';
   assert.equal(check('DEMON SLAYER KIMETSU NO YAIBA THE HINOKAMI CHRONICLES - Xbox Series X, Brand New'),null);
   assert.equal(check(base+' Xbox One/Series X - Sealed'),null);
+  assert.equal(check('Demon Slayer Kimetsu No Yaiba The Hinokami Chronicles Xbox One & Series X'),null);
+  for(const suffix of [' Xbox One and Series',' Xbox One & Series X + PS5',' 2 Xbox One & Series X',' Xbox One & Series X Game Lot of 6'])
+    assert.ok(check(base+suffix),suffix);
   for(const suffix of [' 2 Xbox Series X',' II Xbox Series X',' Xbox One',' PS5',' Deluxe Edition Xbox Series X',' + Sweep the Board Xbox Series X'])
     assert.ok(check(base+suffix),suffix);
   assert.ok(check('Demon Slayer Kimetsu No Yaiba Sweep the Board Xbox Series X'));
