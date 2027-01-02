@@ -2402,6 +2402,10 @@ test('Catalog compound titles, genre, print and condition details do not confer 
     ['Crazy Taxi','Sega Dreamcast','Crazy Taxi (Sega Dreamcast SDC, 2000) CIB','Crazy Taxi 2 Dreamcast Complete'],
     ['Gunstar Heroes','Sega Genesis','VTG Gunstar Heroes (Sega Genesis, 1993) Complete','VTG Gunstar Heroes (Sega Genesis, 1993) PAL Complete'],
     ['Streets of Rage 2','Sega Genesis','Streets of Rage 2 Sega Genesis 16-Bit Complete','Streets of Rage 2 Sega Genesis 16-Bit Complete NFR'],
+    ['Mario Kart 8 Deluxe','Nintendo Switch','Nintendo Mario Kart 8 Deluxe Switch Multiplayer Online E 2017 NTSC-U/C','Nintendo Mario Kart 8 Deluxe Switch Multiplayer Online E 2017 NTSC-J'],
+    ['Mario Kart 8 Deluxe','Nintendo Switch','Nintendo Mario Kart 8 Deluxe Nintendo Switch Racing, Multiplayer/Online E NTSC','Mario Kart 8 Deluxe Switch Racing, Multiplayer/Online E NTSC + Zelda'],
+    ['Mario Kart 8 Deluxe','Nintendo Switch','Nintendo Mario Kart 8 Deluxe Nintendo Switch Racing Game w/ Case','Mario Kart 8 Deluxe Nintendo Switch + Racing Game w/ Case'],
+    ['Gran Turismo 5','Playstation 3','Gran Turismo 5 PS3 Racing Game With Case','Gran Turismo 5 Prologue PS3 Racing Game With Case'],
     ['Mario Kart 8','Wii U','Mario Kart 8 Wii U Racing E Manual Case Multiplayer NTSC','Mario Kart 8 Deluxe Switch Racing E Manual Case']
   ]){
     const p={'product-name':game,'console-name':system};

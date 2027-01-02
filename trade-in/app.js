@@ -13135,10 +13135,15 @@ function floorListingMetadataTitle(title, product) {
   // look like a subtitle. Preserve region, media and all extra names.
   phrases.push(/\b[ETM]\s*,\s*(?:atlus|konami|capcom|namco)\s*,(?=\s*(?:NTSC|PAL)\b)/gi,
     /\b[1-4][ -]+players?\s+platformer(?=\s+(?:cart(?:ridge)?|game|dis[ck])\b)/gi);
+  // Keep the region and year. A rating after multiplayer metadata is
+  // not an installment, and the slash can separate two feature labels.
+  if (!/\b(?:racing|online|multiplayer)\b/i.test(name))
+    title = title.replace(/\bracing,\s*multiplayer\/online(?=\s+[ETM]\s+NTSC\b)/gi, 'Multiplayer Online');
+  title = title.replace(/\b(multiplayer online)\s+[ETM](?=\s+(?:19|20)\d{2}\s+NTSC\b)/gi, '$1');
   // Strip a trailing genre label, never an installment, bundle or part of the selected name.
   if (!/\b(?:racing|driving)\s+(?:video\s+)?(?:game|simulator|simulation)\b/i.test(name)
     && !/(?:[+&/]|\band|\bwith)\s*(?:racing|driving)\b/i.test(title))
-    title = title.replace(/\s+(?:racing|driving)\s+(?:video\s+)?(?:game|simulator|simulation)\b[.! ]*$/i, '');
+    title = title.replace(/\s+(?:racing|driving)\s+(?:video\s+)?(?:game|simulator|simulation)\b(?=[.! ]*$|\s+(?:with\s+|w\/\s*)case[.! ]*$)/i, '');
   title = title.replace(/\banniversary\s+ed\b\.?/gi, 'Anniversary Edition');
   // A PS4 reprint is often abbreviated "PS Hits", "PS4 Hits" or
   // "Edition Hits". Do not infer a reprint from a game name like Smash Hits.
