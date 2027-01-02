@@ -15,6 +15,25 @@ const check = (c, index, helper, progress = () => {}, cancel = () => false) => i
 const result = c => invoke('floorResult', c);
 const verified = (id, price, title = 'Example Game PS4 CIB', state = 'sold') => ({ id, price, title, state });
 (async () => {
+  for (const [name,system,title] of [
+    ['Zelda Skyward Sword [Soundtrack Bundle]','Wii','Zelda Skyward Sword Nintendo Wii CIB'],
+    ['Example Game [Steelbook Edition]','Playstation 4','Example Game PS4 CIB']
+  ]) {
+    const selected={id:'123','product-name':name,'console-name':system,'cib-price':2000};
+    const id='123456789012';
+    const card={...sale(3500,id,title),id,date:invoke('floorSaleAgeWindow').today,state:'sold',shipping:0,conditionText:'Pre-Owned'};
+    const c={...cur(selected,[]),salesLoading:true,researchRequested:true,directEbay:{condition:'cib',compHistory:true,
+      result:{state:'ready',sales:[]},standard:{condition:'cib',result:{state:'ready',sales:[card]}}}};
+    assert.equal(invoke('floorEbayCandidates',c,1,true).length,0,'wait for the standard catalog holder');
+    assert.equal(c.ebayChecks,undefined);
+    c.salesLoading=false;
+    c.standardGame=cur(invoke('floorStandardGame',selected),[]);
+    const planned=invoke('floorEbayCandidates',c,1,true)[0];
+    assert.equal(planned?.key,id,name);
+    assert.equal(planned.holder,c.standardGame);
+    c.standardGame.ebayChecks={results:{[id]:verified(id,3500,title)}};
+    assert.equal(invoke('floorEbayCandidates',c,1,true).length,0);
+  }
   {
     const originalApi = ctx.api, store = new Map();
     const now = Math.floor(Date.now()/1000);

@@ -9964,7 +9964,10 @@ function floorEbayCandidates(cur, limit, early = false) {
   while (candidates.length < limit) {
     const driver = floorEbayDriver(shadow, first);
     first = undefined;
-    if (!driver || ['sold', 'multi-sold', 'pending'].includes(driver.sale.verification?.state)) break;
+    // Search can finish before the standard catalog lookup. Its provisional
+    // comparison has no holder for an original check. The catalog render
+    // schedules it again once the standard game's own results can be stored.
+    if (!driver?.holder || ['sold', 'multi-sold', 'pending'].includes(driver.sale.verification?.state)) break;
     const key = floorSaleKey(driver.sale);
     if (keys.has(key)) break;
     keys.add(key);
