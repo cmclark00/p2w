@@ -9081,7 +9081,8 @@ function floorDirectSearchHtml(cur) {
   if (r?.compHistory) return '<p class="small-print muted">CompSniper · '+r.scanned+' rows across '+r.pages+' page(s) · '
     +r.sales.length+' candidate listing(s) matched · '+r.grouped+' grouped averages skipped'
     +(r.backup ? ' · <strong>3-year backup · review required</strong>' : ' · Last 90 days')
-    +(r.cached ? ' · Cached search' : '')+(r.more ? ' · More pages exist' : '')+(r.partial ? ' · Some listings unavailable' : '')
+    +(r.cached ? r.cached === r.pages ? ' · Cached search' : ' · '+r.cached+' of '+r.pages+' pages cached' : '')
+    +(r.more ? ' · More pages exist' : '')+(r.partial ? ' · Some listings unavailable' : '')
     +' · <button type="button" class="link" data-floor-act="ebay-search">Search with browser helper</button></p>';
   const warnings = s.loading ? [] : floorSearchReviewWarnings(cur);
   const checked = r?.sharedCache === 'fresh' && r.checkedAt ? ' · checked ' + new Date(r.checkedAt * 1000).toLocaleString() : '';

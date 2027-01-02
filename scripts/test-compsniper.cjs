@@ -12,6 +12,15 @@ const game = name => ({product:{id:'1234','product-name':name,'console-name':'Pl
   condition:'cib',sales:{cib:[]},amazon:{found:false},quickPricingEnabled:true});
 (async()=>{
   {
+    const render=run('floorDirectSearchHtml');
+    const summary=(cached,pages)=>render({directEbay:{result:{compHistory:true,sales:[],scanned:62,grouped:0,cached,pages}}});
+    assert.match(summary(1,2),/1 of 2 pages cached/);
+    assert.match(summary(1,3),/1 of 3 pages cached/);
+    assert.doesNotMatch(summary(1,3),/Cached search/);
+    assert.match(summary(2,2),/Cached search/);
+    assert.doesNotMatch(summary(0,2),/cached/i);
+  }
+  {
     const title='Sonic & Knuckles (Sega Genesis, 1994) Tested';
     const product={'product-name':'Sonic & Knuckles','console-name':'Sega Genesis','loose-price':3110,id:'1234'};
     const ranked={title,itemId:'123456789100',soldPrice:'83.99',endedAt:day,shippingPrice:'7.21',shippingCurrency:'USD',
