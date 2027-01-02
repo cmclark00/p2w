@@ -11133,7 +11133,12 @@ function floorNamedGameBundle(title, product) {
   if (copies && !/^\d+\s*[x×]/i.test(name)
     && FLOOR_PLATFORMS.some(re => new RegExp('^(?:'+re.source+')').test(norm(copies[1])))) return true;
   if (/\/\s*(?:another|extra|additional) games?\b/i.test(title) && !/\b(?:another|extra|additional) games?\b/i.test(name)) return true;
-  if (/\b(?:collection|compilation|anthology|trilogy|bundle)\b/i.test(name)) return floorCollectionExtra(title, product);
+  if (/\b(?:collection|compilation|anthology|trilogy|bundle)\b/i.test(name)) {
+    if (floorCollectionExtra(title, product)) return true;
+    // A soundtrack is a pack-in, not a collection of games. Check explicit
+    // joins to another title without treating "+ Music CD" as a second game.
+    if (!floorSoundtrackBundle(name) || !/(?:[+&]|\band\b)\s*(?!(?:music cd|cd|ost|soundtrack)\b)[a-z]/i.test(title)) return false;
+  }
   const core = floorTitleWords(floorVariantName(product));
   if (!core.length) return false;
   const selected = new Set(floorTitleWords(name));
@@ -11740,18 +11745,24 @@ function floorRemoteNotes(text) {
     .replace(/\b(?:wii[ -]?(?:remote|mote)(?:[ -]plus)?|wii motion[ -]?plus)(?: (?:is|are))? (?:not included|sold separately|required|needed)\b/gi,' ')
     .replace(/\b(?:requires?|without|no|needs?) (?:a |the )?(?:wii[ -]?(?:remote|mote)(?:[ -]plus)?|wii motion[ -]?plus)\b/gi,' ');
 }
+function floorSoundtrackBundle(name) {
+ return /\[(?:soundtrack|music cd|ost) bundle\]/i.test(name);
+}
 function floorWiiExtras(title,product) {
- if(!/^wii(?: u)?$/.test(floorGamePlatform(product)) || /\b(?:controller|remote|wiimote|bundle|nunchu(?:c)?k|motion[ -]?plus)\b/i.test(product['product-name']))return false;
+ const name=product['product-name'];
+ if(!/^wii(?: u)?$/.test(floorGamePlatform(product)) || /\b(?:controller|remote|wiimote|nunchu(?:c)?k|motion[ -]?plus)\b/i.test(name)
+   || /\bbundle\b/i.test(name) && !floorSoundtrackBundle(name))return false;
  const text=norm(String(title).replace(/[+&]/g,' plus '));
  const gear=/\b(?:(?:wii )?(?:remotes?|controllers?|nunchu(?:c)?ks?)|wii ?motes?|(?:wii )?motion ?plus adapters?)\b/g;
  for(const part of text.matchAll(gear)){
-   const before=text.slice(0,part.index).trim().replace(/(?:\b(?:original|oem|official|nintendo|wireless|gold|golden|red|blue|green|yellow|pink|white|black|wii|a|an|the) ?)+$/,'').trim();
+   const before=text.slice(0,part.index).trim().replace(/(?:\b(?:original|oem|official|nintendo|wireless|gold|golden|zelda|red|blue|green|yellow|pink|white|black|wii|a|an|the) ?)+$/,'').trim();
    const quantity=/\b(?:[2-9]x?|two|three|four|x[2-9])$/.test(before);
    const after=text.slice(part.index+part[0].length).trim().replace(/^plus /,'');
    const lead=before.replace(/\b(?:[1-9]x?|one|two|three|four|x[1-9])$/,'').trim();
    if(/\b(?:no|without|missing|not include|not including|w o|requires?|needs?|supports?|compatible with|works with|for use with)$/.test(lead)
      || /^(?:(?:is|are) )?(?:not included|sold separately|missing|required|compatible|needed)\b/.test(after))continue;
    if(/adapters?$/.test(part[0])&&!quantity)continue;
+   if(floorSoundtrackBundle(name) && /\bgold(?:en)?(?: zelda)?(?: wii)?$/.test(text.slice(0,part.index).trim()))return true;
    if(quantity||/\b(?:with|w|includes?|including|plus|and)$/.test(lead)||/^(?:(?:is|are) )?(?:included|provided)\b/.test(after))return true;
  }
  return false;
@@ -12808,6 +12819,8 @@ function floorReleaseWording(title,p) {
  if(floorBudgetReprint(p)&&(/\b(?:not|non|no|isn['’]?t)[\s-]+(?:(?:a|the|an)[\s-]+)?(?:player's choice|nintendo selects|(?:greatest|playstation|platinum) hits|(?:sega )?all[ -]?stars)\b/i.test(text)
     || /\bblack[ -]label\b/i.test(text)))return {issue:'Conflicting reprint evidence'};
  if(floorNesGame(p)&&/\b(?:[1-5]|one|two|three|four|five) ?screws? (?:are |is )?(?:missing|removed|broken)\b/i.test(text))return {issue:'NES cartridge revision or condition unclear'};
+ if(floorSoundtrackBundle(p['product-name']) && /\b(?:no|missing|without)\s+(?:the\s+)?(?:music cd|soundtrack|ost)\b/i.test(text))
+   return {issue:'Missing bundled soundtrack'};
  if(floorWiiExtras(text,p))return {issue:'Bundled extra equipment'};
  if(/^(?:wii|wii u|gamecube|nes|super nintendo|nintendo 64)$/.test(system)
    && /\bnintendo switch\b/i.test(text) && !/\bnintendo switch\b/i.test(p['product-name']))return {issue:'Different platform'};

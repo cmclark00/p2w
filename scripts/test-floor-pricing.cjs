@@ -1149,6 +1149,23 @@ test('Hinokami Chronicles accepts the full franchise name without admitting the 
     assert.ok(check(base+suffix),suffix);
   assert.ok(check('Demon Slayer Kimetsu No Yaiba Sweep the Board Xbox Series X'));
 });
+test('soundtrack bundles do not imply extra games or Wii controllers', () => {
+  const p={'product-name':'Zelda Skyward Sword [Soundtrack Bundle]','console-name':'Wii'};
+  const check=(title,product=p)=>invoke('floorSaleListingMismatch',{title,directEbay:true},product);
+  const game='The Legend of Zelda: Skyward Sword Wii';
+  for(const suffix of ['w/ Gold Zelda Wii Remote','with Wiimote Controller','w/ Gold Wii controller',
+    'W/ Music CD + Twilight Princess Cib Wii','+ Super Smash Bros. Brawl (Nintendo Wii) MINT',
+    'No Music CD','Bundle Version Gold Remote Plus Soundtrack CD'])
+    assert.ok(check(game+' '+suffix),suffix);
+  for(const suffix of ['Complete W/Music CD 25th Anniversary','CIB + Music CD','with CD No Remote',
+    'with Music CD Wii Remote required','CIB w/ OST'])
+    assert.equal(check(game+' '+suffix),null,suffix);
+  const other={...p,'product-name':'Example Game [Soundtrack Bundle]'};
+  assert.ok(check('Example Game Wii with Wii Remote',other));
+  assert.equal(check('Example Game Wii with Music CD',other),null);
+  assert.equal(invoke('floorWiiExtras',game+' with Wii Remote',{...p,'product-name':'Zelda Skyward Sword [Remote Bundle]'}),false);
+});
+
 test('Flashback Classics Xbox One printed contents do not describe a seller lot', () => {
   const p={'product-name':'Atari Flashback Classics Vol 2','console-name':'Xbox One'};
   const first={...p,'product-name':'Atari Flashback Classics Vol 1'};
