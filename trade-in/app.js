@@ -12838,6 +12838,21 @@ function floorReleaseWording(title,p) {
 }
 
 function floorListingMismatch(title, product, sourceConsole = '', reviewedIdentity = false) {
+  // The last + is part of the accessory model. The normal title tokenizer
+  // discards it and can match "Let's Go ... Poké Ball Plus" instead.
+  const goDevice=/^(?:nintendo\s+)?pok[eé]mon\s+go\s+(?:plus(\s*(?:\+|plus))?|(\+\+))$/i.exec(product?.['product-name'] || '');
+  if (goDevice) {
+    const model=/\bpok[eé]mon\s+go\s*(?:plus\b(\s*(?:\+|plus\b))?|(\+\+))/i.exec(title);
+    if (!model || !!(model[1] || model[2]) !== !!(goDevice[1] || goDevice[2]))
+      return 'Different or unconfirmed Pokémon GO accessory model';
+    if (/\b(?:console|pok[eé]\s*ball|let['’]?s go|games?|bundle|lot|case only|box only|for parts|not working|broken|replacement|replica|modded)\b/i.test(title)
+        || /\b(?:case|skin|cover|strap|charger|cable|wristband)\s+for\b/i.test(title)
+        || /^\s*[-:–]?\s*(?:(?:silicone|protective|charging|carrying)\s+)?(?:wristband|strap|case|cover|skin|charger|cable)\b/i.test(title.slice(model.index+model[0].length)))
+      return 'Accessory bundle or device unconfirmed';
+    const label=goDevice[1] || goDevice[2] ? 'Pokemon Go Plus Plus' : 'Pokemon Go Plus';
+    title=title.replace(model[0],label);
+    product={...product,'product-name':label};
+  }
   if (floorFortnitePack(product)) {
     if (/\b(?:console|system|[0-9]+\s*(?:gb|tb)|controller)\b/i.test(title)) return 'Console or hardware bundle';
     title=floorPackLabel(title,product);

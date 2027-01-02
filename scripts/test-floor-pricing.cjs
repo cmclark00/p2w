@@ -1149,6 +1149,24 @@ test('Hinokami Chronicles accepts the full franchise name without admitting the 
     assert.ok(check(base+suffix),suffix);
   assert.ok(check('Demon Slayer Kimetsu No Yaiba Sweep the Board Xbox Series X'));
 });
+test('Pokémon GO accessory names distinguish Plus + from the original and Switch console bundles', () => {
+  const p={'product-name':'Nintendo Pokemon Go Plus +','console-name':'Nintendo Switch',genre:'Accessories'};
+  const old={...p,'product-name':'Nintendo Pokemon Go Plus'};
+  const check=(title,product=p)=>invoke('floorSaleListingMismatch',{title,directEbay:true},product);
+  for(const title of ["Nintendo Switch Pokémon Let's Go Pikachu Console w/ Pokeball Plus *READ DESC*",
+    "Nintendo Switch Pokemon Let's Go Eevee with Poke Ball Plus",'Nintendo Pokemon Go Plus',
+    'Nintendo Pokemon GO Plus + wristband','Nintendo Pokemon GO Plus+ Case Only',
+    'Pokemon GO Plus+ Silicone Cover','Charging Case for Pokémon Go Plus+','Pokemon Go Plus+ for parts',
+    'Nintendo Pokemon GO Plus+ + Nintendo Switch Console','Nintendo Pokemon GO Plus+ + 2 Games'])
+    assert.ok(check(title),title);
+  for(const title of ['Nintendo Pokémon GO Plus +','Nintendo Pokemon Go Plus Plus','Pokémon GO Plus+',
+    'Nintendo Pokemon GO ++ Tested','Pokemon GO Plus + Nintendo Official']){
+    assert.equal(check(title),null,title);
+    assert.ok(check(title,old),title);
+  }
+  assert.equal(check('Nintendo Pokémon GO Plus',old),null);
+});
+
 test('soundtrack bundles do not imply extra games or Wii controllers', () => {
   const p={'product-name':'Zelda Skyward Sword [Soundtrack Bundle]','console-name':'Wii'};
   const check=(title,product=p)=>invoke('floorSaleListingMismatch',{title,directEbay:true},product);
