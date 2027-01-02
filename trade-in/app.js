@@ -12362,10 +12362,6 @@ function floorSaleListingMismatch(sale, product, title = sale.title, reviewedIde
   if (pad?.title) title = pad.title;
   const missingMedia = floorGameMediaMismatch(title, product);
   if (missingMedia) return missingMedia;
-  // Match the same sale title as "No Manual" only after checking for
-  // missing media. Condition checks still see the original listing.
-  if (typeof title === 'string' && !/\b(?:missing|manual)\b/i.test(product?.['product-name'] || ''))
-    title = title.replace(/\bmissing (?:the )?manual(?=(?: great shape)?[.! ]*$)/i, 'No Manual');
   // Original photos reviewed 2026-12-20: Switch cartridge, case and English
   // subtitles. Supply only the missing platform for this unchanged listing.
   // The sold-search card alone cannot establish the transaction price.
@@ -12474,6 +12470,10 @@ function floorCatalogExtensions(product, results) {
   return [...names];
 }
 function floorSaleReleaseMismatch(title, product, source, reviewedIdentity = false) {
+  // Quick and full sales share title matching. Both check missing media
+  // and condition separately against the unmodified listing.
+  if (typeof title === 'string' && !/\b(?:missing|manual)\b/i.test(product?.['product-name'] || ''))
+    title = title.replace(/\bmissing (?:the )?manual(?=(?: great shape)?[.! ]*$)/i, 'No Manual');
   // A dated seller title can omit the catalog's trailing "Remake".
   // Require the exact platform and release year, then run the complete
   // ordinary matcher again. Do not generalize this to ports or remasters.

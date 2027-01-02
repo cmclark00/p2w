@@ -5063,10 +5063,15 @@ test('Missing Manual is packaging information, not a subtitle or proof of a loos
     const p={'product-name':name,'console-name':platform};
     const card={id:'123456789012',price:1999,count:1,isoDate:invoke('floorSaleAgeWindow').today,grade:'Pre-Owned'};
     const check=(suffix,grade='cib')=>invoke('compCandidate',{...card,title:name+' '+tag+' '+suffix},p,grade);
+    const quick=suffix=>invoke('floorQuickSales',{product:{...p,'cib-price':2000},condition:'cib',
+      quickSales:{sales:{cib:[{title:name+' '+tag+' '+suffix,date:card.isoDate,price:card.price,url:'https://www.ebay.com/itm/'+card.id}]}}})[0];
     for(const suffix of ['Missing Manual Great Shape!','Missing the Manual','No Manual']){
       assert.ok(check(suffix),name+' '+suffix);
       assert.equal(check(suffix,'loose'),false);
+      assert.equal(quick(suffix).odd,false,name+' '+suffix);
     }
+    for(const suffix of ['No Disc Missing Manual','Manual Only Missing Manual','No Cartridge No Manual','Case Only Missing Manual'])
+      assert.ok(quick(suffix).odd,name+' '+suffix);
     assert.equal(check('No Disc No Manual'),false);
     assert.ok(check('No Case Missing Manual','loose'));
     if(platform!=='Nintendo DS')assert.ok(check('No Disc Scratches Missing Manual'));
