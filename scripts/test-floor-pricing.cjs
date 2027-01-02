@@ -1218,6 +1218,16 @@ test('soundtrack bundles do not imply extra games or Wii controllers', () => {
   }
   assert.ok(check('Example Game Wii CIB',other));
   assert.equal(check('Example Game Wii CIB with CD',other),null);
+  for(const bundle of [p,other]){
+    const base=invoke('floorStandardGame',bundle);
+    const title=base['product-name']+' Wii CIB';
+    assert.equal(check(title,base),null);
+    for(const suffix of [' with CD Refurbished & Tested',' w/ Music Disc',' + OST']){
+      assert.ok(check(title+suffix,base),suffix);
+      assert.equal(check(title+suffix,bundle),null,suffix);
+    }
+    assert.equal(check(title+' with CD',{...base,hasSoundtrackEdition:false}),null);
+  }
   assert.ok(check('Example Game PS1 CIB with CD',{'product-name':'Example Game [OST Bundle]','console-name':'Playstation'}));
   const music='Nintendo Wii - Legend of Zelda: Skyward Sword [Music CD Bundle] - CIB - Refurb';
   assert.equal(check(music),null);

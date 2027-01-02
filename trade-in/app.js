@@ -5280,7 +5280,8 @@ function floorStandardGame(product) {
   if (NINTENDO_SELECTS_EDITION.test(norm(product['product-name']))) return null;
   const name = floorVariantName(product);
   if (!name || name === product['product-name']) return null;
-  return { id: `standard:${product.id}`, 'product-name': name, 'console-name': product['console-name'], upc: product.upc || '' };
+  return { id: `standard:${product.id}`, 'product-name': name, 'console-name': product['console-name'], upc: product.upc || '',
+    ...(floorSoundtrackBundle(product['product-name']) ? {hasSoundtrackEdition:true} : {}) };
 }
 function floorVariantCandidates(product, results, allRegions = false) {
   const identity = (p) => floorTitleWords(floorVariantName(p)).join(' ');
@@ -6421,11 +6422,11 @@ async function fetchFloorGameSales(product, request, scan=null) {
     const base = standard && candidates.find(p => norm(p['console-name']) === norm(product['console-name'])
       && floorTitleWords(p['product-name']).join(' ') === floorTitleWords(standard['product-name']).join(' '));
     if (base) {
-      standard = base;
+      standard = standard.hasSoundtrackEdition ? {...base,hasSoundtrackEdition:true} : base;
       try {
         const full = await request('pc/product', { id: base.id });
         if (String(full?.id) !== String(base.id)) throw Error('Product identity was not confirmed');
-        standard = { ...base, ...full };
+        standard = { ...standard, ...full };
       } catch (err) { errors.push(`Standard-game details unavailable: ${err.message}`); }
     }
     // Keep the standard entry in the bounded batch, even if the search ranks it late.
@@ -6434,6 +6435,9 @@ async function fetchFloorGameSales(product, request, scan=null) {
     if (unique.length > 16) errors.push('More than sixteen related game entries found; additional pages need manual review');
     pages.push(...unique.slice(0, 16));
   } catch (err) { errors.push(`Related-entry search unavailable: ${err.message}`); }
+  if(!floorSoundtrackBundle(product['product-name']) && pages.some(page =>
+    floorSoundtrackBundle(page['product-name']) && norm(page['console-name'])===norm(product['console-name'])
+    && norm(floorVariantName(page))===norm(product['product-name']))) product.hasSoundtrackEdition=true;
   let deferredEditions=0;
   let warm=new Map();
   try { warm=await floorSavedEditions(pages,request,scan?.stats); }
@@ -12729,6 +12733,12 @@ function floorReleaseWording(title,p) {
  if (floorDownloadOnly(title,p)) return {issue:'Digital voucher, physical game unconfirmed'};
  if(typeof title!=='string'||!p||floorToyFamily(p)||floorIsHardware(p))return {title};
  const system=floorGamePlatform(p);
+ // A known pack-in cannot also establish the base game's comparison floor.
+ // Bare CD wording is ambiguous on systems that use CDs for the game itself.
+ if(p.hasSoundtrackEdition && !floorSoundtrackBundle(p['product-name'])
+    && (/(?:\b(?:with|includes?|plus)\s+|\bw\s*\/\s*|[+&]\s*)(?:the\s+)?(?:music cd|music dis[ck]|soundtrack|ost)\b/i.test(title)
+      || system==='wii' && /(?:\b(?:with|includes?|plus)\s+|\bw\s*\/\s*|[+&]\s*)(?:25th anniversary )?cd\b/i.test(title)))
+   return {issue:'Soundtrack edition'};
  if(floorSoundtrackBundle(p['product-name'])){
    // Match pack-in labels only for the selected soundtrack release.
    const label=p['product-name'].match(FLOOR_SOUNDTRACK_LABEL)[0];
