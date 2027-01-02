@@ -3214,6 +3214,9 @@ test('console cart counts and named games cannot hide in ordinary equipment list
     'Atari 5200 Console + Super Breakout Cartridge',
     'Atari 5200 2-Port Console with 2 Joystick & Game Tested Working with RF Adapter',
     'Atari 5200 Console with a cartridge',
+    'Atari 5200 Console includes one game',
+    'Atari 5200 Console W/ Games',
+    'Atari 5200 Console includes Pac Man cartridge',
     'Atari 5200 4 Port Console Rare * Model W/ VCS Adapter Tested All Wires & Ctrls',
     'J-437 VINTAGE ORIGINAL ATARI 5200 GAME CONSOLE WITH TRACK BALL & CONTROLLERS',
   ];
@@ -3232,6 +3235,8 @@ test('console cart counts and named games cannot hide in ordinary equipment list
     'Atari 5200 Console with controller and cartridge slot cleaned',
     'Atari 5200 Console with controller and no VCS adapter',
     'Atari 5200 Console with controller without trackball',
+    'Atari 5200 Console includes no games',
+    'Atari 5200 Console includes cartridge slot cleaned',
   ];
   for (const title of valid) {
     assert.equal(invoke('floorListingMismatch',title,p),null,title);
@@ -5032,6 +5037,16 @@ test('Asian English labels respect the selected release and subtitle lists do no
   for (const label of ['(Asia English)','English/Korean Version','English/Korean Subtitles PAL',
     'English/Korean Subtitles / Splatoon 2','Japanese Only','English/Korean Subtitles Korean Edition'])
     assert.ok(invoke('floorListingMismatch',title+label,us),label);
+});
+
+test('Game Boy hardware keeps matching packaging separate from extra games', () => {
+  const p={'product-name':'Game Boy Color Grape','console-name':'GameBoy Color',genre:'Systems'};
+  const game='Nintendo Game Boy Color Purple Grape Complete in Box';
+  const match=(title,product=p)=>invoke('floorSaleListingMismatch',{title,directEbay:true},product);
+  for(const suffix of [' with Game Boy Color manual',' w/ Game Boy Color Box',' includes Gameboy Color manual'])
+    assert.equal(match(game+suffix),null,suffix);
+  for(const suffix of [' includes a game',' includes Pokemon Yellow cartridge',' with Game Boy Color manual + game',' w/ games',' with Game Boy Advance manual'])
+    assert.ok(match(game+suffix),suffix);
 });
 
 test('UKV packaging identifies a UK release even inside a Nintendo booklet code', () => {

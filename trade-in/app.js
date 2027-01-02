@@ -13533,17 +13533,21 @@ function floorConsoleExtraGame(title, product) {
   const extras = [/\bvcs adapt(?:er|or)\b/i, /\btrack[ -]?ball\b/i];
   const included = String(title || '').replace(/\b(?:no|without|missing) (?:vcs adapt(?:er|or)|track[ -]?ball)\b/gi, '');
   if (extras.some(re => re.test(included) && !re.test(product['product-name'] || ''))) return true;
-  const parts = String(title || '').split(/\s*(?:[,;&+]|\band\b|\bwith\b|\bw\/)\s*/i);
+  const parts = String(title || '').split(/\s*(?:[,;&+]|\band\b|\bwith\b|\bw\/|\bincludes?\b)\s*/i);
   const equipment = /\b(?:controllers?|joysticks?|psu|power (?:supply|adapter)|rf (?:switch )?box|cables?|cords?)\b/i;
   const normal = /^(?:controllers?|joysticks?|psu|power|supply|adapter|adaptor|rf|switch|cables?|cords?|oem|ac|av|hdmi|usb|all|two|three|four|ports?|port|silver|gray|grey|white|red|light|lights|led|front|back|serial|matching|numbers?|number|intact|present|removed|needs|missing|without|no|not|tested|test|perfect|perfectly|functional|fully|operational|cleaned|clean|shape|cosmetic|wear|scratches|scuffs)$/;
   return parts.some((part, index) => {
     if (!index) return false;
     const text = norm(part);
+    // "Game Boy Color" can label the system's own packaging. Match the
+    // entire segment so a following cartridge still counts as an extra.
+    const packaging = /^(game ?boy(?: color| advance(?: sp)?)?) (?:box|manual|instruction booklet)$/.exec(text);
+    if (packaging && packaging[1].replace('game boy','gameboy') === floorGamePlatform(product).replace('game boy','gameboy')) return false;
     // Empty slots/no cartridge are descriptions, not included software.
     if (/\b(?:no|without|missing) (?:games?|carts?|cartridges?)\b|\b(?:cart|cartridge) (?:slot|port|connector|reader)\b/.test(text)) return false;
     // "& Game Tested Working" is an extra game even when every following
     // word is ordinary condition metadata and no game name was supplied.
-    if (/^(?:a |one |1 )?(?:game|cart|cartridge)\b(?! (?:console|system|slot|port|connector|reader|controller)\b)/.test(text)) return true;
+    if (/^(?:a |one |1 )?(?:games?|carts?|cartridges?)\b(?! (?:console|system|slot|port|connector|reader|controller|not included)\b)/.test(text)) return true;
     const words = floorTitleWords(part);
     const extra = words.filter(w => !selected.has(w) && !FLOOR_TITLE_DETAILS.test(w) && !normal.test(w) && !/^\d+$/.test(w));
     if (/\b(?:cart|cartridge|game)\b/.test(text) && extra.length) return true;
